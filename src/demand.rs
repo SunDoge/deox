@@ -1,0 +1,75 @@
+//! A conservative call index, built before body parsing. Names are resolved
+//! later, so a method use keeps every implementation of that name. Preserve
+//! declaration indices for overload resolution, closures and Drop glue.
+use crate::lex::Token;
+use std::collections::{HashMap, HashSet};
+
+pub fn deferred(tokens: &[Token<'_>]) -> HashMap<usize, usize> {
+    let mut candidates = HashMap::<_, Vec<_>>::new();
+    let mut work = vec!["main", "drop"];
+    let mut skip = HashMap::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i].text != "fn" || i + 1 >= tokens.len() {
+            if matches!(tokens[i].text, "(" | "::") && i > 0 {
+                work.push(tokens[i - 1].text);
+            }
+            i += 1;
+            continue;
+        }
+        let name = tokens[i + 1].text;
+        let export = i > 0 && tokens[i - 1].text == "export"
+            || i > 1 && tokens[i - 2].text == "export" && tokens[i - 1].text == "\"C\"";
+        i += 2;
+        let mut brackets = 0usize;
+        while i < tokens.len() {
+            match tokens[i].text {
+                "[" => brackets += 1,
+                "]" => brackets = brackets.saturating_sub(1),
+                "{" | "}" | "fn" | "" => break,
+                ";" if brackets == 0 => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        if tokens.get(i).is_none_or(|t| t.text != "{") {
+            continue;
+        }
+        let start = i;
+        let mut depth = 1;
+        i += 1;
+        while depth > 0 && i < tokens.len() {
+            match tokens[i].text {
+                "{" => depth += 1,
+                "}" => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            return HashMap::new();
+        }
+        if export || tokens[start - 1].text == "type" {
+            work.push(name);
+        }
+        candidates.entry(name).or_default().push(start);
+        skip.insert(start, i - 1);
+    }
+    let mut seen = HashSet::new();
+    while let Some(name) = work.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        if let Some(starts) = candidates.get(name) {
+            for start in starts {
+                let end = skip.remove(start).unwrap();
+                for pair in tokens[start + 1..end].windows(2) {
+                    if matches!(pair[1].text, "(" | "::") {
+                        work.push(pair[0].text);
+                    }
+                }
+            }
+        }
+    }
+    skip
+}

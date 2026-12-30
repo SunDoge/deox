@@ -102,3 +102,24 @@ fn edited_unit_and_corrupt_executable() {
     assert!(build(&root, &[], 43).contains("source + object cache hit"));
     fs::remove_dir_all(root).unwrap()
 }
+
+#[test]
+fn function_cache_reuses_unmodified_callers() {
+    let root = std::env::temp_dir().join(format!("deox-fn-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let src = "extern fn getpid()->i32; fn change(x:i32)->i32{x+41} fn main()->i32{let x=getpid();change(x)-x}";
+    let input = root.join("app.dx");
+    fs::write(&input, src).unwrap();
+    if build(&root, &[], 41).contains("LLVM debug codegen") {
+        let flags = ["--function-cache"];
+        let first = build(&root, &flags, 41);
+        assert!(first.contains("0 reused, 2 compiled"), "{first}");
+        fs::write(&input, src.replace("x+41", "x+42")).unwrap();
+        let second = build(&root, &flags, 42);
+        assert!(second.contains("1 reused, 1 compiled"), "{second}");
+        assert!(build(&root, &flags, 42).contains("source + object cache hit"));
+        fs::write(&input, include_str!("../examples/restart.dx")).unwrap();
+        build(&root, &flags, 42);
+    }
+    fs::remove_dir_all(root).unwrap();
+}

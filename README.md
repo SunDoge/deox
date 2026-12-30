@@ -131,7 +131,9 @@ target/hash
 
 ## 模块和标准库
 
-`mod foo;` 读入同目录的 foo.dx，`dep foo;` 将文件作为独立包合并，并检查实现归属。当前同一构建共享声明名字空间。找不到同目录模块时可使用内置的 core、stack 和 arena。core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
+使用 `mod core; use core::{Option, unwrap_or};` 可按名字触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build.debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
+
+`mod foo;` 读入同目录的 foo.dx，`dep foo;` 将文件作为独立包合并，并检查实现归属。当前同一构建共享声明名字空间。找不到同目录模块时可使用内置的 core、memory、stack、arena 和 persist。core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
 
 [分词样例](examples/tokens.dx) 使用 Arena 保存两个数字节点，用跨节点引用重建数值，再调用 C 库 abs。支持的 C 签名和限制见[模块规范](spec/modules.md)。
 
@@ -180,7 +182,7 @@ pixi run target/debug/deox build examples/pick.dx --cache-dir target/objects --t
 pixi run incremental
 ```
 
-默认关闭缓存。请使用可信的本地目录。LLVM 构建会读取全部依赖，源码快照命中时跳过前端和代码生成。直接链接时可复用已校验的可执行文件，省去链接。较大的 O0 模块按函数分组缓存，局部修改只重新生成受影响组的机器码。自定义工具配置或运行库变化时可更换目录或设置 DEOX_CACHE_EPOCH。损坏的条目会重新生成。
+默认关闭缓存。请使用可信的本地目录。LLVM 构建会读取当前选中的依赖，源码快照命中时跳过前端和代码生成。直接链接时可复用已校验的可执行文件，省去链接。较大的 O0 模块按函数分组缓存，局部修改只重新生成受影响组的机器码。自定义工具配置或运行库变化时可更换目录或设置 DEOX_CACHE_EPOCH。损坏的条目会重新生成。
 
 [后端比较](spec/backends.txt)和[增量基准](spec/incremental.txt)包含机器信息和原始样本。早期版本在本机 11 个小模块在 O0、O2 下共 22 组对照，缓存命中后重复构建耗时降幅的中位数为 43.00%。[M8 决策](spec/incremental.md)优先实施目标文件缓存。泛型代码共享、自举和跨平台 ABI 仍待后续评估。
 

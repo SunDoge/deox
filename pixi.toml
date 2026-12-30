@@ -27,3 +27,4 @@ cross-check = { cmd = "bash scripts/cross-check.sh", depends-on = ["build"] }
 wasm-check = { cmd = "bash scripts/wasm-check.sh", depends-on = ["build"] }
 wasm-bench = "cargo build --release && python scripts/wasm-bench.py"
 ffi-lto-check = { cmd = "bash scripts/ffi-lto-check.sh", depends-on = ["build"] }
+demand-bench = "cargo build --release && python scripts/demand-bench.py"

@@ -701,7 +701,7 @@ impl Writer<'_> {
 pub fn emit(
     module: &[Mir],
     types: &Types,
-    live: Option<&[bool]>,
+    live: Option<&crate::optimize::Live>,
     sources: Option<&crate::Sources>,
 ) -> String {
     let mut w = Writer {
@@ -741,12 +741,12 @@ pub fn emit(
             "@dx.unknown = private constant [8 x i8] c\"unknown\\00\"\n"
         ));
     }
-    w.memory_globals();
+    w.memory_globals(live);
     if types.trace {
         writeln!(w.out, "declare void @trace({})", Ty::I32.c_param(types)).unwrap()
     }
     for (id, r) in types.records.iter().enumerate() {
-        if r.arity > 0 {
+        if r.arity > 0 || live.is_some_and(|l| !l.records[id]) {
             continue;
         }
         let fields = r
@@ -758,7 +758,7 @@ pub fn emit(
         writeln!(w.out, "%S{id} = type {{ {fields} }}").unwrap();
     }
     for (id, r) in types.records.iter().enumerate() {
-        if r.arity > 0 {
+        if r.arity > 0 || live.is_some_and(|l| !l.records[id]) {
             continue;
         }
         if r.copy || types.frame(Ty::Struct(id)) {
@@ -815,7 +815,7 @@ pub fn emit(
         w.out.push_str("  ret void\n}\n");
     }
     for (i, m) in module.iter().enumerate() {
-        if live.is_some_and(|used| !used[i]) {
+        if live.is_some_and(|used| !used.functions[i]) {
             continue;
         }
         if types.externals.contains(&m.sig.name) {

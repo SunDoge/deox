@@ -91,7 +91,59 @@ fn evaluate(
     }
 }
 
-pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Vec<bool> {
+pub struct Live {
+    pub functions: Vec<bool>,
+    pub records: Vec<bool>,
+    pub literals: Vec<bool>,
+    pub memory: bool,
+}
+
+impl Live {
+    // Follow storage and implicit drop edges too. Mark before visiting fields
+    // so that a cycle through a reference is finite.
+    fn mark_types(&mut self, types: &Types, m: &Mir, work: &mut Vec<usize>) {
+        let mut pending = Vec::new();
+        if let Some(&id) = types.coroutines.get(&m.sig.name) {
+            pending.push(Ty::Struct(id));
+        }
+        for &t in m.locals.iter().chain(&m.sig.params).chain([&m.sig.ret]) {
+            if matches!(
+                t,
+                Ty::Struct(_) | Ty::Ref(..) | Ty::Slice(..) | Ty::Array(..)
+            ) {
+                pending.push(t);
+            }
+        }
+        for bb in &m.blocks {
+            for Assign(_, r) in &bb.assigns {
+                match r {
+                    Rvalue::Builtin(Builtin::Text(i), _, _) => self.literals[*i] = true,
+                    Rvalue::Builtin(Builtin::Heap(_, t), _, _) => {
+                        self.memory = true;
+                        pending.push(*t);
+                    }
+                    Rvalue::Aggregate(i, _) => pending.push(Ty::Struct(*i)),
+                    _ => {}
+                }
+            }
+        }
+        while let Some(t) = pending.pop() {
+            match t {
+                Ty::Struct(id) if !self.records[id] => {
+                    self.records[id] = true;
+                    self.memory |= types.storage.contains_key(&id);
+                    let r = &types.records[id];
+                    work.extend(r.hook);
+                    pending.extend(r.fields.iter().map(|(_, ty)| *ty));
+                }
+                Ty::Ref(i, _) | Ty::Slice(i, _) | Ty::Array(i, _) => pending.push(types.elem(i)),
+                _ => {}
+            }
+        }
+    }
+}
+
+pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Live {
     let eligible = module.iter().map(|m| scalar(m, types)).collect::<Vec<_>>();
     // Keep IDs stable: implicit calls to destructors and coroutine helpers
     // also refer to these indices.
@@ -105,21 +157,19 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Vec<bool> {
         })
         .map(|(i, _)| i)
         .collect::<Vec<_>>();
-    work.extend(
-        types
-            .records
-            .iter()
-            .filter(|r| r.arity == 0)
-            .filter_map(|r| r.hook),
-    );
-    let mut live = vec![false; module.len()];
+    let mut live = Live {
+        functions: vec![false; module.len()],
+        records: vec![false; types.records.len()],
+        literals: vec![false; types.literals.len()],
+        memory: false,
+    };
     let mut budget = 100_000;
     let mut folded = 0;
     while let Some(i) = work.pop() {
-        if live[i] {
+        if live.functions[i] {
             continue;
         }
-        live[i] = true;
+        live.functions[i] = true;
         if module[i].sig.params.is_empty()
             && let Some(v) = evaluate(types, module, &eligible, i, &[], &mut budget, 0)
         {
@@ -134,6 +184,7 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Vec<bool> {
             continue;
         }
         let m = &mut module[i];
+        live.mark_types(types, m, &mut work);
         let mut locals = if eligible[i] {
             vec![None; m.locals.len()]
         } else {
@@ -167,7 +218,7 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Vec<bool> {
     if timings {
         eprintln!(
             "MIR constant functions: {folded}\nMIR functions skipped: {}",
-            live.iter().filter(|v| !**v).count()
+            live.functions.iter().filter(|v| !**v).count()
         )
     }
     live

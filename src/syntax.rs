@@ -191,6 +191,7 @@ pub struct Closure {
 
 #[derive(Default, Debug)]
 pub struct Types {
+    pub deferred: std::collections::HashSet<usize>,
     pub target: Option<crate::target::Target>,
     pub closures: Vec<Closure>,
     pub closure_base: usize,

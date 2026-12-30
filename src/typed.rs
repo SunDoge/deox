@@ -181,6 +181,29 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
     }
     let mut templates = Vec::with_capacity(items.len());
     for f in items {
+        if types.deferred.contains(&f.name.1.start) {
+            templates.push(Typed {
+                span: f.name.1,
+                constant: f.constant,
+                attrs: vec![],
+                sites: vec![],
+                env: f.generics,
+                generic: false,
+                hook: false,
+                locals: vec![],
+                sig: Sig {
+                    name: f.name.0,
+                    params: f.params.iter().map(|p| p.1).collect(),
+                    ret: f.ret,
+                },
+                body: Block {
+                    stmts: vec![],
+                    tail: None,
+                    end: f.body.end,
+                },
+            });
+            continue;
+        }
         let factory = types.callable_returns.get(&f.name.1.start);
         *types.env.borrow_mut() = f.generics.clone();
         let generic = !f.generics.is_empty();
@@ -1513,6 +1536,32 @@ impl<'a> Checker<'a> {
                     ty = Ty::Never
                 }
                 (Kind::Binary(op, Box::new(l), Box::new(r)), ty)
+            }
+            Kind::If(c, y, n) if matches!(c.kind, Kind::Builtin(Builtin::Chosen(true), _)) => {
+                self.scopes.push(HashMap::new());
+                let (y, ty) = self.block_hint(y, hint)?;
+                let c = Expr {
+                    kind: Kind::Lit(Value::Bool(true)),
+                    info: Ty::Bool,
+                    span: c.span,
+                };
+                let cond = Expr {
+                    span: c.span,
+                    info: Ty::Bool,
+                    kind: Kind::Builtin(Builtin::Eval, vec![c]),
+                };
+                (
+                    Kind::If(
+                        Box::new(cond),
+                        y,
+                        Block {
+                            stmts: vec![],
+                            tail: None,
+                            end: n.end,
+                        },
+                    ),
+                    ty,
+                )
             }
             Kind::If(c, y, n) => {
                 let c = self.expr(*c)?;

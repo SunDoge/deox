@@ -58,8 +58,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(format, Emit::Js | Emit::Ts) && !target.is_some_and(|t| t.web()) {
         return Err("JS/TS bindings require wasm32-freestanding".into());
     }
+    let (debug, all) = match &command {
+        cli::Command::Check(c) => (c.profile.as_deref() != Some("release"), c.all),
+        cli::Command::Build(b) => (
+            b.profile
+                .as_deref()
+                .map_or(matches!(b.level.as_deref(), None | Some("0")), |p| {
+                    p == "debug"
+                }),
+            false,
+        ),
+        _ => unreachable!(),
+    };
     let load = || {
-        deox::Sources::load(src, text).map(|s| {
+        deox::Sources::configured(src, text, debug, all).map(|s| {
             if let Some(t) = target {
                 s.with_target(t)
             } else {
@@ -104,6 +116,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         format
     };
+    if b.function_cache
+        && (target.is_some()
+            || !default_backend
+            || emit != Emit::Exe
+            || opt != "-O0"
+            || cache.is_none()
+            || b.sanitize.is_some()
+            || debug::worker().is_none())
+    {
+        return Err(
+            "--function-cache requires --cache-dir and the native Pixi debug backend at -O0".into(),
+        );
+    }
     if b.sanitize.is_some() && (emit != Emit::Exe || backend != Backend::Llvm) {
         return Err("--sanitize requires an LLVM executable build".into());
     }
@@ -207,8 +232,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             && opt == "-O0"
             && let Some(worker) = debug::worker()
         {
-            let objects =
-                debug::compile(worker, &sources, &ir, trace, cache.as_deref(), &mut timer)?;
+            let objects = debug::compile(
+                worker,
+                &sources,
+                &ir,
+                trace,
+                cache.as_deref(),
+                b.function_cache,
+                &mut timer,
+            )?;
             backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
         } else {
             let index = cache

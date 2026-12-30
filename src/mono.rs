@@ -21,7 +21,12 @@ struct Collector<'a> {
     expansions: usize,
     ct: crate::comptime::State,
 }
-pub fn collect(templates: &[Typed], types: &mut Types, timings: bool) -> Result<Vec<Typed>> {
+pub fn collect(
+    templates: &[Typed],
+    types: &mut Types,
+    all: bool,
+    timings: bool,
+) -> Result<Vec<Typed>> {
     let mut cx = Collector {
         types,
         templates,
@@ -37,7 +42,14 @@ pub fn collect(templates: &[Typed], types: &mut Types, timings: bool) -> Result<
         ct: Default::default(),
     };
     for (i, t) in templates.iter().enumerate() {
-        if !t.generic {
+        // Start with externally visible and implicit entries. Explicit calls
+        // are requested after resolving the trait and selecting comptime arms.
+        let root = all
+            || t.sig.name == "main"
+            || t.hook
+            || cx.types.exports.contains(&t.sig.name)
+            || cx.types.coroutines.contains_key(&t.sig.name);
+        if root && !t.generic && !cx.types.deferred.contains(&t.span.start) {
             cx.request(Def(i), vec![], 0)?;
         }
     }
@@ -115,6 +127,21 @@ pub fn collect(templates: &[Typed], types: &mut Types, timings: bool) -> Result<
 }
 impl Collector<'_> {
     fn request(&mut self, def: Def, args: Vec<Ty>, depth: usize) -> Result<Def> {
+        if self
+            .types
+            .deferred
+            .contains(&self.templates[def.0].span.start)
+        {
+            return Err(self.templates[def.0]
+                .span
+                .error("E0101 missing function dependency"));
+        }
+        // Non-generic calls do not grow specialization depth.
+        let depth = if self.templates[def.0].generic {
+            depth
+        } else {
+            0
+        };
         let key = (def.0, args);
         if let Some(id) = self.functions.get(&key) {
             return Ok(*id);

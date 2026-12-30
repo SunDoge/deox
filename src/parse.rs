@@ -13,10 +13,22 @@ pub fn parse(
     src: &str,
     file: impl Fn(usize) -> u32,
     target: Option<crate::target::Target>,
+    debug: bool,
+    all: bool,
+    timings: bool,
 ) -> Result<Program> {
     let mut tokens = lex(src)?;
     for t in &mut tokens {
         t.span.file = file(t.span.start)
+    }
+    crate::config::select(&mut tokens, debug)?;
+    let deferred = if all {
+        Default::default()
+    } else {
+        crate::demand::deferred(&tokens)
+    };
+    if timings {
+        eprintln!("deferred bodies: {}", deferred.len());
     }
     let mut names = vec![];
     let mut record_params = vec![];
@@ -61,6 +73,7 @@ pub fn parse(
         }
     }
     let mut p = Parser {
+        deferred,
         factory: None,
         tokens,
         pos: 0,
@@ -381,6 +394,7 @@ pub fn parse(
             name: Name(format!("$closure.{}", types.records.len()), c.span),
         });
     }
+    async_bodies.retain(|&i| !types.deferred.contains(&functions[i].name.1.start));
     crate::coroutine::expand(&mut types, &mut functions, async_bodies)?;
     for ((name, head), imp) in &types.implementations {
         if let Ty::Struct(id) = *head
@@ -412,6 +426,7 @@ fn scalar(t: Token) -> Result<Ty> {
     }
 }
 struct Parser<'a> {
+    deferred: std::collections::HashMap<usize, usize>,
     factory: Option<usize>,
     type_fns: std::collections::HashMap<String, type_fn::TypeFn>,
     ct: crate::comptime::State,
@@ -889,7 +904,17 @@ impl<'a> Parser<'a> {
                 .error("E0801 expected ordinary function or inherent method"));
         }
         self.factory = (ret == Ty::Never).then_some(name.1.start);
-        let mut body = self.block(0)?;
+        let mut body = if let Some(&end) = self.deferred.get(&self.pos) {
+            self.types.deferred.insert(name.1.start);
+            self.pos = end + 1;
+            Block {
+                stmts: vec![],
+                tail: None,
+                end: self.tokens[end].span,
+            }
+        } else {
+            self.block(0)?
+        };
         self.factory = None;
         if let Some(spec) = self.types.callable_returns.get(&name.1.start) {
             if body.tail.is_none()
@@ -1014,7 +1039,24 @@ impl<'a> Parser<'a> {
             return Err(t.span.error("E0002 expression too deep"));
         }
         let mut height = 1;
-        let kind = if self.at("comptime") && self.tokens[self.pos + 1].text == "for" {
+        let kind = if self.eat("$selected") {
+            let body = self.block(d + 1)?;
+            height += block_height(&body);
+            let empty = Block {
+                stmts: vec![],
+                tail: None,
+                end: body.end,
+            };
+            Kind::If(
+                Box::new(node(
+                    Kind::Builtin(Builtin::Chosen(true), vec![]),
+                    t.span,
+                    1,
+                )),
+                body,
+                empty,
+            )
+        } else if self.at("comptime") && self.tokens[self.pos + 1].text == "for" {
             self.pos += 2;
             let label = self.name()?;
             self.need("in")?;

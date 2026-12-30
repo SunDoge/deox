@@ -147,7 +147,11 @@ pub fn bindings(
         }
     }
     if typescript {
-        let optional = if types.imports.is_empty() { "?" } else { "" };
+        let optional = if !module.iter().any(|m| types.imports.contains(&m.sig.name)) {
+            "?"
+        } else {
+            ""
+        };
         writeln!(out,"export function instantiate(source: BufferSource | WebAssembly.Module | Response, imports{optional}: Imports): Promise<{{ instance: WebAssembly.Instance; memory: WebAssembly.Memory; exports: Exports }}>;").unwrap();
     } else {
         out.push_str("];\n");

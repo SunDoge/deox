@@ -2,8 +2,8 @@ use super::*;
 use crate::syntax::{Heap, Storage};
 
 impl Writer<'_> {
-    pub(super) fn memory_globals(&mut self) {
-        if !self.types.storage.is_empty() {
+    pub(super) fn memory_globals(&mut self, live: Option<&crate::optimize::Live>) {
+        if !self.types.storage.is_empty() && live.is_none_or(|l| l.memory) {
             let runtime = include_str!("../../lib/memory.ll");
             // All integer widths in this template represent counts, byte
             // offsets or pointers. User u64 values are emitted separately.
@@ -27,6 +27,9 @@ impl Writer<'_> {
             }
         }
         for (id, bytes) in self.types.literals.iter().enumerate() {
+            if live.is_some_and(|l| !l.literals[id]) {
+                continue;
+            }
             let data = bytes
                 .iter()
                 .map(|v| format!("\\{v:02X}"))

@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 pub struct Sources {
+    pub(crate) debug: bool,
+    pub(crate) all: bool,
     pub(crate) target: Option<crate::target::Target>,
     pub(crate) text: String,
     files: Vec<(usize, String)>,
@@ -18,7 +20,12 @@ impl Sources {
         self
     }
     pub fn load(path: &str, src: &str) -> Result<Self, String> {
+        Self::configured(path, src, true, true)
+    }
+    pub fn configured(path: &str, src: &str, debug: bool, all: bool) -> Result<Self, String> {
         let mut sources = Self {
+            debug,
+            all,
             target: None,
             text: String::new(),
             files: vec![],
@@ -33,6 +40,7 @@ impl Sources {
     /// including file boundaries and the distinction between mod and dep.
     pub fn fingerprint(&self) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
+        h.update(&[self.debug as u8, self.all as u8]);
         if let Some(target) = self.target {
             h.update(target.zig.as_bytes());
         }
@@ -74,13 +82,30 @@ impl Sources {
         if !self.files.is_empty() {
             self.text.push('\n')
         }
+        let derived;
+        let src = if src.contains("persist")
+            && src.contains("#")
+            && let Ok(mut tokens) = crate::lex::lex(src)
+        {
+            crate::config::select(&mut tokens, self.debug)
+                .map_err(|e| format!("{}: {}", path.display(), e.1))?;
+            derived = crate::persist::expand(src, &tokens, self.debug)
+                .map_err(|e| format!("{}: E1101 {e}", path.display()))?;
+            &derived
+        } else {
+            src
+        };
         let start = self.text.len();
         self.packages.push(package);
         self.files.push((start, path.display().to_string()));
         self.text.push_str(src);
-        if (src.contains("mod") || src.contains("dep"))
-            && let Ok(tokens) = crate::lex::lex(src)
+        if (src.contains("mod") || src.contains("dep") || src.contains("use"))
+            && let Ok(mut tokens) = crate::lex::lex(src)
         {
+            crate::config::select(&mut tokens, self.debug)
+                .map_err(|err| format!("{}: {}", path.display(), err.1))?;
+            let imports = crate::imports::Imports::scan(&tokens, &mut self.text, start)
+                .map_err(|e| format!("{}: E0506 {e}", path.display()))?;
             let mut depth = 0usize;
             for window in tokens.windows(3) {
                 let [kw, name, semi] = window else {
@@ -96,11 +121,27 @@ impl Sources {
                                 .text
                                 .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') =>
                     {
+                        let range = kw.span.start..semi.span.end;
+                        let spaces = src.as_bytes()[range.clone()]
+                            .iter()
+                            .map(|b| if *b == b'\n' { '\n' } else { ' ' })
+                            .collect::<String>();
+                        self.text
+                            .replace_range(start + range.start..start + range.end, &spaces);
+                        let requested = imports.names.get(name.text);
+                        if !self.all
+                            && requested.is_some_and(|list| {
+                                list.iter().all(|item| !imports.used.contains(item))
+                            })
+                        {
+                            continue;
+                        }
                         let file = path.with_file_name(format!("{}.dx", name.text));
                         let dep = match std::fs::read_to_string(&file) {
                             Ok(body) => body,
                             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                                 let lib = match name.text {
+                                    "persist" => include_str!("../lib/persist.dx"),
                                     "memory" => include_str!("../lib/memory.dx"),
                                     "stack" => include_str!("../lib/stack.dx"),
                                     "core" => include_str!("../lib/core.dx"),
@@ -111,13 +152,26 @@ impl Sources {
                             }
                             Err(e) => return Err(format!("{}: E0505 {e}", file.display())),
                         };
-                        let range = kw.span.start..semi.span.end;
-                        let spaces = src.as_bytes()[range.clone()]
-                            .iter()
-                            .map(|b| if *b == b'\n' { '\n' } else { ' ' })
-                            .collect::<String>();
-                        self.text
-                            .replace_range(start + range.start..start + range.end, &spaces);
+                        if let Some(names) = requested
+                            && let Ok(mut symbols) = crate::lex::lex(&dep)
+                        {
+                            crate::config::select(&mut symbols, self.debug)
+                                .map_err(|e| format!("{}: {}", file.display(), e.1))?;
+                            for item in names {
+                                if !symbols.windows(2).any(|pair| {
+                                    matches!(
+                                        pair[0].text,
+                                        "fn" | "struct" | "enum" | "trait" | "type"
+                                    ) && pair[1].text == *item
+                                }) {
+                                    return Err(format!(
+                                        "{}: E0506 no declaration {item} in {}",
+                                        path.display(),
+                                        name.text
+                                    ));
+                                }
+                            }
+                        }
                         let owner = if kw.text == "dep" {
                             self.files.len()
                         } else {

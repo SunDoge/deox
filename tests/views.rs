@@ -111,7 +111,7 @@ fn warnings_are_independent() {
         fs::write(&file, src).unwrap();
         for strict in [false, true] {
             let mut c = Command::new(env!("CARGO_BIN_EXE_deox"));
-            c.arg("check").arg(&file).env("PATH", "");
+            c.args(["check", "--all"]).arg(&file).env("PATH", "");
             if strict {
                 c.arg("--strict");
             }

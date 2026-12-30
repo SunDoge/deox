@@ -7,6 +7,7 @@ dx=target/debug/deox
 for example in owners modern async closures; do
     "$dx" build "examples/$example.dx" --target wasm32-wasi -O2 -o "$dir/$example.wasm"
 done
+"$dx" build examples/restart.dx --target wasm32-wasi --profile debug -O2 -o "$dir/restart.wasm"
 python tests/wasm/wasi.py "$dir"/*.wasm
 # Require the direct backend here so fallback cannot mask a broken worker.
 for name in web wasi; do

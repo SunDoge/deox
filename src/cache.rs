@@ -148,6 +148,8 @@ impl Objects<'_> {
     }
 }
 
+pub const MAX_UNITS: usize = 4096;
+
 // The index contains only a validated IR digest, never paths or executables.
 // Tool, optimization, epoch and object checksum checks still apply on hits.
 pub struct Index {
@@ -198,7 +200,7 @@ impl Index {
         tool: &OsStr,
     ) -> Option<Vec<PathBuf>> {
         let keys = read_entry(&self.path)?;
-        if keys.is_empty() || !keys.len().is_multiple_of(32) || keys.len() > 16 * 32 {
+        if keys.is_empty() || !keys.len().is_multiple_of(32) || keys.len() > MAX_UNITS * 32 {
             return None;
         }
         keys.as_chunks::<32>()

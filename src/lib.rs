@@ -1,9 +1,12 @@
 mod builtin;
 mod check;
 mod comptime;
+mod config;
 mod coroutine;
+mod demand;
 mod ffi;
 mod flow;
+mod imports;
 mod lex;
 mod llvm;
 mod lower;
@@ -16,6 +19,7 @@ pub use modules::Sources;
 mod mono;
 mod optimize;
 mod parse;
+mod persist;
 pub mod syntax;
 pub mod target;
 mod traits;
@@ -198,7 +202,15 @@ fn compile_module(
             " ".repeat(col - 1)
         )
     };
-    let ast = parse::parse(src, |offset| sources.file(offset), sources.target).map_err(report)?;
+    let ast = parse::parse(
+        src,
+        |offset| sources.file(offset),
+        sources.target,
+        sources.debug,
+        sources.all,
+        timer.enabled,
+    )
+    .map_err(report)?;
     timer.mark("parse");
     let mut types = ast.types;
     for ((name, head), imp) in &types.implementations {
@@ -234,7 +246,7 @@ fn compile_module(
     }
     types.env.borrow_mut().clear();
     timer.mark("resolve + type");
-    let hir = mono::collect(&templates, &mut types, timer.enabled).map_err(report)?;
+    let hir = mono::collect(&templates, &mut types, sources.all, timer.enabled).map_err(report)?;
     if timer.enabled {
         eprintln!(
             "constraint queries: {}\ncache hits: {}\ngeneric bodies checked: {}\ninstances: {}",
@@ -306,7 +318,7 @@ fn compile_module(
     let ir = llvm::emit(
         &module,
         &types,
-        live.as_deref(),
+        live.as_ref(),
         types.lifetime.then_some(sources),
     );
     timer.mark("LLVM IR");

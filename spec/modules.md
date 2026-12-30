@@ -8,4 +8,6 @@
 
 测试见 tests/modules.rs。
 
-- PKG-01 dep foo; 把相邻文件作为独立源码包合并。impl 的 Trait 或最外层类型必须来自该包，合并后重复实现报错。内置 core、stack、arena 在同名文件不存在时可用。
+- PKG-01 dep foo; 把相邻文件作为独立源码包合并。impl 的 Trait 或最外层类型必须来自该包，合并后重复实现报错。内置 core、memory、stack、arena、persist 在同名文件不存在时可用。
+
+- MOD-02 配置条件和显式 use 清单控制加载时机，见[按需编译](demand.md)。

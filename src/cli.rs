@@ -20,6 +20,12 @@ pub enum Command {
 /// Check types and report reference warnings
 #[derive(Args)]
 pub struct Check {
+    /// Check every body in the active build profile
+    #[usage(long)]
+    pub all: bool,
+    /// Select build.debug or build.release (default debug)
+    #[usage(long, choices("debug", "release"))]
+    pub profile: Option<String>,
     /// Check against the selected target layout
     #[usage(long)]
     pub target: Option<String>,
@@ -39,6 +45,9 @@ pub struct Check {
 /// Compile a program or emit a library, Rust bindings or IR
 #[derive(Args)]
 pub struct Build {
+    /// Override build profile (default debug at -O0, release otherwise)
+    #[usage(long, choices("debug", "release"))]
+    pub profile: Option<String>,
     /// Zig or Rust target triple (see deox targets). Defaults to native
     #[usage(long)]
     pub target: Option<String>,
@@ -66,6 +75,9 @@ pub struct Build {
     pub backend: Option<crate::backend::Backend>,
     #[usage(long)]
     pub cache_dir: Option<PathBuf>,
+    /// Cache native debug objects per function (requires --cache-dir)
+    #[usage(long)]
+    pub function_cache: bool,
     #[usage(long)]
     pub timings: bool,
     #[usage(long)]

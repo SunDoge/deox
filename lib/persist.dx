@@ -1,0 +1,55 @@
+// Debug snapshot v1. Keys include the field type. Lengths are little endian.
+mod memory;
+
+fn dx_put_word(out:&mut Vec<u8>, value:u64, width:usize) {
+    for i in 0usize..width {
+        out.push(u8((value >> (u64(i)*8u64)) & 255u64))
+    }
+}
+fn dx_read_word(bytes:&[u8])->u64 {
+    let mut result = 0u64
+    for i in 0usize..bytes.len() {
+        result |= u64(bytes[i]) << (u64(i)*8u64)
+    }
+    result
+}
+fn dx_put_field(out:&mut Vec<u8>, key:&[u8], length:usize) {
+    assert(u64(length) <= 0xffff_ffffu64)
+    out.push(u8(key.len()))
+    for i in 0usize..key.len() { out.push(key[i]) }
+    dx_put_word(out,u64(length),4)
+}
+fn dx_snapshot_valid(data:&[u8])->bool {
+    if data.len()<3 || data[0]!=68u8 || data[1]!=88u8 || data[2]!=1u8 {return false}
+    let mut pos=3usize
+    while pos<data.len() {
+        let n=usize(data[pos])
+        pos+=1
+        if n>data.len()-pos {return false}
+        pos+=n
+        if data.len()-pos<4 {return false}
+        let length=usize(dx_read_word(&data[pos..pos+4]))
+        pos+=4
+        if length>data.len()-pos {return false}
+        pos+=length
+    }
+    true
+}
+// Only called after validating the complete snapshot.
+fn dx_find_field(data:&[u8], key:&[u8])->usize {
+    let mut pos=3usize
+    while pos<data.len() {
+        let n=usize(data[pos])
+        pos+=1
+        if n==key.len() {
+            let mut same=true
+            for i in 0usize..n {
+                if data[pos+i]!=key[i] {same=false;break}
+            }
+            if same {return pos+n}
+        }
+        pos+=n
+        pos+=4+usize(dx_read_word(&data[pos..pos+4]))
+    }
+    0usize
+}
