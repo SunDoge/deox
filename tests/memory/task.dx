@@ -1,4 +1,4 @@
-mod memory;
+import std.memory as mem;
 
 async fn task()->i32 {
     let value=42
@@ -8,8 +8,8 @@ async fn task()->i32 {
 }
 
 fn main()->i32 {
-    let a=limited_allocator(usize(1024))
-    let mut owner=box_in(a,task())
+    let a=mem.limited_allocator(usize(1024))
+    let mut owner=mem.box_in(a,task())
     assert(poll((&mut owner).get_mut())==false)
     let mut queue=vec_inferred(owner,a)
     (&mut queue).reserve(usize(16))
@@ -18,8 +18,8 @@ fn main()->i32 {
     result((&queue).get(usize(0)).get())
 }
 
-fn vec_inferred<T:Move>(item:T,a:Allocator)->Vec<T>{
-    let mut queue=vec_in::<T>(a)
+fn vec_inferred<T:Move>(item:T,a:mem.Allocator)->mem.Vec<T>{
+    let mut queue=mem.vec_in::<T>(a)
     (&mut queue).push(item)
     queue
 }

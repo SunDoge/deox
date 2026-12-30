@@ -20,7 +20,7 @@ pixi run target/debug/deox build examples/wasm/web.dx --emit js -o target/web.mj
 pixi run target/debug/deox build examples/wasm/web.dx --emit ts -o target/web.d.mts
 ```
 
-这三种输出默认选择 `wasm32-freestanding`，也可指定 `wasm32-unknown-unknown`。模块必须有 `export fn`，不能定义 main。JS 是 ES 模块，TS 是配套的声明文件。接口修改后应重新生成三份文件。将文件放在同一 HTTP 目录，在该目录的浏览器模块中运行以下代码。
+这三种输出默认选择 `wasm32-freestanding`，也可指定 `wasm32-unknown-unknown`。模块必须有 `#[export] fn`，不能定义 main。JS 是 ES 模块，TS 是配套的声明文件。接口修改后应重新生成三份文件。将文件放在同一 HTTP 目录，在该目录的浏览器模块中运行以下代码。
 
 ```js
 import { instantiate } from './web.mjs';

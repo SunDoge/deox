@@ -18,6 +18,7 @@ mod web;
 pub use modules::Sources;
 mod mono;
 mod optimize;
+mod package;
 mod parse;
 mod persist;
 pub mod syntax;
@@ -209,6 +210,7 @@ fn compile_module(
         sources.debug,
         sources.all,
         timer.enabled,
+        &sources.scopes,
     )
     .map_err(report)?;
     timer.mark("parse");
@@ -235,7 +237,7 @@ fn compile_module(
     if matches!(output, Output::Library | Output::Js | Output::Ts)
         && (main || types.exports.is_empty())
     {
-        return Err("E0504 library requires export fn and no main".into());
+        return Err("E0504 library requires #[export] fn and no main".into());
     }
     let solver = traits::Solver::default();
     let templates = typed::check(ast.functions, &types, &solver).map_err(report)?;

@@ -1,17 +1,17 @@
-mod memory;
-fn test()->Option<i32>{
-    let a=limited_allocator(usize(8))
+import std.core; import std.memory as mem;
+fn test()->core.Option<i32>{
+    let a=mem.limited_allocator(usize(8))
     assert(match a.allocate(usize(9)) { None=>true,Some(_)=>false })
     let huge=usize(2147483647)*usize(2147483647)*usize(4)
-    assert(match allocator().allocate(huge) {None=>true,Some(_)=>false})
+    assert(match mem.allocator().allocate(huge) {None=>true,Some(_)=>false})
     let empty=a.allocate(usize(0))?
     a.deallocate(empty)
     let mut block=a.allocate(usize(8))?
     let bytes=(&mut block).bytes_mut()
     assert(bytes[0]==u8(0))
     bytes[2]=u8(40)
-    let mut first=vec_in::<i32>(a)
-    let mut second=vec_in::<i32>(limited_allocator(usize(12)))
+    let mut first=mem.vec_in::<i32>(a)
+    let mut second=mem.vec_in::<i32>(mem.limited_allocator(usize(12)))
     assert((&first).allocator().limit==usize(8))
     assert((&second).allocator().limit==usize(12))
     (&mut first).push(i32(bytes[2]))
@@ -22,11 +22,11 @@ fn test()->Option<i32>{
     assert((&first).capacity()==usize(2))
     (&mut second).reserve(usize(3))
     assert((&second).capacity()==usize(3))
-    let mut unlimited=vec::<i32>()
+    let mut unlimited=mem.vec::<i32>()
     assert((&mut unlimited).try_reserve(huge)==false)
     let slot=(&mut first).get_mut(usize(0))
     *slot=40
     let popped=(&mut first).pop()?
-    Option::Some(popped+*(&first).get(usize(0)))
+    core.Option::Some(popped+*(&first).get(usize(0)))
 }
-fn main()->i32 { unwrap_or(test(),1) }
+fn main()->i32 { core.unwrap_or(test(),1) }

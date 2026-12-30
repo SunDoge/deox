@@ -6,11 +6,11 @@
 
 ```deox
 if comptime build.debug {
-    mod inspector;
+    import app.inspector
 }
 
 fn main() -> i32 {
-    if comptime build.debug { inspect() }
+    if comptime build.debug { inspector.inspect() }
     42
 }
 ```
@@ -30,31 +30,25 @@ pixi run target/debug/deox build examples/restart.dx -O2 --profile debug --timin
 ## 显式引入模块
 
 ```deox
-mod core;
-use core::{Option, unwrap_or};
-
-dep theme;
-use theme::accent;
+import std.core
+import app.theme
 
 fn main() -> i32 {
-    unwrap_or(Option::Some(42), 0)
+    core.unwrap_or(core.Option::Some(42), 0)
 }
 ```
 
-- `mod` 声明同包模块，`dep` 声明外部包。保留裸声明会直接加载，适合提供隐式实现的模块。
-- 同文件的 `use` 清单列出可以触发加载的名字。上例普通构建跳过 theme，`check --all` 仍会读取它。引用判断按当前配置下的标识符保守匹配，局部同名变量或未调用函数中的名字也可能触发加载。
-- 加载时检查清单中的声明。重复导入同名符号、缺少配套的 mod 或 dep、找不到指定声明会报告 E0506。导入环仍报 E0505。
-- 当前所有已加载文件共享声明空间。`use` 仅控制加载时机，不提供 Rust 的可见性、改名或独立命名空间。每个使用模块的文件应显式声明自己的依赖。互相依赖的页面可把共享状态提取到第三个模块。
+普通构建根据当前配置中的 `模块名.成员` 引用加载文件。上例跳过 theme，`check --all` 会读取它。未调用的函数体中出现的引用也可能触发加载。只在调试时使用的模块可以通过顶层配置条件排除。文件间的名字不会自动传递，见[模块与包](modules.md)。
 
 ## 开发状态快照
 
 ```deox
-mod memory;
+import std.memory as mem
 
 #[persist]
 struct State {
     #[rename("count")] total: i32,
-    query: String,
+    query: mem.String,
     #[transient] texture: u64,
 }
 ```
@@ -74,12 +68,12 @@ pixi run demand-bench
 
 默认按组缓存。可选的 `--function-cache` 用于 Pixi 原生 Debug 后端，每个对象的键包含函数 IR、引用的声明和共享布局等信息。修改源码后仍要重新运行前端，共享声明与常量变化可能影响多个对象。超过 4096 个函数或重复的模块头超过 64 MiB 时回退分组。此选项增加文件读写和链接输入，建议先在实际工程上测量。
 
-Intel Core Ultra 9 285K，Linux x86-64，Release 编译器。主文件返回 42，另一个模块包含 2000 个未调用的五行函数。先预热一次，然后独立启动 9 次取中位数，关闭 Deox 缓存。数字均为毫秒，不含 Cargo 和 Pixi 启动。对照版为 `000028a` 同一编译器源码对应的旧二进制，设置 `DEOX_BASELINE` 可指定旧版路径。
+Linux x86-64，Release 编译器。主文件返回 42，对比在入口内放入 2000 个未调用的五行函数和把它们放进未引用模块。先预热一次，然后独立启动 9 次取中位数，关闭 Deox 缓存。数字均为毫秒，不含 Cargo 和 Pixi 启动。
 
-|操作|原始构建|跳过函数体|使用清单跳过整个模块|
-|---|---:|---:|---:|
-|check|12.70|3.88|0.63|
-|输出 LLVM IR|13.49|4.36|0.80|
-|Debug 可执行文件|25.15|15.85|11.03|
+|操作|入口内跳过函数体|跳过未引用模块|
+|---|---:|---:|
+|check|4.02|0.52|
+|输出 LLVM IR|4.17|0.70|
+|Debug 可执行文件|12.41|7.64|
 
 此基准衡量未用代码的开销，不能代表一万行全部可达的应用或 GUI 刷新耗时。

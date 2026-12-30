@@ -26,11 +26,11 @@ pixi run wasm-check
 pixi run wasm-bench
 ```
 
-WASI 程序使用 `main`。浏览器和 Node.js 模块使用 `export fn`，通过 `extern "C" fn` 调用 JavaScript。见 [WebAssembly 指南](spec/wasm.md)。
+WASI 程序使用 `main`。浏览器和 Node.js 模块使用 `#[export] fn`，通过 `extern "C" fn` 调用 JavaScript。见 [WebAssembly 指南](spec/wasm.md)。
 
 ## Rust 互操作
 
-使用 `export fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
+使用 `#[export] fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
 
 CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出格式和链接选项。
 
@@ -131,9 +131,11 @@ target/hash
 
 ## 模块和标准库
 
-使用 `mod core; use core::{Option, unwrap_or};` 可按名字触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build.debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
+使用 `import std.core` 后，通过 `core.unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build.debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
 
-`mod foo;` 读入同目录的 foo.dx，`dep foo;` 将文件作为独立包合并，并检查实现归属。当前同一构建共享声明名字空间。找不到同目录模块时可使用内置的 core、memory、stack、arena 和 persist。core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
+每个文件独立命名。`import app.pages.home as page` 引入当前包的页面，`page.render()` 调用其公开函数。依赖包由 `deox.toml` 中的本地路径声明。`pub` 控制跨文件访问，`#[export]` 控制 ABI 导出，两者可写成 `#[export] pub fn`。见[模块与包](spec/modules.md)。
+
+标准库的 core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
 
 [分词样例](examples/tokens.dx) 使用 Arena 保存两个数字节点，用跨节点引用重建数值，再调用 C 库 abs。支持的 C 签名和限制见[模块规范](spec/modules.md)。
 
@@ -240,7 +242,7 @@ fn main() -> i32 {
 
 ## try 块与错误传播
 
-`mod core;` 提供 `Result<T,E>` 和 `Option<T>`。[示例](examples/try.dx) 中的 `checked` 返回 `Result<i32,i32>`。
+`import std.core` 提供 `core.Result<T,E>` 和 `core.Option<T>`。[示例](examples/try.dx) 中的 `checked` 返回 `Result<i32,i32>`。
 
 ```rust
 let value = try {
@@ -259,14 +261,14 @@ match value { Ok(sum) => sum, Err(code) => code }
 ## 分配器和容器
 
 ```rust
-mod memory;
+import std.memory as mem
 
 fn main() -> i32 {
-    let a = limited_allocator(usize(128))
-    let mut values = vec_in::<i32>(a)
+    let a = mem.limited_allocator(usize(128))
+    let mut values = mem.vec_in::<i32>(a)
     (&mut values).push(40)
-    let extra = box_init_in(a) [] || { 2 }
-    let mut label = string_in(a)
+    let extra = mem.box_init_in(a) [] || { 2 }
+    let mut label = mem.string_in(a)
     (&mut label).push_str("Deox")
     *(&values).get(usize(0)) + *(&extra).get()
 }

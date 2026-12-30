@@ -1,15 +1,15 @@
-mod memory;
+import std.memory as mem;
 
 #[size_of::<usize>() == 4]
 #[size_of::<&i32>() == 4]
 #[size_of::<&[u8]>() == 8]
-#[size_of::<Box<i32>>() == 4]
-#[size_of::<Vec<u64>>() == 16]
-#[size_of::<String>() == 16]
+#[size_of::<mem.Box<i32>>() == 4]
+#[size_of::<mem.Vec<u64>>() == 16]
+#[size_of::<mem.String>() == 16]
 #[align_of::<usize>() == 4]
 #[align_of::<u64>() == 8]
 fn main() -> i32 {
-    let mut numbers = Vec::<u64>.new()
+    let mut numbers = mem.Vec::<u64>.new()
     numbers.push(0x1_0000_0000u64)
     numbers.push(42)
     let upper: usize = comptime { ~0usize }

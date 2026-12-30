@@ -21,12 +21,12 @@ fn object_identity_and_corruption() {
     let root = std::env::temp_dir().join(format!("dx-cache-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let input = root.join("main.dx");
-    fs::write(&input, "mod lib;fn main()->i32{value()}").unwrap();
+    fs::write(&input, "import app.lib;fn main()->i32{lib.value()}").unwrap();
     let lib = root.join("lib.dx");
-    fs::write(&lib, "fn value()->i32{42}").unwrap();
+    fs::write(&lib, "pub fn value()->i32{42}").unwrap();
     compile(&root, "-O0", false, 42);
     let bytes = fs::read(root.join("app")).unwrap();
-    fs::write(&lib, "// comment\nfn value()->i32{42}").unwrap();
+    fs::write(&lib, "// comment\npub fn value()->i32{42}").unwrap();
     compile(&root, "-O0", true, 42);
     assert_eq!(bytes, fs::read(root.join("app")).unwrap());
     compile(&root, "-O0", true, 42);
@@ -49,9 +49,9 @@ fn object_identity_and_corruption() {
     compile(&root, "-O0", false, 42);
     compile(&root, "-O2", false, 42);
     compile(&root, "-O2", true, 42);
-    fs::write(&lib, "fn value()->i32{41}").unwrap();
+    fs::write(&lib, "pub fn value()->i32{41}").unwrap();
     compile(&root, "-O0", false, 41);
-    fs::write(&lib, "fn value()->i32{missing}").unwrap();
+    fs::write(&lib, "pub fn value()->i32{missing}").unwrap();
     let r = Command::new(env!("CARGO_BIN_EXE_deox"))
         .arg("build")
         .arg(input)
@@ -74,9 +74,22 @@ fn source_index_tracks_package_ownership() {
     let root = std::env::temp_dir().join(format!("dx-cache-owner-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let src = root.join("main.dx");
-    let body = "impl Count for X{} fn main()->i32{42}";
-    fs::write(root.join("lib.dx"), "trait Count{} struct X{}").unwrap();
-    fs::write(&src, format!("mod lib;{body}")).unwrap();
+    fs::create_dir_all(root.join("vendor")).unwrap();
+    fs::write(
+        root.join("deox.toml"),
+        r#"[dependencies]
+other={path="vendor"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("vendor/deox.toml"), "").unwrap();
+    fs::write(
+        root.join("vendor/lib.dx"),
+        "pub trait Count{} pub struct X{}",
+    )
+    .unwrap();
+    let body = "impl other.Count for other.X{} fn main()->i32{42}";
+    fs::write(root.join("lib.dx"), "pub trait Count{} pub struct X{}").unwrap();
+    fs::write(&src, format!("import app.lib as other;{body}")).unwrap();
     compile(&root, "-O0", false, 42);
     let build = || {
         Command::new(env!("CARGO_BIN_EXE_deox"))
@@ -92,9 +105,22 @@ fn source_index_tracks_package_ownership() {
     let r = build();
     assert!(r.status.success());
     assert!(String::from_utf8_lossy(&r.stderr).contains("source + object cache hit"));
-    // The loader replaces either declaration with the same number of spaces.
-    fs::write(&src, format!("dep lib;{body}")).unwrap();
+    fs::write(&src, format!("import other;{body}")).unwrap();
     let r = build();
     assert!(!r.status.success() && String::from_utf8_lossy(&r.stderr).contains("orphan"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn alias_mapping_participates_in_source_cache() {
+    let root = std::env::temp_dir().join(format!("dx-cache-alias-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("a.dx"), "pub fn value()->i32{40}").unwrap();
+    fs::write(root.join("b.dx"), "pub fn value()->i32{2}").unwrap();
+    for (first, second, answer) in [("x", "y", 38), ("y", "x", 218)] {
+        // Only the bindings change. Both files retain the same load order.
+        fs::write(root.join("main.dx"),format!("import app.a as {first};import app.b as {second};fn main()->i32{{x.value()-y.value()}}")).unwrap();
+        compile(&root, "-O0", false, answer);
+    }
     fs::remove_dir_all(root).unwrap();
 }

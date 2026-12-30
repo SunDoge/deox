@@ -16,12 +16,14 @@ pub fn parse(
     debug: bool,
     all: bool,
     timings: bool,
+    scopes: &[crate::imports::Scope],
 ) -> Result<Program> {
     let mut tokens = lex(src)?;
     for t in &mut tokens {
         t.span.file = file(t.span.start)
     }
     crate::config::select(&mut tokens, debug)?;
+    let visibility = crate::imports::resolve(&mut tokens, scopes)?;
     let deferred = if all {
         Default::default()
     } else {
@@ -84,6 +86,7 @@ pub fn parse(
         expanding: vec![],
         generics: vec![],
         types: Types {
+            visibility,
             target,
             record_params,
             ..Types::default()
@@ -127,10 +130,12 @@ pub fn parse(
             }
             p.types.c_records.insert(p.types.records.len());
         }
-        if p.eat("export") {
-            p.eat("\"C\"");
+        if p.at("#") && p.tokens.get(p.pos + 2).is_some_and(|t| t.text == "export") {
+            for token in ["#", "[", "export", "]"] {
+                p.need(token)?;
+            }
             if !p.at("fn") {
-                return Err(p.cur().span.error("E0504 expected export fn"));
+                return Err(p.cur().span.error("E0504 expected #[export] fn"));
             }
             let f = p.function(None, false, false)?;
             if !f.generics.is_empty() || f.ret == Ty::Never || f.name.0 == "main" {
@@ -474,7 +479,9 @@ impl<'a> Parser<'a> {
                 t.text,
                 "match"
                     | "enum"
-                    | "mod"
+                    | "import"
+                    | "as"
+                    | "pub"
                     | "trait"
                     | "extern"
                     | "type"

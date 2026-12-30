@@ -33,7 +33,7 @@ done
 # Replacing a link input must affect the next build even on an object hit.
 cmd=("$dx" build examples/wasm/web.dx --emit wasm --timings --cache-dir "$dir/cache" --link "$dir/extra.o")
 for n in 40 42; do
-    echo "export fn extra() -> i32 { $n }" >"$dir/extra.dx"
+    echo "#[export] fn extra() -> i32 { $n }" >"$dir/extra.dx"
     "$dx" build "$dir/extra.dx" --target wasm32-freestanding --emit obj -o "$dir/extra.o"
     "${cmd[@]}" -o "$dir/linked" 2>"$dir/timing"
     node -e 'const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));

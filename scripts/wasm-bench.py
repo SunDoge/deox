@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(dir="target") as tmp:
     for target in ["wasm32-wasi", "wasm32-freestanding"]:
         body = original
         if target == "wasm32-freestanding":
-            body = body.replace("fn main()", "export fn answer()")
+            body = body.replace("fn main()", "#[export] fn answer()")
         for level in ["-O0", "-O2", "-Oz"]:
             full = [source, "--target", target, level]
             cached = full + ["--cache-dir", root / (target + level)]

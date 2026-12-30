@@ -1,19 +1,19 @@
-mod memory;
+import std.memory as mem;
 
 #[persist]
 struct State {
     count: i32,
-    query: String,
+    query: mem.String,
     selected: usize,
     open: bool,
     #[transient] texture: u64,
 }
 
 fn main() -> i32 {
-    let mut state = State(42, string("Deox"), 7, true, 9u64)
+    let mut state = State(42, mem.string("Deox"), 7, true, 9u64)
     if comptime build.debug {
         let data = state.save()
-        let mut next = State(0, string(""), 0, false, 0u64)
+        let mut next = State(0, mem.string(""), 0, false, 0u64)
         assert(next.restore(data.as_slice()))
         assert(next.open && next.selected == 7)
         assert(next.texture == 0u64)

@@ -1,23 +1,23 @@
-mod memory;
+import std.memory as mem;
 
 #[repr(C)]
 struct Mixed { flag: bool, large: u64, count: usize, pair: [i32; 2] }
 
 extern "C" fn change(items: &mut [i32], count: &mut usize) -> u64;
 
-export fn mutate(value: &mut Mixed) {
+#[export] fn mutate(value: &mut Mixed) {
     value.large = change(&mut value.pair[0..2], &mut value.count)
     value.flag = !value.flag
 }
 
-export fn wide(x: u64) -> u64 { x }
-export fn offset(x: usize) -> usize { x + 1 }
-export fn narrow(x: u64) -> usize { usize(x) }
-export fn signed(x: usize) -> i32 { i32(x) }
-export fn shift(n: usize) -> usize { 1usize << n }
-export fn update(bytes: &mut [u8], delta: u8) {
-    let mut v=Vec::<u8>.new()
+#[export] fn wide(x: u64) -> u64 { x }
+#[export] fn offset(x: usize) -> usize { x + 1 }
+#[export] fn narrow(x: u64) -> usize { usize(x) }
+#[export] fn signed(x: usize) -> i32 { i32(x) }
+#[export] fn shift(n: usize) -> usize { 1usize << n }
+#[export] fn update(bytes: &mut [u8], delta: u8) {
+    let mut v=mem.Vec::<u8>.new()
     for i in 0usize..bytes.len() { v.push(bytes[i] + delta) }
     for i in 0usize..bytes.len() { bytes[i] = v[i] }
 }
-export fn fail(bytes: &[u8]) -> u8 { bytes[bytes.len()] }
+#[export] fn fail(bytes: &[u8]) -> u8 { bytes[bytes.len()] }

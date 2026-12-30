@@ -1,8 +1,8 @@
-mod core;
+import std.core;
 
-fn checked(x: i32) -> Result<i32, i32> {
-    if x < 0 { return Result::Err::<i32,i32>(1) }
-    Result::Ok::<i32,i32>(x)
+fn checked(x: i32) -> core.Result<i32, i32> {
+    if x < 0 { return core.Result::Err::<i32,i32>(1) }
+    core.Result::Ok::<i32,i32>(x)
 }
 
 fn compute(a: i32, b: i32) -> i32 {

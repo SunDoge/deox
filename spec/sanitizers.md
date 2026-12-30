@@ -31,7 +31,7 @@ echo $?  # 42
 ## 例子
 
 ```deox
-mod memory;
+import std.memory as mem
 fn main()->i32 {
     let mut v=vec::<i32>()
     (&mut v).push(42)

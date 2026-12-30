@@ -33,7 +33,7 @@ fn ts(types: &Types, t: Ty, import: bool) -> String {
         Ty::Bool => "boolean".into(),
         Ty::U64 => "bigint".into(),
         Ty::U8 | Ty::Usize | Ty::I32 => "number".into(),
-        Ty::Struct(i) => format!("Dx{}", types.records[i].name.0),
+        Ty::Struct(i) => format!("Dx{}", types.records[i].name.0.rsplit('$').next().unwrap()),
         Ty::Ref(i, _) => {
             let t = types.elem(i);
             let inner = ts(types, t, import);
@@ -79,7 +79,12 @@ pub fn bindings(
     for &id in &types.c_records {
         let r = &types.records[id];
         if typescript {
-            writeln!(out, "export interface Dx{} {{", r.name.0).unwrap();
+            writeln!(
+                out,
+                "export interface Dx{} {{",
+                r.name.0.rsplit('$').next().unwrap()
+            )
+            .unwrap();
             for (n, t) in &r.fields {
                 writeln!(out, "  {}: {};", n.0, ts(types, *t, false)).unwrap();
             }

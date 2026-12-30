@@ -1,8 +1,8 @@
-mod memory;
+import std.memory as mem;
 fn main()->i32 {
-    let owned=string("")
+    let owned=mem.string("")
     assert(owned.len()==usize(0))
-    let mut s=string_in(limited_allocator(usize(12)))
+    let mut s=mem.string_in(mem.limited_allocator(usize(12)))
     assert((&mut s).try_push_str("你好"))
     let b=(&s).as_bytes()
     assert((&mut s).try_push_str(b))

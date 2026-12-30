@@ -35,14 +35,14 @@ fn records_enums_and_iteration() {
     native(
         "scopes",
         r#"
-    mod core;
+    import std.core;
     struct Size {w:usize,h:usize}
     fn shape(w:usize)->Size{.{h:2,w}}
     fn area(s:Size)->usize{s.w*s.h}
-    fn f(x:bool)->Result<u8,i32>{if x {return .Ok(42)}; .Err(-1)}
+    fn f(x:bool)->core.Result<u8,i32>{if x {return .Ok(42)}; .Err(-1)}
     fn noop(enabled:bool){if enabled {return};assert(false)}
     fn main()->i32{
-        let a:Option<u8>=.None
+        let a:core.Option<u8>=.None
         if let .Some(x)=a {return i32(x)}
         let .Err(e)=f(false) else {return 0}
         let .Ok(y)=f(true) else {return 0}
@@ -123,7 +123,7 @@ fn destructors_and_frozen_places() {
     native(
         "drop",
         r#"
-    mod memory;
+    import std.core; import std.memory as mem;
     struct R { n:i32 }
     impl Drop for R { fn drop(self){trace(self.n)} }
     struct Owner { value:R }
@@ -131,13 +131,13 @@ fn destructors_and_frozen_places() {
     fn main()->i32 {
         let mut a=Owner(R(1))
         a.value=R(2)
-        let mut v=Vec::<R>.new()
+        let mut v=mem.Vec::<R>.new()
         v.push(R(3))
         v.push(R(5))
         v.push(R(6))
         v[index()].n += 1
         for r in v { trace(10+r.n); break }
-        let z:Option<R>=.Some(R(7))
+        let z:core.Option<R>=.Some(R(7))
         if let .Some(x)=z {trace(10+x.n)}
         let mut data=[40,0]
         data[index()]+=if true{data[0]=1;2}else{0}
@@ -151,7 +151,7 @@ fn receivers_and_explicit_trailing() {
     native(
         "receivers",
         r#"
-    mod memory;
+    import std.memory as mem;
     #[immovable]
     struct R { x:i32 }
     trait Read {fn read(&self)->i32}
@@ -162,13 +162,13 @@ fn receivers_and_explicit_trailing() {
         fn visit(&self,f:impl Fn(i32)){f(self.x)}
     }
     fn main()->i32{
-        let mut v=Vec::<Box<R>>.new_in(allocator())
-        v.push(Box::<R>.init_in(allocator()) [] || { R {x:40} })
+        let mut v=mem.Vec::<mem.Box<R>>.new_in(mem.allocator())
+        v.push(mem.Box::<R>.init_in(mem.allocator()) [] || { R {x:40} })
         let r=v[0].get_mut()
         r.bump()
         r.bump()
         r.visit() [] |x| { assert(x==42)}
-        let mut s=String.new()
+        let mut s=mem.String.new()
         s.push_str("abc")
         assert(s.len()==3)
         v[0].get().read()
@@ -180,7 +180,7 @@ fn receivers_and_explicit_trailing() {
 fn diagnostics() {
     for src in [
         "fn id<T>(x:T)->T{x} fn main()->i32{id<i32>(42)}",
-        "mod memory; fn main()->i32{let v=Vec<i32>.new();0}",
+        "import std.memory as mem; fn main()->i32{let v=mem.Vec<i32>.new();0}",
     ] {
         assert!(deox::compile(src, "modern.dx", false, &mut deox::Timer::new(false)).is_err());
     }
@@ -190,11 +190,11 @@ fn diagnostics() {
         ("fn main()->i32{let n:usize=1u8;0}", "E0109"),
         ("fn main()->i32{let x=.None;0}", "E0401"),
         (
-            "mod memory; fn main()->i32{let v=vec::<i32>();v.push(1);0}",
+            "import std.memory as mem; fn main()->i32{let v=mem.vec::<i32>();v.push(1);0}",
             "E0301",
         ),
         (
-            "mod core;fn main()->i32{let x:Option<i32>=.Some(1);let .Some(k)=x else{0};k}",
+            "import std.core;fn main()->i32{let x:core.Option<i32>=.Some(1);let .Some(k)=x else{0};k}",
             "E0501",
         ),
         ("fn run(){}fn main()->i32{run(){1};0}", "E0801"),
@@ -293,12 +293,12 @@ fn closure_borrows_and_drop() {
     native(
         "closure-drop",
         r#"
-        mod memory;
+        import std.memory as mem;
         struct R{n:i32}
         impl Drop for R{fn drop(self){trace(self.n)}}
         fn make(r:R)->impl Fn()->i32{[move r] || {r.n}}
-        fn singleton<T:Move>(x:T)->Vec<T>{
-            let mut v=Vec::<T>.new()
+        fn singleton<T:Move>(x:T)->mem.Vec<T>{
+            let mut v=mem.Vec::<T>.new()
             v.push(x)
             v
         }
@@ -357,14 +357,14 @@ fn trailing_capture_lifetime_and_array_arguments() {
     native(
         "trailing-captures",
         r#"
-        mod memory;
+        import std.memory as mem;
         struct Owner { n:i32 }
         impl Drop for Owner {fn drop(self){trace(self.n)}}
         #[trailing]
         fn apply(f:impl Fn([i32;2])->i32)->i32 { f([40,2]) }
         fn main()->i32 {
             let r=Owner(7)
-            let failed=try_box_init_in(limited_allocator(1)) [move r] || {
+            let failed=mem.try_box_init_in(mem.limited_allocator(1)) [move r] || {
                 trace(99)
                 r.n
             }

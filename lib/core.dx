@@ -1,8 +1,8 @@
-enum Option<T> { None, Some(T) }
+pub enum Option<T> { None, Some(T) }
 impl<T: Copy> Copy for Option<T> {}
-enum Result<T,E> { Ok(T), Err(E) }
+pub enum Result<T,E> { Ok(T), Err(E) }
 impl<T: Copy,E: Copy> Copy for Result<T,E> {}
 
-fn unwrap_or<T: Copy>(value: Option<T>, fallback: T) -> T {
+pub fn unwrap_or<T: Copy>(value: Option<T>, fallback: T) -> T {
     match value { Some(x) => x, None => fallback }
 }

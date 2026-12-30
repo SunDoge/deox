@@ -1,16 +1,16 @@
-mod core;
-struct Stack { data:[i32;8], size:usize }
-fn stack()->Stack { Stack([0,0,0,0,0,0,0,0],usize(0)) }
+import std.core;
+pub struct Stack { data:[i32;8], size:usize }
+pub fn stack()->Stack { Stack([0,0,0,0,0,0,0,0],usize(0)) }
 impl Stack {
-    fn push(&mut self,x:i32)->() {
+    pub fn push(&mut self,x:i32)->() {
         self.data[self.size]=x
         let p=&mut self.size
         *p=*p+usize(1)
     }
-    fn pop(&mut self)->Option<i32> {
-        if self.size==usize(0) { return Option::None::<i32>() }
+    pub fn pop(&mut self)->core.Option<i32> {
+        if self.size==usize(0) { return core.Option::None::<i32>() }
         let p=&mut self.size
         *p=*p-usize(1)
-        Option::Some(self.data[self.size])
+        core.Option::Some(self.data[self.size])
     }
 }

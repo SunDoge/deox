@@ -1,7 +1,7 @@
-//! A package has one declaration namespace. Keep offsets into the composite
+//! Each source file owns a namespace. Keep offsets into the composite
 //! buffer so parser and MIR diagnostics can point back to each original file.
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 pub struct Sources {
@@ -11,8 +11,11 @@ pub struct Sources {
     pub(crate) text: String,
     files: Vec<(usize, String)>,
     pub(crate) packages: Vec<usize>,
-    active: HashSet<PathBuf>,
-    loaded: HashSet<PathBuf>,
+    completed: usize,
+    active: Vec<PathBuf>,
+    loaded: HashMap<PathBuf, usize>,
+    pub(crate) scopes: Vec<crate::imports::Scope>,
+    roots: Vec<crate::package::Package>,
 }
 impl Sources {
     pub fn with_target(mut self, target: crate::target::Target) -> Self {
@@ -30,14 +33,17 @@ impl Sources {
             text: String::new(),
             files: vec![],
             packages: vec![],
-            active: HashSet::new(),
-            loaded: HashSet::new(),
+            completed: 0,
+            active: vec![],
+            loaded: HashMap::new(),
+            scopes: vec![],
+            roots: vec![],
         };
         sources.add(Path::new(path), src, 0)?;
         Ok(sources)
     }
     /// Hash precisely the snapshot seen by parsing and orphan checking,
-    /// including file boundaries and the distinction between mod and dep.
+    /// including file boundaries and package ownership and alias bindings.
     pub fn fingerprint(&self) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
         h.update(&[self.debug as u8, self.all as u8]);
@@ -50,6 +56,16 @@ impl Sources {
             h.update(&owner.to_le_bytes());
             h.update(&path.len().to_le_bytes());
             h.update(path.as_bytes());
+        }
+        for scope in &self.scopes {
+            let mut aliases = scope.aliases.iter().collect::<Vec<_>>();
+            aliases.sort_unstable();
+            h.update(&aliases.len().to_le_bytes());
+            for (name, id) in aliases {
+                h.update(&name.len().to_le_bytes());
+                h.update(name.as_bytes());
+                h.update(&id.to_le_bytes());
+            }
         }
         h.update(self.text.as_bytes());
         h.finalize()
@@ -67,18 +83,36 @@ impl Sources {
     pub fn file(&self, offset: usize) -> u32 {
         (self.files.partition_point(|(start, _)| *start <= offset) - 1) as u32
     }
-    fn add(&mut self, path: &Path, src: &str, package: usize) -> Result<(), String> {
-        let key = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    fn add(&mut self, path: &Path, src: &str, package: usize) -> Result<usize, String> {
+        let key = if package == usize::MAX {
+            path.to_owned()
+        } else {
+            path.canonicalize().unwrap_or_else(|_| path.to_owned())
+        };
         if self.active.contains(&key) || self.active.len() >= 64 {
             return Err(format!(
-                "{}: E0505 module cycle or nesting limit",
+                "{}: E0505 module cycle or nesting limit: {} -> {}",
+                path.display(),
+                self.active
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" -> "),
                 path.display()
             ));
         }
-        if !self.loaded.insert(key.clone()) {
-            return Ok(());
+        if let Some(&id) = self.loaded.get(&key) {
+            if self.packages[id] != package {
+                return Err(format!(
+                    "{}: E0508 conflicting package owners",
+                    path.display()
+                ));
+            }
+            return Ok(id);
         }
-        self.active.insert(key.clone());
+        let id = self.files.len();
+        self.loaded.insert(key.clone(), id);
+        self.active.push(key);
         if !self.files.is_empty() {
             self.text.push('\n')
         }
@@ -99,91 +133,103 @@ impl Sources {
         self.packages.push(package);
         self.files.push((start, path.display().to_string()));
         self.text.push_str(src);
-        if (src.contains("mod") || src.contains("dep") || src.contains("use"))
+        self.scopes.push(Default::default());
+        if (id != 0 || src.contains("import") || src.contains("pub") || src.contains("use "))
             && let Ok(mut tokens) = crate::lex::lex(src)
         {
             crate::config::select(&mut tokens, self.debug)
-                .map_err(|err| format!("{}: {}", path.display(), err.1))?;
-            let imports = crate::imports::Imports::scan(&tokens, &mut self.text, start)
-                .map_err(|e| format!("{}: E0506 {e}", path.display()))?;
-            let mut depth = 0usize;
-            for window in tokens.windows(3) {
-                let [kw, name, semi] = window else {
-                    unreachable!()
-                };
-                match kw.text {
-                    "{" => depth += 1,
-                    "}" => depth = depth.saturating_sub(1),
-                    "mod" | "dep"
-                        if depth == 0
-                            && semi.text == ";"
-                            && name
-                                .text
-                                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') =>
-                    {
-                        let range = kw.span.start..semi.span.end;
-                        let spaces = src.as_bytes()[range.clone()]
-                            .iter()
-                            .map(|b| if *b == b'\n' { '\n' } else { ' ' })
-                            .collect::<String>();
-                        self.text
-                            .replace_range(start + range.start..start + range.end, &spaces);
-                        let requested = imports.names.get(name.text);
-                        if !self.all
-                            && requested.is_some_and(|list| {
-                                list.iter().all(|item| !imports.used.contains(item))
-                            })
-                        {
-                            continue;
-                        }
-                        let file = path.with_file_name(format!("{}.dx", name.text));
-                        let dep = match std::fs::read_to_string(&file) {
-                            Ok(body) => body,
-                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                let lib = match name.text {
-                                    "persist" => include_str!("../lib/persist.dx"),
-                                    "memory" => include_str!("../lib/memory.dx"),
-                                    "stack" => include_str!("../lib/stack.dx"),
-                                    "core" => include_str!("../lib/core.dx"),
-                                    "arena" => include_str!("../lib/arena.dx"),
-                                    _ => return Err(format!("{}: E0505 {e}", file.display())),
-                                };
-                                lib.to_owned()
-                            }
-                            Err(e) => return Err(format!("{}: E0505 {e}", file.display())),
-                        };
-                        if let Some(names) = requested
-                            && let Ok(mut symbols) = crate::lex::lex(&dep)
-                        {
-                            crate::config::select(&mut symbols, self.debug)
-                                .map_err(|e| format!("{}: {}", file.display(), e.1))?;
-                            for item in names {
-                                if !symbols.windows(2).any(|pair| {
-                                    matches!(
-                                        pair[0].text,
-                                        "fn" | "struct" | "enum" | "trait" | "type"
-                                    ) && pair[1].text == *item
-                                }) {
-                                    return Err(format!(
-                                        "{}: E0506 no declaration {item} in {}",
-                                        path.display(),
-                                        name.text
-                                    ));
-                                }
-                            }
-                        }
-                        let owner = if kw.text == "dep" {
-                            self.files.len()
-                        } else {
-                            package
-                        };
-                        self.add(&file, &dep, owner)?;
-                    }
-                    _ => (),
+                .map_err(|e| format!("{}: {}", path.display(), e.1))?;
+            let prefix = if package == usize::MAX {
+                format!("std${}$", path.extension().unwrap().to_string_lossy())
+            } else if id == 0 && !tokens.iter().any(|t| t.text == "import") {
+                String::new()
+            } else {
+                format!("dx{id}$")
+            };
+            let (scope, imports) = crate::imports::scan(&tokens, &mut self.text, start, &prefix)
+                .map_err(|e| format!("{}: {}", path.display(), e.1))?;
+            self.scopes[id] = scope;
+            for import in imports {
+                if !self.all && !import.used {
+                    continue;
                 }
+                let child = self.import(package, &import.path)?;
+                self.scopes[id].aliases.insert(import.alias, child);
             }
         }
-        self.active.remove(&key);
-        Ok(())
+        self.scopes[id].order = self.completed;
+        self.completed += 1;
+        self.active.pop();
+        Ok(id)
+    }
+    fn import(&mut self, package: usize, parts: &[String]) -> Result<usize, String> {
+        let (name, tail) = parts.split_first().unwrap();
+        if name == "std" {
+            let key = parts.join(".");
+            let src = match key.as_str() {
+                "std.memory" => include_str!("../lib/memory.dx"),
+                "std.core" => include_str!("../lib/core.dx"),
+                "std.arena" => include_str!("../lib/arena.dx"),
+                "std.stack" => include_str!("../lib/stack.dx"),
+                "std.persist" => include_str!("../lib/persist.dx"),
+                _ => return Err(format!("E0505 unknown module {key}")),
+            };
+            return self.add(Path::new(&key), src, usize::MAX);
+        }
+        if package == usize::MAX {
+            return Err("E0508 standard library cannot import application code".into());
+        }
+        if self.roots.is_empty() {
+            self.roots.push(crate::package::Package::discover(Path::new(
+                &self.files[0].1,
+            ))?);
+        }
+        let owner = if name == "app" {
+            package
+        } else {
+            let dir = self.roots[package]
+                .deps
+                .get(name)
+                .ok_or_else(|| format!("E0508 unknown dependency {name}"))?;
+            let dep = crate::package::Package::load(dir)?;
+            self.roots
+                .iter()
+                .position(|p| p.root == dep.root)
+                .unwrap_or_else(|| {
+                    self.roots.push(dep);
+                    self.roots.len() - 1
+                })
+        };
+        let root = &self.roots[owner].root;
+        let mut path = root.clone();
+        if tail.is_empty() {
+            path.push("lib")
+        } else {
+            path.extend(tail);
+        }
+        path.set_extension("dx");
+        let key = path
+            .canonicalize()
+            .map_err(|e| format!("{}: E0505 {e}", path.display()))?;
+        // A nested project must be reached through its declared dependency.
+        if !key.starts_with(root)
+            || key
+                .parent()
+                .unwrap()
+                .ancestors()
+                .take_while(|d| *d != root)
+                .any(|dir| dir.join("deox.toml").is_file())
+        {
+            return Err(format!("{}: E0508 outside package", key.display()));
+        }
+        if !self.active.contains(&key)
+            && let Some(&id) = self.loaded.get(&key)
+            && self.packages[id] == owner
+        {
+            return Ok(id);
+        }
+        let src =
+            std::fs::read_to_string(&key).map_err(|e| format!("{}: E0505 {e}", key.display()))?;
+        self.add(&key, &src, owner)
     }
 }

@@ -20,16 +20,21 @@ impl Heap {
             "mem_pop" => Pop,
             "mem_append" => Append,
             "mem_clear" => Clear,
-            "boxed" | "box_in" => BoxInit(false),
-            "try_box_in" => BoxInit(true),
+            "std$memory$boxed" | "std$memory$box_in" => BoxInit(false),
+            "std$memory$try_box_in" => BoxInit(true),
             _ => return None,
         })
     }
 }
 impl Types {
+    pub fn std_record(&self, name: &str) -> Option<usize> {
+        let module = if name == "Option" { "core" } else { "memory" };
+        self.record(&format!("std${module}${name}"))
+            .or_else(|| self.record(name))
+    }
     pub fn storage_fields(&mut self, name: &Name, arity: usize) -> Result<Vec<(Name, Ty)>> {
         let id = self.records.len();
-        let kind = match (name.0.as_str(), arity) {
+        let kind = match (name.0.strip_prefix("std$memory$").unwrap_or(&name.0), arity) {
             ("Allocation", 0) => Storage::Allocation,
             ("Box", 1) => Storage::Box,
             ("Vec", 1) => {
@@ -74,8 +79,8 @@ impl Types {
         mut args: Vec<ExprT>,
         s: Span,
     ) -> Result<ExprT> {
-        let err = || s.error("E1001 invalid memory arguments or missing mod memory");
-        let named = |name: &str| self.record(name).ok_or_else(err);
+        let err = || s.error("E1001 invalid memory arguments or missing import std.memory");
+        let named = |name: &str| self.std_record(name).ok_or_else(err);
         let mut ty = Ty::Unit;
         if op == Heap::NewVec {
             if explicit.len() != 1 {
@@ -167,7 +172,7 @@ impl Types {
             }
             (AllocBox, [Ty::Usize]) if self.storage_of(t) == Some(Storage::Box) => {
                 return self
-                    .record("Allocation")
+                    .std_record("Allocation")
                     .map(Ty::Struct)
                     .ok_or("missing allocation");
             }

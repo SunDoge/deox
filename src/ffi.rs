@@ -69,6 +69,7 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
 }
 
 fn ident(name: &str) -> String {
+    let name = name.rsplit('$').next().unwrap();
     match name {
         "_" | "self" | "Self" | "crate" | "super" => format!("__dx_{name}"),
         _ => format!("r#{name}"),

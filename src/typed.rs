@@ -27,6 +27,7 @@ pub enum Site {
     Method(String, String, Ty),
 }
 struct Signature {
+    span: Span,
     trailing: bool,
     id: Def,
     params: Vec<Ty>,
@@ -148,6 +149,7 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
             .insert(
                 f.name.0.clone(),
                 Signature {
+                    span: f.name.1,
                     trailing: f.trailing,
                     id: Def(i),
                     params: f.params.iter().map(|p| p.1).collect(),
@@ -281,7 +283,7 @@ impl Types {
     // Recognize the core declarations by both name and payload shape; e.g.
     // an unrelated struct Option<T> must never be interpreted as an enum.
     pub(crate) fn try_parts(&self, t: Ty, s: Span) -> Result<(usize, Vec<Ty>)> {
-        let error = || s.error("E0901 expected Result<T,E> or Option<T> from mod core");
+        let error = || s.error("E0901 expected Result<T,E> or Option<T> from std.core");
         let Ty::App(id, _) = t else {
             return Err(error());
         };
@@ -291,7 +293,10 @@ impl Types {
             return Err(error());
         }
         let field = |i: usize, n: &str, ty: Ty| r.fields[i].0.0 == n && r.fields[i].1 == ty;
-        let valid = match (r.name.0.as_str(), args.len()) {
+        let valid = match (
+            r.name.0.strip_prefix("std$core$").unwrap_or(&r.name.0),
+            args.len(),
+        ) {
             ("Option", 1) => field(1, "None", Ty::Unit) && field(2, "Some", Ty::Param(0)),
             ("Result", 2) => field(1, "Ok", Ty::Param(0)) && field(2, "Err", Ty::Param(1)),
             _ => false,
@@ -761,7 +766,10 @@ impl<'a> Checker<'a> {
                 let mut candidates = vec![];
                 let mut failure = None;
                 for (name, tr) in &self.types.traits {
-                    if qual.is_some_and(|q| q != name) {
+                    if qual.is_some_and(|q| q != name)
+                        || (tr.span.file != n.1.file
+                            && !self.types.visibility.public.contains(&tr.span.start))
+                    {
                         continue;
                     }
                     if let Some(proto) = tr.methods.get(method) {
@@ -812,6 +820,13 @@ impl<'a> Checker<'a> {
             resolved
         } else {
             let signature = signature.ok_or_else(|| n.1.error("E0102 undefined function"))?;
+            crate::imports::visible(&self.types.visibility, signature.span, n.1)?;
+            if signature.span.file != n.1.file
+                && (self.types.exports.contains(key) || self.types.externals.contains(key))
+                && !self.types.visibility.qualified.contains(&n.1.start)
+            {
+                return Err(n.1.error("E0507 qualify function with its module"));
+            }
             let count = signature
                 .generics
                 .iter()
@@ -1367,7 +1382,7 @@ impl<'a> Checker<'a> {
                     && let Some(op) = Heap::named(&n.0)
                 {
                     if matches!(op, Heap::BoxInit(_))
-                        && args.len() != if n.0 == "boxed" { 1 } else { 2 }
+                        && args.len() != if n.0 == "std$memory$boxed" { 1 } else { 2 }
                     {
                         return Err(n
                             .1
@@ -1415,6 +1430,7 @@ impl<'a> Checker<'a> {
                         } else {
                             (index, arg)
                         };
+                        crate::imports::visible(&self.types.visibility, fields[i].0.1, n.1)?;
                         let v = self.expected(arg, false, self.known(fields[i].1, &vars))?;
                         if !self.types.infer(fields[i].1, v.info, &mut vars) {
                             return Err(v.span.error("E0103 field type"));
@@ -1500,6 +1516,7 @@ impl<'a> Checker<'a> {
                     .enumerate()
                     .find(|(_, f)| f.0.0 == name)
                     .ok_or_else(|| e.span.error("E0203 unknown field"))?;
+                crate::imports::visible(&self.types.visibility, field.0.1, e.span)?;
                 let field_ty = self.types.subst(field.1, &self.types.args(root));
                 if !projection && !self.types.copy(field_ty) {
                     return Err(e.span.error("E0204 cannot move out of a field"));

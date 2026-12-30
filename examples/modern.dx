@@ -1,4 +1,4 @@
-mod memory;
+import std.core; import std.memory as mem;
 
 struct Pixel { red: u8, green: u8 }
 
@@ -9,13 +9,13 @@ impl Pixel {
     }
 }
 
-fn pixel(red: u8) -> Option<Pixel> {
+fn pixel(red: u8) -> core.Option<Pixel> {
     if red == 0 { return .None }
     .Some(.{ red, green: 2 })
 }
 
 fn main() -> i32 {
-    let mut pixels: Vec<Pixel> = Vec::<Pixel>.new_in(allocator())
+    let mut pixels: mem.Vec<Pixel> = mem.Vec::<Pixel>.new_in(mem.allocator())
     for i in 0..=2 {
         let .Some(p) = pixel(u8(i)) else { continue }
         pixels.push(p)

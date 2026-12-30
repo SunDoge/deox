@@ -107,12 +107,12 @@ fn deox_relinks_changed_rust_staticlib() {
 #[test]
 fn rejects_nonportable_interfaces() {
     for src in [
-        "struct A{x:i32} export fn bad(a:&A)->i32{a.x}",
-        "#[repr(C)] struct A{x:i32} export fn bad(a:A)->i32{a.x}",
+        "struct A{x:i32} #[export] fn bad(a:&A)->i32{a.x}",
+        "#[repr(C)] struct A{x:i32} #[export] fn bad(a:A)->i32{a.x}",
         "#[repr(C)] struct A{x:&[u8]} fn main()->i32{0}",
-        "export fn bad<T>(x:T)->T{x}",
+        "#[export] fn bad<T>(x:T)->T{x}",
         "extern fn bad()->&[i32]; fn main()->i32{0}",
-        "export fn main()->i32{0}",
+        "#[export] fn main()->i32{0}",
     ] {
         let msg =
             deox::check_source(src, "ffi.dx", &mut deox::Timer::new(false), false).unwrap_err();

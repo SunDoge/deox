@@ -196,17 +196,17 @@ fn try_blocks() {
     run(
         "try-nested",
         r#"
-mod core;
-fn pass<T,E>(r:Result<T,E>)->Result<T,E>{try {r?}}
-fn inc(v:Option<i32>)->Option<i32>{
+import std.core;
+fn pass<T,E>(r:core.Result<T,E>)->core.Result<T,E>{try {r?}}
+fn inc(v:core.Option<i32>)->core.Option<i32>{
     let x=v?
-    Option::Some(x+1)
+    core.Option::Some(x+1)
 }
 fn main()->i32{
     let x=try {
-        let y=try { inc(Option::None::<i32>())? + 10 }
-        let a=unwrap_or(y,40)
-        pass(Result::Ok::<i32,i32>(a))?+2
+        let y=try { inc(core.Option::None::<i32>())? + 10 }
+        let a=core.unwrap_or(y,40)
+        pass(core.Result::Ok::<i32,i32>(a))?+2
     }
     match x { Ok(n)=>n, Err(_)=>0 }
 }"#,
@@ -214,15 +214,15 @@ fn main()->i32{
     run(
         "try-inline",
         r#"
-mod core;
+import std.core;
 #[trailing]
-fn apply(cb:impl Fn()->Result<i32,i32>)->Result<bool,i32>{
+fn apply(cb:impl Fn()->core.Result<i32,i32>)->core.Result<bool,i32>{
     let n=cb()?
-    Result::Ok::<bool,i32>(n==42)
+    core.Result::Ok::<bool,i32>(n==42)
 }
 fn main()->i32{
     let value=try {
-        let b=apply() [] || { try {Result::Err::<i32,i32>(42)?} }?
+        let b=apply() [] || { try {core.Result::Err::<i32,i32>(42)?} }?
         if b {1} else {0}
     }
     match value {Err(e)=>e, Ok(_)=>0}
@@ -231,14 +231,14 @@ fn main()->i32{
     run(
         "try-async",
         r#"
-mod core;
+import std.core;
 async fn task()->i32{
     let answer=try {
-        let x=Option::Some(41)?
+        let x=core.Option::Some(41)?
         yield_now()
         x+1
     }
-    unwrap_or(answer,0)
+    core.unwrap_or(answer,0)
 }
 fn main()->i32{
     let mut t=task()
@@ -250,11 +250,11 @@ fn main()->i32{
     run(
         "try-hint",
         r#"
-mod core;
+import std.core;
 fn main()->i32{
-    let ok=try::<Result<(),i32>> {}
-    let x=try::<Option<i32>> {42}
-    match ok {Ok=>unwrap_or(x,0), Err(_)=>0}
+    let ok=try::<core.Result<(),i32>> {}
+    let x=try::<core.Option<i32>> {42}
+    match ok {Ok=>core.unwrap_or(x,0), Err(_)=>0}
 }"#,
     );
 }
@@ -263,12 +263,12 @@ fn try_type_errors() {
     for body in [
         "let x=try {1}",
         "let x=try {1?}",
-        "let x=Option::Some(0)?",
-        "let x=try {Option::Some(1)?+Result::Ok::<i32,i32>(0)?}",
-        "let x=try {Result::Ok::<i32,bool>(1)?+Result::Ok::<i32,i32>(0)?}",
-        "let x=try::<Option<bool>> {42}",
+        "let x=core.Option::Some(0)?",
+        "let x=try {core.Option::Some(1)?+core.Result::Ok::<i32,i32>(0)?}",
+        "let x=try {core.Result::Ok::<i32,bool>(1)?+core.Result::Ok::<i32,i32>(0)?}",
+        "let x=try::<core.Option<bool>> {42}",
     ] {
-        let e = ir(&format!("mod core;fn main()->i32{{{body};42}}")).unwrap_err();
+        let e = ir(&format!("import std.core;fn main()->i32{{{body};42}}")).unwrap_err();
         assert!(e.contains("E0901"), "{body}: {e}");
     }
 }

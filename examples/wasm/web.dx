@@ -1,17 +1,17 @@
-mod memory;
+import std.memory as mem;
 
 extern "C" fn report(bytes: &[u8]) -> usize;
 
-export fn add(x: i32, y: i32) -> i32 { x + y }
+#[export] fn add(x: i32, y: i32) -> i32 { x + y }
 
-export fn scale(values: &mut [i32], factor: i32) {
+#[export] fn scale(values: &mut [i32], factor: i32) {
     for i in 0usize..values.len() {
         values[i] *= factor
     }
 }
 
-export fn greet(name: &[u8]) -> usize {
-    let mut text = string("Hello, ")
+#[export] fn greet(name: &[u8]) -> usize {
+    let mut text = mem.string("Hello, ")
     text.push_str(name)
     report(text.as_bytes())
 }

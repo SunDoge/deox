@@ -18,8 +18,10 @@ pub fn deferred(tokens: &[Token<'_>]) -> HashMap<usize, usize> {
             continue;
         }
         let name = tokens[i + 1].text;
-        let export = i > 0 && tokens[i - 1].text == "export"
-            || i > 1 && tokens[i - 2].text == "export" && tokens[i - 1].text == "\"C\"";
+        let export = i >= 4
+            && tokens[i - 4].text == "#"
+            && tokens[i - 2].text == "export"
+            && tokens[i - 1].text == "]";
         i += 2;
         let mut brackets = 0usize;
         while i < tokens.len() {

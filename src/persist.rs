@@ -24,11 +24,13 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
         if (text(i), text(i + 1), text(i + 2), text(i + 3)) != ("#", "[", "persist", "]") {
             continue;
         }
+        let attr = i;
+        let i = i + usize::from(text(i + 4) == "pub");
         let name = text(i + 5);
         if text(i + 4) != "struct" || !ident(name) || text(i + 6) != "{" {
             return Err("expected a non-generic struct after #[persist]".into());
         }
-        erase(i, i + 3);
+        erase(attr, attr + 3);
         let mut save = String::new();
         let mut validate = String::new();
         let mut restore = String::new();
@@ -60,11 +62,17 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                 erase(k, k + 6);
                 k += 7;
             }
+            if text(k) == "pub" {
+                k += 1;
+            }
             let field = text(k);
             if !ident(field) || text(k + 1) != ":" {
                 return Err(format!("invalid field in {name}"));
             }
             k += 2;
+            if text(k + 1) == "." && text(k + 2) == "String" {
+                k += 2;
+            }
             let ty = text(k);
             let mut depth = 0usize;
             let start = k;
@@ -95,7 +103,7 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
             }
             let encode = match ty {
                 "String" => format!(
-                    "let bytes{k}=(&self.{field}).as_bytes();dx_put_field(&mut out,\"{key}\",bytes{k}.len());for i in 0usize..bytes{k}.len() {{out.push(bytes{k}[i])}}"
+                    "let bytes{k}=(&self.{field}).as_bytes();dx_persist.dx_put_field(&mut out,\"{key}\",bytes{k}.len());for i in 0usize..bytes{k}.len() {{out.push(bytes{k}[i])}}"
                 ),
                 _ => {
                     let width = match ty {
@@ -111,19 +119,23 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                         _ => format!("u64(self.{field})"),
                     };
                     format!(
-                        "dx_put_field(&mut out,\"{key}\",{width});dx_put_word(&mut out,{value},{width})"
+                        "dx_persist.dx_put_field(&mut out,\"{key}\",{width});dx_persist.dx_put_word(&mut out,{value},{width})"
                     )
                 }
             };
             writeln!(save, "{encode}").unwrap();
-            writeln!(validate, "let pos{k}=dx_find_field(data,\"{key}\")").unwrap();
+            writeln!(
+                validate,
+                "let pos{k}=dx_persist.dx_find_field(data,\"{key}\")"
+            )
+            .unwrap();
             let lookup = format!(
-                "if pos{k}!=0 {{let p=pos{k};let n=usize(dx_read_word(&data[p..p+4]));let b=&data[p+4..p+4+n];"
+                "if pos{k}!=0 {{let p=pos{k};let n=usize(dx_persist.dx_read_word(&data[p..p+4]));let b=&data[p+4..p+4+n];"
             );
             // Stage owned strings while validating. Invalid UTF-8 must leave
             // the original state intact, just like a malformed scalar.
             if ty == "String" {
-                writeln!(validate, "let mut text{k}=String.new()\n{lookup}if !text{k}.try_push_str(b) {{return false}} }}").unwrap();
+                writeln!(validate, "let mut text{k}=dx_memory.String.new()\n{lookup}if !text{k}.try_push_str(b) {{return false}} }}").unwrap();
                 writeln!(restore, "if pos{k}!=0 {{self.{field}=text{k}}}").unwrap();
                 continue;
             }
@@ -132,16 +144,18 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                 "u8" => "n!=1",
                 "bool" => "n!=1 || b[0]>1u8",
                 "u64" => "n!=8",
-                "usize" => "n!=8 || dx_read_word(b)>u64(~0usize)",
+                "usize" => "n!=8 || dx_persist.dx_read_word(b)>u64(~0usize)",
                 _ => unreachable!(),
             };
             writeln!(validate, "{lookup}if {check} {{return false}} }}").unwrap();
             let value = match ty {
-                "i32" => "i32(dx_read_word(b) & 0x7fff_ffffu64) | ((i32(b[3]) >> 7) << 31)",
+                "i32" => {
+                    "i32(dx_persist.dx_read_word(b) & 0x7fff_ffffu64) | ((i32(b[3]) >> 7) << 31)"
+                }
                 "u8" => "b[0]",
                 "bool" => "b[0]==1u8",
-                "usize" => "usize(dx_read_word(b))",
-                _ => "dx_read_word(b)",
+                "usize" => "usize(dx_persist.dx_read_word(b))",
+                _ => "dx_persist.dx_read_word(b)",
             };
             writeln!(restore, "{lookup}self.{field}={value} }}").unwrap();
         }
@@ -149,13 +163,13 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
             writeln!(
                 methods,
                 "impl {name} {{
-                fn save(&self)->Vec<u8> {{
-                    let mut out=Vec::<u8>.new()
+                fn save(&self)->dx_memory.Vec<u8> {{
+                    let mut out=dx_memory.Vec::<u8>.new()
                     out.push(68u8);out.push(88u8);out.push(1u8)
                     {save}out
                 }}
                 fn restore(&mut self,data:&[u8])->bool {{
-                    if !dx_snapshot_valid(data) {{return false}}
+                    if !dx_persist.dx_snapshot_valid(data) {{return false}}
                     {validate}{restore}true
                 }}
             }}"
@@ -164,7 +178,7 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
         }
     }
     if !methods.is_empty() {
-        result.push_str("\nmod persist;\n");
+        result.push_str("\nimport std.persist as dx_persist; import std.memory as dx_memory;\n");
         result.push_str(&methods);
     }
     Ok(result)

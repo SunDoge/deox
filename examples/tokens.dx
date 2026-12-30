@@ -1,23 +1,23 @@
-mod arena;
+import std.core; import std.arena as poollib;
 extern fn abs(value:i32) -> i32;
 
-fn digit(c:u8) -> Result<i32,i32> {
-    if c < u8(48) { return Result::Err::<i32,i32>(1) }
-    if u8(57) < c { return Result::Err::<i32,i32>(2) }
-    Result::Ok::<i32,i32>(i32(c) - 48)
+fn digit(c:u8) -> core.Result<i32,i32> {
+    if c < u8(48) { return core.Result::Err::<i32,i32>(1) }
+    if u8(57) < c { return core.Result::Err::<i32,i32>(2) }
+    core.Result::Ok::<i32,i32>(i32(c) - 48)
 }
 
 fn main() -> i32 {
-    let mut pool = arena()
+    let mut pool = poollib.arena()
     let input = [u8(52), u8(32), u8(50)]
     let mut i = usize(0)
-    let mut last = Option::None::<&Node>()
+    let mut last = core.Option::None::<&poollib.Node>()
     while i < input.len() {
         let c = input[i]
         i = i + usize(1)
         if c == u8(32) { continue }
         let n = match digit(c) { Ok(x) => x, Err(code) => { return code } }
-        last = Option::Some((&mut pool).push(n,last))
+        last = core.Option::Some((&mut pool).push(n,last))
     }
     match last {
         Some(b) => match b.prev {

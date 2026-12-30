@@ -48,9 +48,9 @@ fn wasm_abi_distinguishes_usize_and_u64() {
 #[test]
 fn bindings_reject_runtime_collisions_and_dangling_returns() {
     for (src, error) in [
-        ("export fn deox_alloc() -> i32 { 0 }", "reserved"),
+        ("#[export] fn deox_alloc() -> i32 { 0 }", "reserved"),
         (
-            "export fn passthrough(x: &i32) -> &i32 { x }",
+            "#[export] fn passthrough(x: &i32) -> &i32 { x }",
             "borrowed references",
         ),
     ] {

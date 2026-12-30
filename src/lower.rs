@@ -200,7 +200,7 @@ impl Builder<'_> {
                 // commits. Early returns, ? and cancellation free only raw bytes.
                 let (limit, next) = self.operand(&args[0], b)?;
                 b = next;
-                let raw_ty = Ty::Struct(self.types.record("Allocation").unwrap());
+                let raw_ty = Ty::Struct(self.types.std_record("Allocation").unwrap());
                 let raw = self.temp(raw_ty);
                 self.assign(
                     b,

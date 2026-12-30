@@ -16,13 +16,13 @@ for tool in [["rustc", "-V"], ["clang", "--version"], ["ld", "-v"]]:
 
 
 def program(size):
-    lines = ["mod depval;"]
+    lines = ["import app.depval;"]
     for i in range(1, size+1):
         left = f"f{2*i}(a)" if 2*i <= size else "a"
         right = f"f{2*i+1}(x)" if 2*i+1 <= size else "x"
         lines.extend([f"fn f{i}(x:i32)->i32 {{", f" let a=x*{i}+1",
                       f" let b={left}", f" b+{right}", "}"])
-    lines.append("fn main()->i32{f1(5)+value()}" if size else "fn main()->i32{value()}")
+    lines.append("fn main()->i32{f1(5)+depval.value()}" if size else "fn main()->i32{depval.value()}")
     return "\n".join(lines)
 
 
@@ -37,7 +37,7 @@ def measure(root, size, mode, opt):
         change = i if mode == "edit" else 0
         comment = i if mode == "comment" else 0
         if not i or change or comment:
-            dep.write_text(f"// {comment}\nfn value()->i32{{{42+change}}}")
+            dep.write_text(f"// {comment}\npub fn value()->i32{{{42+change}}}")
         reference = None
         for j in [i % 2, 1-i % 2]:
             dest = root / f"app{j}"
