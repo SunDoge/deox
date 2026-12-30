@@ -6,6 +6,39 @@ fn ir(src: &str, debug: bool) -> Result<String, String> {
 }
 
 #[test]
+fn release_limits_inlining_only_at_large_single_use_subtrees() {
+    let mut source = String::from(
+        "extern fn getpid()->i32;
+         fn shared(n:i32)->i32 {if n<0 {return shared(n+1);} n}
+         fn main()->i32 {let mut n=getpid();",
+    );
+    for i in 0..6 {
+        source += &format!("n=group_{i}(n);");
+    }
+    source += "n}";
+    for i in 0..6 {
+        source += &format!("fn group_{i}(x:i32)->i32{{let mut n=shared(x);");
+        for j in 0..90 {
+            source += &format!("n=leaf_{i}_{j}(n);");
+        }
+        source += "n}";
+        for j in 0..90 {
+            source += &format!(
+                "fn leaf_{i}_{j}(n:i32)->i32{{let x=(n*3+{j})%65521;if x<97{{return x+1;}} x}}"
+            );
+        }
+    }
+    assert!(!ir(&source, true).unwrap().contains("noinline"));
+    let code = ir(&source, false).unwrap();
+    let kept = code
+        .lines()
+        .filter(|line| line.contains("noinline"))
+        .collect::<Vec<_>>();
+    assert!(!kept.is_empty());
+    assert!(kept.iter().all(|line| line.contains("@group_")), "{kept:?}");
+}
+
+#[test]
 fn inactive_files_are_never_opened_and_branches_are_expressions() {
     let src = r#"
     comptime if build::debug {import app::absent;}

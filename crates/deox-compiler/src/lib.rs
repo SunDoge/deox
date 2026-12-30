@@ -370,7 +370,7 @@ fn compile_module(
         output,
         Output::Build | Output::Exe | Output::Library | Output::Lifetime
     ) {
-        let live = optimize::simplify(&mut module, &types, timer.enabled);
+        let live = optimize::simplify(&mut module, &types, !sources.debug, timer.enabled);
         #[cfg(debug_assertions)]
         verify::verify_types(&module, &types)?;
         timer.mark("MIR simplify");

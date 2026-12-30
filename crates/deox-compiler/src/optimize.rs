@@ -100,9 +100,63 @@ fn evaluate(
 
 pub struct Live {
     pub functions: Vec<bool>,
+    pub noinline: Vec<bool>,
     pub records: Vec<bool>,
     pub literals: Vec<bool>,
     pub memory: bool,
+}
+
+// LLVM strongly favors inlining a function with just one internal call site.
+// Repeating that up a call tree can leave the machine backend with a single
+// enormous basic block. Estimate the size after merging single-use children
+// bottom-up. Keep a large subtree separate if it would exceed the budget.
+// No recursion: cycles simply never enter the ready list.
+fn inline_boundaries(module: &[Mir], live: &[bool], types: &Types) -> Vec<bool> {
+    const BUDGET: usize = 2048; // MIR assignments and terminators
+    const SMALL: usize = 128; // always leave small helpers to LLVM
+    let mut size = vec![0usize; module.len()];
+    let mut parent = vec![None; module.len()];
+    let mut shared = vec![false; module.len()];
+    for (caller, m) in module.iter().enumerate() {
+        if !live[caller] {
+            continue;
+        }
+        for block in &m.blocks {
+            size[caller] += 1 + block.assigns.len();
+            if let Some(Term::Call(callee, ..)) = block.term
+                && parent[callee.0].replace(caller).is_some()
+            {
+                shared[callee.0] = true;
+            }
+        }
+    }
+    if size.iter().sum::<usize>() <= BUDGET {
+        return Vec::new();
+    }
+    let mut children = vec![0usize; module.len()];
+    for (id, caller) in parent.iter_mut().enumerate() {
+        let name = &module[id].sig.name;
+        if shared[id] || types.exports.contains(name) || name == "main" {
+            *caller = None;
+        } else if let Some(p) = *caller {
+            children[p] += 1;
+        }
+    }
+    let mut ready: Vec<_> = (0..module.len()).filter(|&i| children[i] == 0).collect();
+    let mut keep = vec![false; module.len()];
+    while let Some(i) = ready.pop() {
+        let Some(p) = parent[i] else { continue };
+        if size[i] >= SMALL && size[p] + size[i] > BUDGET {
+            keep[i] = true;
+        } else {
+            size[p] += size[i];
+        }
+        children[p] -= 1;
+        if children[p] == 0 {
+            ready.push(p);
+        }
+    }
+    keep
 }
 
 // A small value factory such as button(action, label) may only reorder
@@ -227,7 +281,7 @@ impl Live {
     }
 }
 
-pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Live {
+pub fn simplify(module: &mut [Mir], types: &Types, release: bool, timings: bool) -> Live {
     let eligible = module.iter().map(|m| scalar(m, types)).collect::<Vec<_>>();
     let constructors = module
         .iter()
@@ -248,6 +302,7 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Live {
         .collect::<Vec<_>>();
     let mut live = Live {
         functions: vec![false; module.len()],
+        noinline: Vec::new(),
         records: vec![false; types.records.len()],
         literals: vec![false; types.literals.len()],
         memory: false,
@@ -308,6 +363,9 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Live {
                 }
             }
         }
+    }
+    if release {
+        live.noinline = inline_boundaries(module, &live.functions, types);
     }
     if timings {
         eprintln!(

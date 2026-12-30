@@ -462,7 +462,7 @@ impl Writer<'_> {
         }
         true
     }
-    fn function(&mut self, module: &[Mir], m: &Mir, optimize: bool) {
+    fn function(&mut self, module: &[Mir], m: &Mir, optimize: bool, noinline: bool) {
         let word = self.types.layout().word;
         if self.types.lifetime {
             self.find_borrowed_slots(m);
@@ -514,9 +514,10 @@ impl Writer<'_> {
             } else {
                 String::new()
             };
+            let boundary = if noinline { " noinline" } else { "" };
             writeln!(
                 self.out,
-                "define {linkage}{ret} @{name}({params}){wasm_export} {{\nentry:"
+                "define {linkage}{ret} @{name}({params}){boundary}{wasm_export} {{\nentry:"
             )
             .unwrap();
             if direct {
@@ -929,7 +930,8 @@ pub fn emit(
         } else {
             // SSA identifiers are local to a function. Edits must not renumber later units.
             w.id = 0;
-            w.function(module, m, live.is_some())
+            let noinline = live.is_some_and(|l| l.noinline.get(i) == Some(&true));
+            w.function(module, m, live.is_some(), noinline)
         }
     }
     if let Some(s) = sources
