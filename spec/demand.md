@@ -68,7 +68,7 @@ pixi run target/debug/deox build examples/restart.dx --cache-dir target/objects 
 pixi run demand-bench
 ```
 
-默认按组缓存。可选的 `--function-cache` 用于 Pixi 原生 Debug 后端，每个对象的键包含函数 IR、引用的声明和共享布局等信息。修改源码后仍要重新运行前端，共享声明与布局变化可能影响多个对象。私有字符串按单元分发和编号。超过 4096 个函数或重复的模块头超过 64 MiB 时回退分组。此选项增加文件读写和链接输入，建议先在实际工程上测量。
+默认按组缓存。可选的 `--function-cache` 用于 Pixi 原生 Debug 后端，把函数目标文件和索引保存在一个归档快照中。源码变化时仍要运行前端。未引用的声明、布局和字符串不会使整批函数失效。超过 4096 个定义或拆分额外增加超过 64 MiB IR 时回退分组。详见[增量规则](incremental.md)及[实测](native-build.md)。
 
 Linux x86-64，Release 编译器。主文件返回 42，对比在入口内放入 2000 个未调用的五行函数和把它们放进未引用模块。先预热一次，然后独立启动 9 次取中位数，关闭 Deox 缓存。数字均为毫秒，不含 Cargo 和 Pixi 启动。
 

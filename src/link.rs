@@ -59,6 +59,10 @@ pub fn direct(
     };
     for arg in args {
         match arg {
+            "/dev/null" if packed(objects) => cmd
+                .arg("--whole-archive")
+                .args(objects)
+                .arg("--no-whole-archive"),
             "/dev/null" => cmd.args(objects),
             "DEOX_OUTPUT" => cmd.arg(output),
             v => cmd.arg(v),
@@ -66,6 +70,10 @@ pub fn direct(
     }
     let key = dir.and_then(|d| link_key(d, &cmd, objects));
     Some(run(cmd, key, objects, output))
+}
+
+pub fn packed(objects: &[PathBuf]) -> bool {
+    matches!(objects, [one] if one.extension().is_some_and(|ext| ext == "a"))
 }
 
 fn link_key(dir: &Path, cmd: &Command, objects: &[PathBuf]) -> Option<PathBuf> {

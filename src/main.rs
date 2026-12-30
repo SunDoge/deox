@@ -133,15 +133,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         format
     };
-    if b.function_cache
-        && (target.is_some()
-            || !default_backend
-            || emit != Emit::Exe
-            || opt != "-O0"
-            || cache.is_none()
-            || b.sanitize.is_some()
-            || debug::worker().is_none())
-    {
+    let worker = (default_backend
+        && target.is_none()
+        && opt == "-O0"
+        && b.sanitize.is_none()
+        && matches!(emit, Emit::Exe | Emit::Obj | Emit::Staticlib))
+    .then(debug::worker)
+    .flatten();
+    if b.function_cache && (cache.is_none() || worker.is_none()) {
         return Err(
             "--function-cache requires --cache-dir and the native Pixi debug backend at -O0".into(),
         );
@@ -153,6 +152,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--link requires executable output".into());
     }
     let library = matches!(emit, Emit::Obj | Emit::Staticlib);
+    if b.rust_bindings.is_some() && (!library || target.is_some()) {
+        return Err("--rust-bindings requires native --emit obj or --emit staticlib".into());
+    }
     if library && (trace || backend != Backend::Llvm) {
         return Err("library output requires LLVM without --test-trace".into());
     }
@@ -196,6 +198,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if dest.canonicalize().ok() == Some(fs::canonicalize(src)?) {
         return Err("output would overwrite source".into());
     }
+    if dest.is_dir() {
+        return Err("output path is a directory".into());
+    }
+    if let Some(path) = &b.rust_bindings {
+        let normalized = |p: &Path| -> io::Result<PathBuf> {
+            let parent = p
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            Ok(parent.canonicalize()?.join(
+                p.file_name()
+                    .ok_or_else(|| io::Error::other("missing filename"))?,
+            ))
+        };
+        if path.is_dir()
+            || normalized(path)? == normalized(&dest)?
+            || path.canonicalize().ok() == Some(fs::canonicalize(src)?)
+        {
+            return Err("--rust-bindings requires a distinct output file".into());
+        }
+    }
     let dir = dest
         .parent()
         .unwrap_or(Path::new("."))
@@ -224,16 +247,41 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         .build(&load()?, &file, &mut timer)?;
     } else if library {
-        let ir = tmp.0.join("module.ll");
         let sources = load()?;
-        let code = if emit == Emit::Obj {
-            sources.llvm_ir(&mut timer, trace)?
+        let mut bindings = b.rust_bindings.as_ref().map(|_| String::new());
+        if let Some(worker) = worker {
+            let mut codegen = debug::Codegen {
+                worker,
+                emit,
+                trace,
+                dir: cache.as_deref(),
+                bindings: bindings.as_mut(),
+            };
+            codegen.library(&sources, &file, b.function_cache, &mut timer)?;
         } else {
-            sources.native_ir(&mut timer, trace, true)?
-        };
-        fs::write(&ir, code)?;
-        backend::library(&ir, &file, opt, emit == Emit::Staticlib)?;
+            backend::library(
+                &sources,
+                &file,
+                opt,
+                emit == Emit::Staticlib,
+                cache.as_deref(),
+                bindings.as_mut(),
+                &mut timer,
+            )?;
+        }
         timer.mark("library");
+        if let (Some(dest), Some(bindings)) = (&b.rust_bindings, bindings) {
+            let data = cache::bindings(&sources, bindings, cache.as_deref(), &mut timer)?;
+            // The generated Rust file may live on another filesystem.
+            // Stage beside its destination so rename stays atomic.
+            let parent = dest.parent().unwrap_or(Path::new("."));
+            let staging = parent.join(format!(".deox-bindings-{}", std::process::id()));
+            fs::create_dir(&staging)?;
+            let sidecar = Scratch(staging);
+            let staged = sidecar.0.join("bindings.rs");
+            fs::write(&staged, data)?;
+            fs::rename(staged, dest)?;
+        }
     } else if emit == Emit::Exe {
         let ir = tmp.0.join("module.ll");
         let sources = load()?;
@@ -245,19 +293,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             backend::sanitized(mode, code, &ir, &file, opt, options)?;
             timer.mark("instrumentation + codegen + link");
-        } else if default_backend
-            && opt == "-O0"
-            && let Some(worker) = debug::worker()
-        {
-            let objects = debug::compile(
+        } else if let Some(worker) = worker {
+            let mut codegen = debug::Codegen {
                 worker,
-                &sources,
-                &ir,
+                emit,
                 trace,
-                cache.as_deref(),
-                b.function_cache,
-                &mut timer,
-            )?;
+                dir: cache.as_deref(),
+                bindings: None,
+            };
+            let objects = codegen.compile(&sources, &ir, b.function_cache, &mut timer)?;
             backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
         } else {
             let index = cache

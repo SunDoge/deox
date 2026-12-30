@@ -133,6 +133,26 @@ impl Sources {
     pub fn rust_bindings(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
         pipeline(self, Output::Rust, timer, trace)
     }
+    /// Use the same checked signatures for the native object and its Rust
+    /// declarations, even if an editor replaces a source file mid-build.
+    pub fn library_ir(
+        &self,
+        timer: &mut Timer,
+        archive: bool,
+        bindings: Option<&mut String>,
+    ) -> Result<String, String> {
+        pipeline_with_bindings(
+            self,
+            if archive {
+                Output::Library
+            } else {
+                Output::Build
+            },
+            timer,
+            false,
+            bindings,
+        )
+    }
     pub fn native_ir(
         &self,
         timer: &mut Timer,
@@ -174,6 +194,16 @@ fn pipeline(
     timer: &mut Timer,
     trace: bool,
 ) -> Result<String, String> {
+    pipeline_with_bindings(sources, output, timer, trace, None)
+}
+
+fn pipeline_with_bindings(
+    sources: &Sources,
+    output: Output,
+    timer: &mut Timer,
+    trace: bool,
+    bindings: Option<&mut String>,
+) -> Result<String, String> {
     // Debug builds have large unoptimized parser and checker frames. Give
     // library clients the same stack budget regardless of the caller thread.
     #[cfg(debug_assertions)]
@@ -181,14 +211,16 @@ fn pipeline(
         std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(16 * 1024 * 1024)
-                .spawn_scoped(scope, || compile_module(sources, output, timer, trace))
+                .spawn_scoped(scope, || {
+                    compile_module(sources, output, timer, trace, bindings)
+                })
                 .map_err(|err| err.to_string())?
                 .join()
                 .unwrap()
         })
     }
     #[cfg(not(debug_assertions))]
-    compile_module(sources, output, timer, trace)
+    compile_module(sources, output, timer, trace, bindings)
 }
 
 fn compile_module(
@@ -196,6 +228,7 @@ fn compile_module(
     output: Output,
     timer: &mut Timer,
     trace: bool,
+    bindings: Option<&mut String>,
 ) -> Result<String, String> {
     let src = sources.text.as_str();
     let report = |syntax::Error(span, msg): syntax::Error| {
@@ -317,6 +350,9 @@ fn compile_module(
     }
     if output == Output::Rust {
         return Ok(ffi::bindings(&types, &module, &sources.persisted));
+    }
+    if let Some(dest) = bindings {
+        *dest = ffi::bindings(&types, &module, &sources.persisted);
     }
     if output == Output::Mir {
         return Ok(format!("{module:#?}\n"));

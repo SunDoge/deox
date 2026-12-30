@@ -32,6 +32,12 @@ extern "C" fn rust_sum(data: &[u8]) -> i32;
 
 在 [host.rs](../examples/ffi/host.rs) 中，`include!` 载入生成的 Rust 代码。每个导出函数生成一个外部声明，每个导入函数生成一个同名函数指针类型。用 `const _: dx::rust_sum = rust_sum;` 在 Rust 编译期检查函数签名。实际回调由链接器按名称解析，Rust 实现使用 `#[unsafe(no_mangle)]` 和 `extern "C"`。调用示例中的断言验证了字段偏移、切片长度和回调结果。
 
+原生构建可以从同一次前端检查生成库和 Rust 绑定。两个文件必须使用不同的输出路径。绑定由同一份源码快照生成，缓存命中时校验源码和编译器身份。构建脚本可根据绑定内容决定是否需要重编 Rust 入口。`--rust-bindings` 适用于原生 `--emit=staticlib` 和 `--emit=obj`。
+
+```sh
+pixi run target/debug/deox build examples/ffi/math.dx --emit=staticlib --rust-bindings target/bindings.rs --cache-dir target/math-cache --function-cache -o target/libdxmath.a
+```
+
 也可以单独生成文件。
 
 ```sh
@@ -40,7 +46,7 @@ pixi run target/debug/deox build examples/ffi/math.dx --emit=rust -o target/bind
 pixi run target/debug/deox build examples/ffi/math.dx --emit=obj -o target/math.o
 ```
 
-库入口至少有一个 `#[export] fn`，不能定义 main。导出名就是链接符号名，建议加项目前缀。私有辅助函数保留内部链接。库使用 LLVM 生成位置无关代码，支持 -O0、-O2、-Os 和 -Oz。obj 和 staticlib 的默认文件名分别为 deox.o 和 libdeox.a。rust 默认写标准输出。
+库入口至少有一个 `#[export] fn`，不能定义 main。导出名就是链接符号名，建议加项目前缀。单模块中的私有辅助函数保留内部链接。函数级缓存使用带库前缀的隐藏符号实现跨单元调用。库使用 LLVM 生成位置无关代码，支持 -O0、-O2、-Os 和 -Oz。obj 和 staticlib 的默认文件名分别为 deox.o 和 libdeox.a。rust 默认写标准输出。
 
 ## Deox 调用 Rust
 

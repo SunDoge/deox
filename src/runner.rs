@@ -40,6 +40,10 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
         inputs: &t.link,
     };
     let cache = t.cache_dir.as_deref();
+    let worker = t.sanitize.is_none().then(debug::worker).flatten();
+    if t.function_cache && (cache.is_none() || worker.is_none()) {
+        return Err("--function-cache requires --cache-dir and the native Pixi debug backend without --sanitize".into());
+    }
     if let Some(mode) = t.sanitize {
         let code = if mode.lifetime() {
             src.lifetime_ir(&mut timer, false)?
@@ -47,8 +51,15 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
             src.native_ir(&mut timer, false, false)?
         };
         backend::sanitized(mode, code, &ir, &exe, "-O0", link)?;
-    } else if let Some(worker) = debug::worker() {
-        let objects = debug::compile(worker, &src, &ir, false, cache, false, &mut timer)?;
+    } else if let Some(worker) = worker {
+        let mut codegen = debug::Codegen {
+            worker,
+            dir: cache,
+            emit: crate::cli::Emit::Exe,
+            trace: false,
+            bindings: None,
+        };
+        let objects = codegen.compile(&src, &ir, t.function_cache, &mut timer)?;
         backend::link(&ir, &objects, &exe, link, cache, &mut timer)?;
     } else {
         fs::write(&ir, src.native_ir(&mut timer, false, false)?)?;

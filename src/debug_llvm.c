@@ -1,47 +1,142 @@
-// Small isolated LLVM 23 worker. One target machine serves a batch of
-// (input IR, output object) pairs. No Clang driver or optimization pipeline.
+// Isolated LLVM 23 worker. Input records are length + IR + NUL, output
+// records are length + ELF, both in request order with native u64 lengths.
 #include <llvm-c/Analysis.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/IRReader.h>
 #include <llvm-c/TargetMachine.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-int main(int argc, char **argv) {
-    if (argc < 3 || argc % 2 == 0) return 2;
-    LLVMInitializeX86TargetInfo();
-    LLVMInitializeX86Target();
-    LLVMInitializeX86TargetMC();
-    LLVMInitializeX86AsmPrinter();
-    const char *triple = "x86_64-unknown-linux-gnu";
-    char *error = NULL;
-    LLVMTargetRef target;
-    if (LLVMGetTargetFromTriple(triple, &target, &error)) goto fail;
+enum { MAX_UNITS = 4096, MAX_THREADS = 12 };
+static const char *triple = "x86_64-unknown-linux-gnu";
+static LLVMTargetRef target;
+static struct Job {
+    const char *ir;
+    size_t size;
+    LLVMMemoryBufferRef object;
+} jobs[MAX_UNITS];
+static size_t count;
+static atomic_size_t next;
+static atomic_bool failed;
+
+static void fail(char *error) {
+    if (!atomic_exchange(&failed, 1))
+        fprintf(stderr, "LLVM debug codegen: %s\n", error ? error : "target unavailable");
+    if (error) LLVMDisposeMessage(error);
+}
+
+// Keep all mutable LLVM state private to a thread. Contexts are per unit:
+// named structs in different units may use the same identifier.
+static void *compile(void *unused) {
+    (void)unused;
     LLVMTargetMachineRef machine = LLVMCreateTargetMachine(
         target, triple, "x86-64", "", LLVMCodeGenLevelNone,
         LLVMRelocPIC, LLVMCodeModelDefault);
-    if (!machine) goto fail;
+    if (!machine) {
+        fail(NULL);
+        return NULL;
+    }
     LLVMTargetDataRef layout = LLVMCreateTargetDataLayout(machine);
-    for (int i = 1; i < argc; i += 2) {
+    while (!atomic_load(&failed)) {
+        size_t i = atomic_fetch_add(&next, 1);
+        if (i >= count) break;
+        struct Job *job = &jobs[i];
         LLVMContextRef context = LLVMContextCreate();
-        LLVMMemoryBufferRef buffer;
-        LLVMModuleRef module;
-        if (LLVMCreateMemoryBufferWithContentsOfFile(argv[i], &buffer, &error) ||
-            LLVMParseIRInContext2(context, buffer, &module, &error)) goto fail;
-        LLVMDisposeMemoryBuffer(buffer);
-        LLVMSetTarget(module, triple);
-        LLVMSetModuleDataLayout(module, layout);
-        if (LLVMVerifyModule(module, LLVMReturnStatusAction, &error)) goto fail;
-        LLVMDisposeMessage(error);
-        error = NULL;
-        if (LLVMTargetMachineEmitToFile(machine, module, argv[i+1],
-                                        LLVMObjectFile, &error)) goto fail;
-        LLVMDisposeModule(module);
+        LLVMMemoryBufferRef input = LLVMCreateMemoryBufferWithMemoryRange(
+            job->ir, job->size, "deox", 1);
+        LLVMModuleRef module = NULL;
+        char *error = NULL;
+        if (LLVMParseIRInContext2(context, input, &module, &error)) {
+            fail(error);
+        } else {
+            LLVMSetTarget(module, triple);
+            LLVMSetModuleDataLayout(module, layout);
+            if (LLVMVerifyModule(module, LLVMReturnStatusAction, &error)) {
+                fail(error);
+            } else {
+                LLVMDisposeMessage(error);
+                error = NULL;
+                if (LLVMTargetMachineEmitToMemoryBuffer(machine, module,
+                        LLVMObjectFile, &error, &job->object))
+                    fail(error);
+            }
+            LLVMDisposeModule(module);
+        }
+        LLVMDisposeMemoryBuffer(input);
         LLVMContextDispose(context);
     }
     LLVMDisposeTargetData(layout);
     LLVMDisposeTargetMachine(machine);
-    return 0;
-fail:
-    fprintf(stderr, "LLVM debug codegen: %s\n", error ? error : "target unavailable");
-    return 1;
+    return NULL;
+}
+
+static int read_jobs(LLVMMemoryBufferRef input) {
+    const char *p = LLVMGetBufferStart(input);
+    size_t len = LLVMGetBufferSize(input);
+    while (len) {
+        if (count == MAX_UNITS || len < sizeof(uint64_t)) return 0;
+        uint64_t n;
+        memcpy(&n, p, sizeof(n));
+        p += sizeof(n);
+        len -= sizeof(n);
+        if (n >= len || p[n] != 0) return 0;
+        jobs[count++] = (struct Job){p, n, NULL};
+        len -= n + 1;
+        p += n + 1;
+    }
+    return count != 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    LLVMMemoryBufferRef input;
+    char *error = NULL;
+    if (LLVMCreateMemoryBufferWithContentsOfFile(argv[1], &input, &error)) {
+        fail(error);
+        return 1;
+    }
+    if (!read_jobs(input)) {
+        fprintf(stderr, "invalid LLVM debug batch\n");
+        LLVMDisposeMemoryBuffer(input);
+        return 2;
+    }
+    LLVMInitializeX86TargetInfo();
+    LLVMInitializeX86Target();
+    LLVMInitializeX86TargetMC();
+    LLVMInitializeX86AsmPrinter();
+    if (LLVMGetTargetFromTriple(triple, &target, &error)) {
+        fail(error);
+        return 1;
+    }
+
+    // Don't start extra threads for small edits. If a thread can't be
+    // created, the remaining threads (including main) drain the same queue.
+    pthread_t threads[MAX_THREADS - 1];
+    size_t started = 0;
+    long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    size_t limit = cpus > 0 && cpus < MAX_THREADS ? (size_t)cpus : MAX_THREADS;
+    while (started + 1 < limit && (started + 1) * 3 < count) {
+        if (pthread_create(&threads[started], NULL, compile, NULL)) break;
+        ++started;
+    }
+    compile(NULL);
+    for (size_t i = 0; i < started; ++i) pthread_join(threads[i], NULL);
+    LLVMDisposeMemoryBuffer(input);
+
+    int ok = !atomic_load(&failed);
+    for (size_t i = 0; i < count; ++i) {
+        LLVMMemoryBufferRef obj = jobs[i].object;
+        if (ok) {
+            uint64_t n = LLVMGetBufferSize(obj);
+            ok = fwrite(&n, sizeof(n), 1, stdout) == 1 &&
+                 fwrite(LLVMGetBufferStart(obj), 1, n, stdout) == n;
+        }
+        if (obj) LLVMDisposeMemoryBuffer(obj);
+    }
+    return ok && !fflush(stdout) ? 0 : 1;
 }

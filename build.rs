@@ -152,7 +152,7 @@ fn debug_worker() -> Option<PathBuf> {
         cc.arg("-fuse-ld=lld");
     }
     let result = cc
-        .args(["-O2", "-I"])
+        .args(["-O2", "-pthread", "-I"])
         .arg(prefix.join("include"))
         .args(["src/debug_llvm.c", "-o"])
         .arg(&worker)

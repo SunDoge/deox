@@ -166,6 +166,54 @@ impl Objects<'_> {
 
 pub const MAX_UNITS: usize = 4096;
 
+pub fn source_key(sources: &deox::Sources, trace: bool, backend: &str) -> Option<blake3::Hash> {
+    let meta = fs::metadata("/proc/self/exe").ok()?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"deox-sources-v2");
+    hash.update(backend.as_bytes());
+    for n in [
+        meta.dev(),
+        meta.ino(),
+        meta.size(),
+        meta.ctime() as u64,
+        meta.ctime_nsec() as u64,
+    ] {
+        hash.update(&n.to_le_bytes());
+    }
+    hash.update(&[trace as u8]);
+    hash.update(sources.fingerprint().as_bytes());
+    Some(hash.finalize())
+}
+
+// The ABI description is independent of codegen and link flags. The
+// source key also pins the exact compiler that checked these declarations.
+pub fn bindings(
+    sources: &deox::Sources,
+    generated: String,
+    dir: Option<&Path>,
+    timer: &mut Timer,
+) -> Result<Vec<u8>, String> {
+    let key = dir.and_then(|d| {
+        source_key(sources, false, "Rust bindings")
+            .map(|hash| d.join(format!("{}.dxr", hash.to_hex())))
+    });
+    let data = if generated.is_empty() {
+        if let Some(bytes) = key.as_deref().and_then(read_entry) {
+            timer.mark("bindings cache hit");
+            return Ok(bytes);
+        }
+        sources.rust_bindings(timer, false)?.into_bytes()
+    } else {
+        generated.into_bytes()
+    };
+    if let Some(k) = key
+        && let Err(e) = publish(&k, &data)
+    {
+        eprintln!("bindings cache write skipped: {e}")
+    }
+    Ok(data)
+}
+
 // The index contains only a validated IR digest, never paths or executables.
 // Tool, optimization, epoch and object checksum checks still apply on hits.
 pub struct Index {
@@ -173,23 +221,9 @@ pub struct Index {
 }
 impl Index {
     pub fn new(dir: &Path, sources: &deox::Sources, trace: bool, backend: &str) -> Option<Self> {
-        let meta = fs::metadata("/proc/self/exe").ok()?;
-        let mut hash = blake3::Hasher::new();
-        hash.update(b"deox-sources-v2");
-        hash.update(backend.as_bytes());
-        for n in [
-            meta.dev(),
-            meta.ino(),
-            meta.size(),
-            meta.ctime() as u64,
-            meta.ctime_nsec() as u64,
-        ] {
-            hash.update(&n.to_le_bytes());
-        }
-        hash.update(&[trace as u8]);
-        hash.update(sources.fingerprint().as_bytes());
+        let digest = source_key(sources, trace, backend)?;
         Some(Self {
-            path: dir.join(format!("{}.dxi", hash.finalize().to_hex())),
+            path: dir.join(format!("{}.dxi", digest.to_hex())),
         })
     }
     pub fn digest(&self) -> Option<blake3::Hash> {

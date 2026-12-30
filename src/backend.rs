@@ -1,8 +1,12 @@
+use ar_archive_writer::{
+    ArchiveKind, DEFAULT_OBJECT_READER, NewArchiveMember, write_archive_to_stream,
+};
 use deox::Timer;
 use std::{
     env,
     ffi::OsString,
     fs,
+    io::Cursor,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -100,16 +104,71 @@ fn clang(cmd: &mut Command) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn library(ir: &Path, output: &Path, opt: &str, archive: bool) -> Result<(), String> {
-    let obj = ir.with_extension("o");
-    clang(
-        Command::new("clang")
-            .args(["-Wno-override-module", opt, "-fPIC", "-c"])
-            .arg(ir)
-            .arg("-o")
-            .arg(if archive { &obj } else { output }),
-    )?;
-    if archive {
+pub fn archive(objects: &[&[u8]]) -> Result<Vec<u8>, String> {
+    let mut output = Cursor::new(Vec::new());
+    let members = objects
+        .iter()
+        .enumerate()
+        .map(|(i, &obj)| NewArchiveMember::new(obj, &DEFAULT_OBJECT_READER, format!("unit{i}.o")))
+        .collect::<Vec<_>>();
+    write_archive_to_stream(&mut output, &members, ArchiveKind::Gnu, false, None)
+        .map_err(|e| format!("LLVM object archive: {e}"))?;
+    Ok(output.into_inner())
+}
+
+pub fn library(
+    sources: &deox::Sources,
+    output: &Path,
+    opt: &str,
+    archive_output: bool,
+    dir: Option<&Path>,
+    bindings: Option<&mut String>,
+    timer: &mut Timer,
+) -> Result<(), String> {
+    let ir = output.with_extension("ll");
+    let obj = output.with_extension("o");
+    let kind = if archive_output {
+        "LLVM PIC staticlib"
+    } else {
+        "LLVM PIC object"
+    };
+    let entries = dir.and_then(|d| crate::cache::Entries::new(d, kind, "clang".as_ref(), opt));
+    let index = dir
+        .filter(|_| entries.is_some())
+        .and_then(|d| crate::cache::Index::new(d, sources, false, kind));
+    if let Some(entries) = entries
+        && let Some(digest) = index.as_ref().and_then(|i| i.digest())
+        && crate::cache::restore(&entries.entry(&digest), &obj)
+    {
+        timer.mark("source + object cache hit");
+    } else {
+        let code = sources.library_ir(timer, archive_output, bindings)?;
+        fs::write(&ir, &code).map_err(|e| e.to_string())?;
+        let objects = crate::cache::Objects {
+            dir,
+            opt,
+            obj: &obj,
+        };
+        objects.codegen(kind, "clang".as_ref(), &ir, timer, || {
+            clang(
+                Command::new("clang")
+                    .args(["-Wno-override-module", opt, "-fPIC", "-c"])
+                    .arg(&ir)
+                    .arg("-o")
+                    .arg(&obj),
+            )
+        })?;
+        if let Some(index) = index {
+            index.save(&code);
+        }
+    }
+    if !archive_output {
+        return fs::rename(obj, output).map_err(|e| e.to_string());
+    }
+    if cfg!(target_os = "linux") {
+        let data = fs::read(obj).map_err(|e| e.to_string())?;
+        fs::write(output, archive(&[&data])?).map_err(|e| e.to_string())?;
+    } else {
         let status = Command::new("llvm-ar")
             .arg("rcs")
             .arg(output)
@@ -199,7 +258,13 @@ pub fn link(
         return Ok(());
     }
     let mut cc = Command::new("clang");
-    cc.args(objects);
+    if crate::link::packed(objects) {
+        cc.arg("-Wl,--whole-archive")
+            .args(objects)
+            .arg("-Wl,--no-whole-archive");
+    } else {
+        cc.args(objects);
+    }
     link_inputs(&mut cc, ir, options)?;
     clang(cc.arg("-o").arg(output))?;
     timer.mark("link");

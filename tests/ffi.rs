@@ -284,3 +284,122 @@ fn local_future_roundtrip_and_wake_policy() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn native_library_and_rust_abi_share_a_checked_snapshot() {
+    let root = temp("snapshot");
+    let source = root.join("state.dx");
+    let bindings = root.join("bindings.rs");
+    let body = r#"
+        #[repr(C)] #[persist]
+        struct State { #[rename("count")] value:i32 }
+        #[export] fn value(s:&State)->i32 { s.value }
+    "#;
+    fs::write(&source, body).unwrap();
+    for (opt, emit) in [("-O0", "obj"), ("-O0", "staticlib"), ("-O2", "staticlib")] {
+        let build = || {
+            let output = Command::new(DX)
+                .current_dir(&root)
+                .env_remove("LD_LIBRARY_PATH")
+                .args([
+                    "build",
+                    "state.dx",
+                    opt,
+                    "--emit",
+                    emit,
+                    "--cache-dir",
+                    "cache",
+                    "--rust-bindings",
+                    "bindings.rs",
+                    "--timings",
+                    "-o",
+                    "library",
+                ])
+                .output()
+                .unwrap();
+            let log = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{log}");
+            log
+        };
+        build();
+        let expected = fs::read_to_string(&bindings).unwrap();
+        assert_eq!(expected.contains("State.count:i32"), opt == "-O0");
+        run(
+            &root,
+            DX,
+            &[
+                "build",
+                "state.dx",
+                opt,
+                "--emit",
+                "rust",
+                "-o",
+                "separate.rs",
+            ],
+            0,
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("separate.rs")).unwrap(),
+            expected
+        );
+        let data = fs::read(root.join("library")).unwrap();
+        assert!(data.starts_with(if emit == "obj" {
+            b"\x7fELF"
+        } else {
+            b"!<arch>\n"
+        }));
+        fs::remove_file(&bindings).unwrap();
+        let log = build();
+        assert!(
+            log.contains("source + object cache hit") && log.contains("bindings cache hit"),
+            "{log}"
+        );
+        assert_eq!(fs::read_to_string(&bindings).unwrap(), expected);
+        assert_eq!(fs::read(root.join("library")).unwrap(), data);
+        for f in fs::read_dir(root.join("cache")).unwrap() {
+            let path = f.unwrap().path();
+            if path.extension().unwrap() == "dxr" {
+                fs::write(path, b"truncated").unwrap();
+            }
+        }
+        assert!(!build().contains("bindings cache hit"));
+        assert_eq!(fs::read_to_string(&bindings).unwrap(), expected);
+    }
+    for dest in ["state.dx", "./library"] {
+        run(
+            &root,
+            DX,
+            &[
+                "build",
+                "state.dx",
+                "--emit",
+                "staticlib",
+                "--rust-bindings",
+                dest,
+                "-o",
+                "library",
+            ],
+            1,
+        );
+    }
+    assert_eq!(fs::read_to_string(&source).unwrap(), body);
+    let old = fs::read(&bindings).unwrap();
+    fs::write(&source, body.replace("s.value", "unknown")).unwrap();
+    run(
+        &root,
+        DX,
+        &[
+            "build",
+            "state.dx",
+            "--emit",
+            "staticlib",
+            "--rust-bindings",
+            "bindings.rs",
+            "-o",
+            "library",
+        ],
+        1,
+    );
+    assert_eq!(fs::read(&bindings).unwrap(), old);
+    fs::remove_dir_all(root).unwrap();
+}

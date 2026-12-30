@@ -71,6 +71,9 @@ pub struct Build {
     /// Output format
     #[usage(long, value_enum)]
     pub emit: Option<Emit>,
+    /// Also write Rust declarations from the same native library build
+    #[usage(long)]
+    pub rust_bindings: Option<PathBuf>,
     /// Link a native object or library (repeatable)
     #[usage(long)]
     pub link: Vec<PathBuf>,
@@ -145,6 +148,9 @@ pub struct Test {
     /// Reuse native objects and link results across test runs
     #[usage(long)]
     pub cache_dir: Option<PathBuf>,
+    /// Cache native debug objects per function (requires --cache-dir)
+    #[usage(long)]
+    pub function_cache: bool,
     /// Instrument test executables
     #[usage(long, value_enum)]
     pub sanitize: Option<Sanitize>,

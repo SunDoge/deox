@@ -9,5 +9,5 @@
 测试见 tests/backend.rs、src/backend.rs 和 scripts/compare.py。
 
 
-- BE-04 在 x86-64 Linux 的固定 Pixi 环境，build.rs 用主机 C 编译器和 Pixi LLVM 23 静态库生成独立 deox-llc。一个进程复用目标机器，逐个解析、验证并生成 PIC 目标文件。主机缺少开发库或工具不可用时回到 Clang。已执行的 LLVM 验证或代码生成失败会中止构建。
+- BE-04 在 x86-64 Linux 的固定 Pixi 环境，build.rs 用主机 C 编译器和 Pixi LLVM 23 静态库生成独立 deox-llc。默认原生 -O0 的可执行文件、单元测试、obj 和 staticlib 共用这个后端。驱动把所有未命中的 IR 放入一个批次，worker 按工作量使用至多 12 个线程，每个线程复用自己的目标机器，每个单元使用独立 LLVM 上下文。所有单元验证并生成 PIC 目标文件后，才按输入顺序返回 ELF。主机缺少开发库或工具不可用时回到 Clang。已执行的 LLVM 验证或代码生成失败会中止构建。
 - BE-05 原生构建和 CLI 的 --emit=llvm-ir 在 Move、Drop 和 MIR 验证后做有预算的常量折叠和可达性筛选。显式保留析构钩子和协程入口。直线函数的标量、引用、切片和可移动记录临时值可以直接生成 SSA。需要地址或按字段投影的局部保留栈槽，数组、堆操作、原地构造、协程帧和运行时生命周期检查仍走原有存储路径。仅将 Copy 参数和常量组合成小型 Copy 记录的简单工厂调用可直接展开成 MIR 记录构造，实参按原顺序各求值一次。遇到循环回边、未知调用、可能失败的算术或副作用时不求值该路径。--emit=mir 和库接口 compile 仍保留优化前的诊断视图，Sources::llvm_ir 提供实际构建使用的 IR。
