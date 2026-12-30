@@ -1,0 +1,138 @@
+import std::core;
+import std::io;
+import std::memory as mem;
+import std::str;
+
+struct Input { bytes:&[u8], step:usize, at:usize }
+impl io::Read for Input {
+    fn read(&mut self,dst:&mut [u8])->core::Result<usize,io::Error> {
+        let mut n=self.bytes.len()-self.at;
+        if n>self.step {n=self.step;}
+        if n>dst.len() {n=dst.len();}
+        for i in 0usize..n {dst[i]=self.bytes[self.at+i];}
+        self.at+=n;
+        core::Result::Ok(n)
+    }
+}
+struct Sink { bytes:mem::Vec<u8>, step:usize }
+impl io::Write for Sink {
+    fn flush(&mut self)->core::Result<(),io::Error> { core::Result::Ok(()) }
+    fn write(&mut self,src:&[u8])->core::Result<usize,io::Error> {
+        let n=if src.len()<self.step {src.len()} else {self.step};
+        if !self.bytes.try_extend_from_slice(&src[0..n]) {return core::Result::Err(io::Error::Write(7));}
+        core::Result::Ok(n)
+    }
+}
+
+fn split_reads()->core::Result<(),io::Error> {
+    let raw="é🙂中\0😀";
+    for step in 1usize..=raw.len() {
+        let mut src=Input(raw,step,0);
+        let text=io::read_to_string_limited(&mut src,raw.len())?;
+        assert(str::eq(text.as_bytes(),raw));
+    }
+    let mut src=Input(raw,1,0);
+    let mut bytes=mem::vec::<u8>();
+    bytes.push(1);
+    assert(io::read_to_end(&mut src,&mut bytes)?==raw.len());
+    assert(bytes[0]==1 && str::eq(&bytes.as_slice()[1..bytes.len()],raw));
+    let mut copy=Input(raw,3,0);
+    let mut sink=Sink(mem::vec::<u8>(),2);
+    assert(io::copy(&mut copy,&mut sink)?==u64(raw.len()));
+    assert(str::eq(sink.bytes.as_slice(),raw));
+    let mut exact=Input("abc",1,0);
+    let mut buf=[0u8;4];
+    io::read_exact(&mut exact,&mut buf[0..2])?;
+    assert(str::eq(&buf[0..2],"ab"));
+    let core::Result::Err(eof)=io::read_exact(&mut exact,&mut buf[2..4]) else {assert(false);return core::Result::Ok(());};
+    if let io::Error::UnexpectedEof=eof {assert(buf[2]==99);} else {assert(false);}
+    core::Result::Ok(())
+}
+
+#[test]
+fn short_reads_and_writes() {
+    if let core::Result::Err(e)=split_reads() {assert(false);}
+    let mut sink=Sink(mem::vec::<u8>(),0);
+    if let core::Result::Err(e)=io::write_all(&mut sink,"") {assert(false);}
+    let core::Result::Err(stalled)=io::write_all(&mut sink,"abc") else {assert(false);return;};
+    if let io::Error::WriteZero=stalled {assert(sink.bytes.is_empty());} else {assert(false);}
+    let mut small=Sink(mem::vec_in::<u8>(mem::limited_allocator(1)),1);
+    let core::Result::Err(full)=io::write_all(&mut small,"ab") else {assert(false);return;};
+    let io::Error::Write(code)=full else {assert(false);return;};
+    assert(code==7 && small.bytes.len()==1);
+}
+
+#[test]
+fn size_and_error_offsets() {
+    let mut empty=Input("",1,0);
+    let core::Result::Ok(s)=io::read_to_string_limited(&mut empty,0) else {assert(false);return;};
+    assert(s.is_empty());
+    let mut src=Input("read too much",42,0);
+    let mut bytes=mem::vec::<u8>();
+    let core::Result::Err(large)=io::read_to_end_limited(&mut src,&mut bytes,4) else {assert(false);return;};
+    assert(str::eq(bytes.as_slice(),"read"));
+    if let io::Error::TooLarge=large {assert(src.at==5);} else {assert(false);}
+    let mut long=Input("😀",1,0);
+    let core::Result::Err(size)=io::read_to_string_limited(&mut long,3) else {assert(false);return;};
+    if let io::Error::TooLarge=size {assert(long.at==4);} else {assert(false);}
+    let mut cap=Input("你好",2,0);
+    let core::Result::Err(alloc)=io::read_to_string_limited_in(mem::limited_allocator(5),&mut cap,6) else {
+        assert(false);return;
+    };
+    if let io::Error::Allocation=alloc {} else {assert(false);}
+    let bad=[97u8,98,224,160,255];
+    for step in 1usize..6 {
+        let mut input=Input(&bad[0..5],step,0);
+        let core::Result::Err(err)=io::read_to_string_limited(&mut input,5) else {assert(false);return;};
+        let io::Error::InvalidUtf8(e)=err else {assert(false);return;};
+        assert(e.valid_up_to==2 && e.error_len==2);
+        let mut partial=Input(&bad[0..4],step,0);
+        let core::Result::Err(short)=io::read_to_string_limited(&mut partial,4) else {assert(false);return;};
+        let io::Error::InvalidUtf8(truncated)=short else {assert(false);return;};
+        assert(truncated.valid_up_to==2 && truncated.error_len==0);
+    }
+}
+
+// Exercise a transient interruption and a broken implementation returning
+// more bytes than it was offered. Neither may cause an out-of-bounds slice.
+struct Fault { retry:bool, count:usize }
+impl io::Read for Fault {
+    fn read(&mut self,dst:&mut [u8])->core::Result<usize,io::Error> {
+        if self.retry {self.retry=false;return core::Result::Err(io::Error::Interrupted());}
+        if dst.len()>0 {dst[0]=7;}
+        core::Result::Ok(self.count)
+    }
+}
+impl io::Write for Fault {
+    fn write(&mut self,src:&[u8])->core::Result<usize,io::Error> {
+        if self.retry {self.retry=false;return core::Result::Err(io::Error::Interrupted());}
+        core::Result::Ok(self.count)
+    }
+    fn flush(&mut self)->core::Result<(),io::Error> {core::Result::Ok(())}
+}
+
+#[test]
+fn retry_and_reject_oversized_counts() {
+    let mut buf=[0u8;1];
+    let mut input=Fault(true,1);
+    if let core::Result::Err(e)=io::read_exact(&mut input,&mut buf[0..1]) {assert(false);}
+    assert(!input.retry && buf[0]==7);
+    let mut output=Fault(true,1);
+    if let core::Result::Err(e)=io::write_all(&mut output,"xy") {assert(false);}
+    assert(!output.retry);
+    let mut bad=Fault(false,~0usize);
+    let core::Result::Err(read)=io::read_exact(&mut bad,&mut buf[0..1]) else {assert(false); return;};
+    if let io::Error::InvalidCount=read {} else {assert(false);}
+    let core::Result::Err(write)=io::write_all(&mut bad,"a") else {assert(false); return;};
+    if let io::Error::InvalidCount=write {} else {assert(false);}
+}
+
+#[test]
+fn utf8_across_internal_buffer() {
+    let mut data=mem::vec::<u8>();
+    for i in 0..4095 {data.push(65);}
+    data.extend_from_slice("🙂");
+    let mut src=Input(data.as_slice(),4096,0);
+    let core::Result::Ok(text)=io::read_to_string(&mut src) else {assert(false);return;};
+    assert(str::eq(text.as_bytes(),data.as_slice()));
+}

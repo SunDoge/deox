@@ -1,3 +1,140 @@
+import std::core;
+import std::memory as mem;
+import std::utf8;
+
+// Native errors carry the platform code when available, zero otherwise.
+pub enum Error {
+    Read(i32), Write(i32), Flush(i32), Interrupted,
+    UnexpectedEof, WriteZero, InvalidCount, TooLarge, Allocation, InvalidUtf8(utf8::Error),
+}
+impl Copy for Error {}
+
+pub trait Read {
+    // Return 0 at EOF. A short positive read need not mean EOF.
+    fn read(&mut self,dst:&mut [u8])->core::Result<usize,Error>;
+}
+pub trait Write {
+    fn write(&mut self,src:&[u8])->core::Result<usize,Error>;
+    fn flush(&mut self)->core::Result<(),Error>;
+}
+
+fn read_some<R:Read>(input:&mut R,dst:&mut [u8])->core::Result<usize,Error> {
+    let cap=dst.len();
+    while true {
+        let result=Read::read(&mut *input,&mut dst[0..cap]);
+        if let core::Result::Err(e)=result {
+            if let Error::Interrupted=e {continue;}
+            return core::Result::Err(e);
+        }
+        let n=result?;
+        if n>cap {return core::Result::Err(Error::InvalidCount());}
+        return core::Result::Ok(n);
+    }
+    core::Result::Ok(0)
+}
+
+pub fn read_exact<R:Read>(input:&mut R,dst:&mut [u8])->core::Result<(),Error> {
+    let mut at=0usize;
+    let end=dst.len();
+    while at<end {
+        let n=read_some(&mut *input,&mut dst[at..end])?;
+        if n==0 {return core::Result::Err(Error::UnexpectedEof());}
+        at+=n;
+    }
+    core::Result::Ok(())
+}
+
+pub fn write_all<W:Write>(output:&mut W,src:&[u8])->core::Result<(),Error> {
+    let mut at=0usize;
+    while at<src.len() {
+        let result=Write::write(&mut *output,&src[at..src.len()]);
+        if let core::Result::Err(e)=result {
+            if let Error::Interrupted=e {continue;}
+            return core::Result::Err(e);
+        }
+        let n=result?;
+        if n==0 {return core::Result::Err(Error::WriteZero());}
+        if n>src.len()-at {return core::Result::Err(Error::InvalidCount());}
+        at+=n;
+    }
+    core::Result::Ok(())
+}
+
+// At the exact limit a single additional byte distinguishes EOF from
+// truncation. Never seek, allocate for a reported length, or add to limit.
+fn bounded_read<R:Read>(input:&mut R,dst:&mut [u8],remaining:usize)->core::Result<usize,Error> {
+    let cap=if remaining==0 {1usize} else {if remaining<dst.len() {remaining} else {dst.len()}};
+    let n=read_some(&mut *input,&mut dst[0..cap])?;
+    if n>remaining {return core::Result::Err(Error::TooLarge());}
+    core::Result::Ok(n)
+}
+
+pub fn read_to_end_limited<R:Read>(input:&mut R,bytes:&mut mem::Vec<u8>,limit:usize)->core::Result<usize,Error> {
+    let start=bytes.len();
+    let mut chunk=[0u8;4096];
+    while true {
+        let n=bounded_read(&mut *input,&mut chunk[0..4096],limit-(bytes.len()-start))?;
+        if n==0 {break;}
+        if !bytes.try_extend_from_slice(&chunk[0..n]) {return core::Result::Err(Error::Allocation());}
+    }
+    core::Result::Ok(bytes.len()-start)
+}
+
+pub fn read_to_end<R:Read>(input:&mut R,bytes:&mut mem::Vec<u8>)->core::Result<usize,Error> {
+    read_to_end_limited(input,bytes,~0usize)
+}
+
+pub fn read_to_string_limited_in<R:Read>(a:mem::Allocator,input:&mut R,limit:usize)->core::Result<mem::String,Error> {
+    let mut text=mem::String::new_in(a);
+    let mut chunk=[0u8;4096];
+    let mut pending=0usize;
+    while true {
+        let remaining=limit-text.len()-pending;
+        let n=bounded_read(&mut *input,&mut chunk[pending..4096],remaining)?;
+        if n==0 {
+            if pending!=0 {return core::Result::Err(Error::InvalidUtf8(utf8::Error(text.len(),0)));}
+            break;
+        }
+        let end=pending+n;
+        // The String primitive validates before growing. Only diagnose a
+        // failure in detail, keeping the usual path to one scan and one copy.
+        if text.try_push_str(&chunk[0..end]) {pending=0; continue;}
+        let core::Result::Err(e)=utf8::validate(&chunk[0..end]) else {
+            return core::Result::Err(Error::Allocation());
+        };
+        if e.error_len!=0 {
+            let bad=utf8::Error(text.len()+e.valid_up_to,e.error_len);
+            return core::Result::Err(Error::InvalidUtf8(bad));
+        }
+        if !text.try_push_str(&chunk[0..e.valid_up_to]) {return core::Result::Err(Error::Allocation());}
+        // Keep only the incomplete final sequence, at most three bytes.
+        pending=end-e.valid_up_to;
+        for i in 0usize..pending {chunk[i]=chunk[e.valid_up_to+i];}
+    }
+    core::Result::Ok(text)
+}
+
+pub fn read_to_string_limited<R:Read>(input:&mut R,limit:usize)->core::Result<mem::String,Error> {
+    read_to_string_limited_in(mem::allocator(),input,limit)
+}
+
+pub fn read_to_string<R:Read>(input:&mut R)->core::Result<mem::String,Error> {
+    read_to_string_limited(input,~0usize)
+}
+
+pub fn copy<R:Read,W:Write>(input:&mut R,output:&mut W)->core::Result<u64,Error> {
+    let mut total=0u64;
+    let mut chunk=[0u8;4096];
+    while true {
+        let n=read_some(&mut *input,&mut chunk[0..4096])?;
+        if n==0 {break;}
+        if u64(n)>~0u64-total {return core::Result::Err(Error::TooLarge());}
+        write_all(&mut *output,&chunk[0..n])?;
+        total+=u64(n);
+    }
+    core::Result::Ok(total)
+}
+
 // Buffer short pieces into one write. Keep the data in the caller's slot so
 // a debug build never needs to pass a large array by value.
 struct Stream { fd: i32, used: usize }

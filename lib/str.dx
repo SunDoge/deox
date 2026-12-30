@@ -27,6 +27,24 @@ pub fn starts_with(s:View,prefix:View) -> bool {
 pub fn ends_with(s:View,suffix:View) -> bool {
     suffix.len()<=s.len() && eq(&s[s.len()-suffix.len()..s.len()],suffix)
 }
+pub fn strip_prefix(s:View,prefix:View)->core::Option<View> {
+    if !starts_with(s,prefix) {return core::Option::None();}
+    core::Option::Some(&s[prefix.len()..s.len()])
+}
+pub fn strip_suffix(s:View,suffix:View)->core::Option<View> {
+    if !ends_with(s,suffix) {return core::Option::None();}
+    core::Option::Some(&s[0..s.len()-suffix.len()])
+}
+fn lower_ascii(b:u8)->u8 {
+    if b>=65 && b<=90 {b+32} else {b}
+}
+pub fn eq_ignore_ascii_case(a:View,b:View)->bool {
+    if a.len()!=b.len() {return false;}
+    for i in 0usize..a.len() {
+        if lower_ascii(a[i])!=lower_ascii(b[i]) {return false;}
+    }
+    true
+}
 pub fn find(s:View,needle:View) -> core::Option<usize> {
     if needle.len()==0 {return core::Option::Some(0);}
     if needle.len()>s.len() {return core::Option::None();}
@@ -40,6 +58,17 @@ pub fn find(s:View,needle:View) -> core::Option<usize> {
 }
 pub fn contains(s:View,needle:View) -> bool {
     match find(s,needle) { core::Option::Some(_)=>true, core::Option::None=>false }
+}
+pub fn rfind(s:View,needle:View)->core::Option<usize> {
+    if needle.len()==0 {return core::Option::Some(s.len());}
+    if needle.len()>s.len() {return core::Option::None();}
+    let mut end=s.len();
+    while end>=needle.len() {
+        let start=end-needle.len();
+        if s[start]==needle[0] && eq(&s[start..end],needle) {return core::Option::Some(start);}
+        end-=1;
+    }
+    core::Option::None()
 }
 
 fn space(b:u8) -> bool { b==32 || (b>=9 && b<=13) }
@@ -61,6 +90,30 @@ pub fn split_once(s:View,sep:View) -> core::Option<Pair> {
     if sep.len()==0 {return core::Option::None();}
     let core::Option::Some(i)=find(s,sep) else {return core::Option::None();};
     core::Option::Some(Pair(&s[0..i], &s[i+sep.len()..s.len()]))
+}
+pub fn rsplit_once(s:View,sep:View)->core::Option<Pair> {
+    if sep.len()==0 {return core::Option::None();}
+    let i=rfind(s,sep)?;
+    core::Option::Some(Pair(&s[0..i],&s[i+sep.len()..s.len()]))
+}
+
+// A final LF terminates its line. Only strip CR when it belongs to CRLF.
+pub struct Lines { rest:View }
+pub fn lines(s:View)->Lines { Lines(s) }
+impl Lines {
+    pub fn next(&mut self)->core::Option<View> {
+        if self.rest.len()==0 {return core::Option::None();}
+        let line=self.rest;
+        for i in 0usize..line.len() {
+            if line[i]==10 {
+                self.rest=&line[i+1..line.len()];
+                let end=if i>0 && line[i-1]==13 {i-1} else {i};
+                return core::Option::Some(&line[0..end]);
+            }
+        }
+        self.rest="";
+        core::Option::Some(line)
+    }
 }
 pub struct Split { rest:View, sep:View, done:bool }
 pub fn split(s:View,sep:View) -> Split { Split(s,sep,false) }
@@ -124,6 +177,26 @@ pub fn parse_i32(s:View) -> core::Option<i32> {
     core::Option::Some(i32(n))
 }
 
+#[test]
+fn lines_and_affixes() {
+    let mut it=lines("\n标签\r\n\r\nend\r");
+    assert(eq(core::unwrap_or(it.next(),"?"),""));
+    assert(eq(core::unwrap_or(it.next(),"?"),"标签"));
+    assert(eq(core::unwrap_or(it.next(),"?"),""));
+    assert(eq(core::unwrap_or(it.next(),"?"),"end\r"));
+    if let core::Option::Some(extra)=it.next() {assert(false);}
+    let mut crlf=lines("\r\n");
+    assert(eq(core::unwrap_or(crlf.next(),"?"),""));
+    if let core::Option::Some(extra)=crlf.next() {assert(false);}
+    assert(eq(core::unwrap_or(strip_prefix("=x","="),"?"),"x"));
+    assert(eq(core::unwrap_or(strip_suffix("x=","="),"?"),"x"));
+    assert(eq(core::unwrap_or(strip_suffix("","="),"?"),"?"));
+    assert(core::unwrap_or(rfind("aaa","aa"),42)==1);
+    assert(core::unwrap_or(rfind("ab",""),42)==2);
+    let core::Option::Some(pair)=rsplit_once("a::b::c","::") else {assert(false);return;};
+    assert(eq(pair.left,"a::b") && eq(pair.right,"c"));
+    assert(eq_ignore_ascii_case("DeoX","deox") && !eq_ignore_ascii_case("É","é"));
+}
 #[test]
 fn views_and_splits() {
     let label=mem::string("  标签: 42 \n");

@@ -1,0 +1,151 @@
+// Strict UTF-8 (RFC 3629). Every index here is a byte offset. Unicode
+// scalars are not grapheme clusters or caret stops.
+import std::core;
+
+// error_len is the number of invalid bytes to skip. Zero means the last
+// sequence is incomplete and more input could still make it valid.
+pub struct Error { pub valid_up_to:usize, pub error_len:usize }
+impl Copy for Error {}
+
+// A borrowed, validated view. The original bytes must remain unchanged.
+pub struct Text { bytes:&[u8] }
+impl Copy for Text {}
+
+fn width(b:u8)->usize {
+    if b<128 {return 1;}
+    if b<194 || b>244 {return 0;}
+    if b<224 {return 2;}
+    if b<240 {return 3;}
+    4
+}
+
+pub fn validate(bytes:&[u8])->core::Result<Text,Error> {
+    let mut i=0usize;
+    while i<bytes.len() {
+        let lead=bytes[i];
+        if lead<128 {i+=1; continue;}
+        let n=width(lead);
+        if n==0 {return core::Result::Err(Error(i,1));}
+        // The first continuation restricts overlong forms, surrogate
+        // code points, and the upper bound of the Unicode range.
+        let mut lo=if lead==224 {160u8} else {if lead==240 {144u8} else {128u8}};
+        let mut hi=if lead==237 {159u8} else {if lead==244 {143u8} else {191u8}};
+        for j in 1usize..n {
+            if j>=bytes.len()-i {return core::Result::Err(Error(i,0));}
+            let b=bytes[i+j];
+            if b<lo || b>hi {return core::Result::Err(Error(i,j));}
+            lo=128;
+            hi=191;
+        }
+        i+=n;
+    }
+    core::Result::Ok(Text(bytes))
+}
+
+pub fn is_valid(bytes:&[u8])->bool {
+    match validate(bytes) { core::Result::Ok(_)=>true, core::Result::Err(_)=>false }
+}
+
+pub struct Chars { text:Text, at:usize }
+impl Text {
+    pub fn as_bytes(&self)->&[u8] {self.bytes}
+    pub fn len(&self)->usize {self.bytes.len()}
+    pub fn is_empty(&self)->bool {self.len()==0}
+    pub fn is_char_boundary(&self,i:usize)->bool {
+        i==self.len() || (i<self.len() && (self.bytes[i] & 192u8)!=128)
+    }
+    pub fn slice(&self,first:usize,end:usize)->core::Option<Text> {
+        if first>end || !self.is_char_boundary(first) || !self.is_char_boundary(end) {
+            return core::Option::None();
+        }
+        core::Option::Some(Text(&self.bytes[first..end]))
+    }
+    // Convert a scalar count relative to an existing byte offset, e.g.
+    // the trailing count of a native text hit test.
+    pub fn advance(&self,first:usize,count:usize)->core::Option<usize> {
+        if !self.is_char_boundary(first) {return core::Option::None();}
+        let mut i=first;
+        for k in 0usize..count {
+            if i>=self.len() {return core::Option::None();}
+            i+=width(self.bytes[i]);
+        }
+        core::Option::Some(i)
+    }
+    pub fn chars(&self)->Chars {Chars(*self,0)}
+}
+
+impl Chars {
+    pub fn position(&self)->usize {self.at}
+    pub fn next(&mut self)->core::Option<u32> {
+        if self.at>=self.text.len() {return core::Option::None();}
+        let i=self.at;
+        let lead=self.text.bytes[i];
+        let n=width(lead);
+        self.at+=n;
+        if n==1 {return core::Option::Some(u32(lead));}
+        let mut value=u32(lead) & (63u32 >> u32(n-1));
+        for j in 1usize..n {
+            value=(value << 6u32) | u32(self.text.bytes[i+j] & 63u8);
+        }
+        core::Option::Some(value)
+    }
+}
+
+// Write one scalar, leaving the buffer unchanged for an invalid value.
+pub fn encode(value:u32,out:&mut [u8;4])->core::Option<usize> {
+    if value>0x10ffff || (value>=0xd800 && value<=0xdfff) {return core::Option::None();}
+    if value<128 {
+        out[0]=u8(value);
+        return core::Option::Some(1);
+    }
+    let n=if value<0x800 {2usize} else {if value<0x10000 {3usize} else {4usize}};
+    let mut v=value;
+    let mut i=n;
+    while i>1 {
+        i-=1;
+        out[i]=128u8 | u8(v & 63u32);
+        v=v >> 6u32;
+    }
+    let prefix=if n==2 {192u8} else {if n==3 {224u8} else {240u8}};
+    out[0]=prefix | u8(v);
+    core::Option::Some(n)
+}
+
+#[test]
+fn scalar_indices() {
+    let core::Result::Ok(text)=validate("a\0中😀é") else {assert(false);return;};
+    assert(text.len()==12 && !text.is_empty());
+    assert(!text.is_char_boundary(3) && !text.is_char_boundary(~0usize));
+    assert(text.is_char_boundary(0) && text.is_char_boundary(12));
+    assert(core::unwrap_or(text.advance(2,2),0)==9);
+    assert(core::unwrap_or(text.advance(2,5),42)==42);
+    assert(core::unwrap_or(text.advance(3,0),42)==42);
+    let core::Option::Some(part)=text.slice(2,9) else {assert(false);return;};
+    if let core::Option::Some(bad)=text.slice(4,9) {assert(false);}
+    if let core::Option::Some(bad)=text.slice(12,1) {assert(false);}
+    let mut chars=part.chars();
+    assert(core::unwrap_or(chars.next(),0)==0x4e2d && chars.position()==3);
+    assert(core::unwrap_or(chars.next(),0)==0x1f600 && chars.position()==7);
+    assert(core::unwrap_or(chars.next(),42)==42 && chars.position()==7);
+    let mut out=[10u8;4];
+    assert(core::unwrap_or(encode(0xd800,&mut out),0)==0 && out[0]==10);
+    assert(core::unwrap_or(encode(0x110000,&mut out),0)==0 && out[0]==10);
+    assert(core::unwrap_or(encode(0x1f600,&mut out),0)==4);
+    assert(out[0]==240 && out[1]==159 && out[2]==152 && out[3]==128);
+}
+
+#[test]
+fn invalid_subsequences() {
+    let bad=[65u8,240,144,128,65];
+    let core::Result::Err(e)=validate(&bad[0..5]) else {assert(false);return;};
+    assert(e.valid_up_to==1 && e.error_len==3);
+    let core::Result::Err(short)=validate(&bad[0..4]) else {assert(false);return;};
+    assert(short.valid_up_to==1 && short.error_len==0);
+    let surrogate=[237u8,160,128];
+    assert(!is_valid(&surrogate[0..3]));
+    let overlong=[224u8,159,191];
+    assert(!is_valid(&overlong[0..3]));
+    let large=[244u8,144,128,128];
+    assert(!is_valid(&large[0..4]));
+    assert(is_valid("") && is_valid("\0"));
+}

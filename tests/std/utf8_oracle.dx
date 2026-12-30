@@ -1,0 +1,57 @@
+// The host test feeds all Unicode scalars encoded by Rust, followed by
+// [length, valid_up_to, error_len, bytes...] records for malformed inputs.
+import std::core;
+import std::io;
+import std::memory as mem;
+import std::utf8;
+
+extern "C" fn read(fd:i32,dst:&mut [u8])->isize;
+struct Input {}
+impl io::Read for Input {
+    fn read(&mut self,dst:&mut [u8])->core::Result<usize,io::Error> {
+        let n=read(0,dst);
+        if n<0 {return core::Result::Err(io::Error::Read(0));}
+        core::Result::Ok(usize(n))
+    }
+}
+
+fn main()->i32 {
+    let mut input=Input();
+    let mut data=mem::vec::<u8>();
+    let core::Result::Ok(total)=io::read_to_end(&mut input,&mut data) else {return 1;};
+    assert(total==data.len());
+    verify(data.as_slice())
+}
+
+fn verify(bytes:&[u8])->i32 {
+    let total=bytes.len();
+    let mut pos=0usize;
+    let mut out=[0u8;4];
+    for code in 0u32..=0x10ffff {
+        let n=core::unwrap_or(utf8::encode(code,&mut out),0);
+        if code>=0xd800 && code<=0xdfff {assert(n==0); continue;}
+        assert(n>0 && n<=4);
+        for i in 0usize..n {assert(out[i]==bytes[pos+i]);}
+        let core::Result::Ok(text)=utf8::validate(&bytes[pos..pos+n]) else {return 2;};
+        let mut chars=text.chars();
+        assert(core::unwrap_or(chars.next(),~0u32)==code && chars.position()==n);
+        pos+=n;
+    }
+    let mut s=mem::String::new();
+    while pos<total {
+        let n=usize(bytes[pos]);
+        let valid=usize(bytes[pos+1]);
+        let skip=usize(bytes[pos+2]);
+        pos+=3;
+        let sample=&bytes[pos..pos+n];
+        match utf8::validate(sample) {
+            core::Result::Ok(view)=>assert(valid==n && view.len()==n),
+            core::Result::Err(e)=>assert(valid<n && e.valid_up_to==valid && e.error_len==skip)
+        };
+        assert(s.try_push_str(sample)==(valid==n));
+        s.clear();
+        pos+=n;
+    }
+    assert(pos==total);
+    42
+}
