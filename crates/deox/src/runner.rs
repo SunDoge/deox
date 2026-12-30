@@ -1,11 +1,11 @@
 use crate::{Scratch, backend, cli, debug};
-use deox_compiler::{Sources, Timer};
+use deox_compiler::Timer;
 use std::{fs, process::Command};
 
 pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let mut timer = Timer::new(t.timings);
     let text = crate::read_source(&t.file)?;
-    let src = Sources::with_options(
+    let src = crate::packages::Resolver::new(&t.policy).load(
         &t.file,
         &text,
         deox_compiler::SourceOptions {

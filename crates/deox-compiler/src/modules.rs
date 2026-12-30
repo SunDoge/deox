@@ -6,6 +6,16 @@ use std::{
 };
 include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
+/// External I/O is opt-in. Embedders can provide pre-fetched
+/// packages without allowing compiler library calls to start subprocesses.
+pub trait DependencyResolver {
+    fn checkout(&mut self, _root: &Path, _spec: &crate::GitDependency) -> Result<PathBuf, String> {
+        Err("Git dependencies require a package resolver".into())
+    }
+}
+struct LocalOnly;
+impl DependencyResolver for LocalOnly {}
+
 #[derive(Default)]
 pub struct SourceOptions<'a> {
     pub debug: bool,
@@ -82,6 +92,14 @@ impl Sources {
         &self.tests
     }
     pub fn with_options(path: &str, src: &str, options: SourceOptions<'_>) -> Result<Self, String> {
+        Self::with_resolver(path, src, options, &mut LocalOnly)
+    }
+    pub fn with_resolver(
+        path: &str,
+        src: &str,
+        options: SourceOptions<'_>,
+        resolver: &mut dyn DependencyResolver,
+    ) -> Result<Self, String> {
         let SourceOptions {
             debug,
             all,
@@ -117,7 +135,7 @@ impl Sources {
             persisted: Default::default(),
             roots: vec![],
         };
-        sources.add(Path::new(path), src, 0, None)?;
+        sources.add(Path::new(path), src, 0, None, resolver)?;
         sources.qualify_modules();
         Ok(sources)
     }
@@ -200,6 +218,7 @@ impl Sources {
         src: &str,
         package: usize,
         standard: Option<&str>,
+        resolver: &mut dyn DependencyResolver,
     ) -> Result<usize, String> {
         let key = if standard.is_some() && self.std_dir.is_none() {
             path.to_owned()
@@ -291,7 +310,7 @@ impl Sources {
                 if !self.all && !import.used && !(local_tests && import.path[0] == "app") {
                     continue;
                 }
-                let child = self.import(package, &import.path)?;
+                let child = self.import(package, &import.path, resolver)?;
                 self.scopes[id].aliases.insert(import.alias, child);
             }
         }
@@ -311,11 +330,15 @@ impl Sources {
         self.active.pop();
         Ok(id)
     }
-    fn standard(&mut self, name: &str) -> Result<usize, String> {
+    fn standard(
+        &mut self,
+        name: &str,
+        resolver: &mut dyn DependencyResolver,
+    ) -> Result<usize, String> {
         let Some(root) = &self.std_dir else {
             let key = format!("std::{name}");
             let src = bundled(name).ok_or_else(|| format!("E0505 unknown module {key}"))?;
-            return self.add(Path::new(&key), src, usize::MAX, Some(name));
+            return self.add(Path::new(&key), src, usize::MAX, Some(name), resolver);
         };
         let file = root.join(format!("{name}.dx"));
         let path = file
@@ -337,9 +360,14 @@ impl Sources {
             std::fs::read_to_string(&path).map_err(|e| format!("{}: E0505 {e}", path.display()))?;
         // Keep the logical filename (including an in-tree alias) in the
         // source fingerprint. add() canonicalizes the file for cycle checks.
-        self.add(&file, &src, usize::MAX, Some(name))
+        self.add(&file, &src, usize::MAX, Some(name), resolver)
     }
-    fn import(&mut self, package: usize, parts: &[String]) -> Result<usize, String> {
+    fn import(
+        &mut self,
+        package: usize,
+        parts: &[String],
+        resolver: &mut dyn DependencyResolver,
+    ) -> Result<usize, String> {
         let (name, tail) = parts.split_first().unwrap();
         if name == "std" {
             let [module] = tail else {
@@ -347,9 +375,9 @@ impl Sources {
             };
             // Formatting expands into calls to these private helpers.
             if matches!(module.as_str(), "io" | "fmt") {
-                self.standard("render")?;
+                self.standard("render", resolver)?;
             }
-            return self.standard(module);
+            return self.standard(module, resolver);
         }
         if package == usize::MAX {
             return Err("E0508 standard library cannot import application code".into());
@@ -364,11 +392,9 @@ impl Sources {
         } else if let Some(&child) = self.roots[package].resolved.get(name) {
             child
         } else {
-            let dir = self.roots[package]
-                .deps
-                .get(name)
-                .ok_or_else(|| format!("E0508 unknown dependency {name}"))?;
-            let dep = crate::package::Package::load(dir)?;
+            let dep = self.roots[package].dependency(name, |spec| {
+                resolver.checkout(&self.roots[0].directory, spec)
+            })?;
             let child = self
                 .roots
                 .iter()
@@ -410,6 +436,6 @@ impl Sources {
         }
         let src =
             std::fs::read_to_string(&key).map_err(|e| format!("{}: E0505 {e}", key.display()))?;
-        self.add(&key, &src, owner, None)
+        self.add(&key, &src, owner, None, resolver)
     }
 }

@@ -14,13 +14,71 @@ pub enum Command {
     Build(Build),
     Check(Check),
     Test(Test),
+    Add(Add),
+    Fetch(Fetch),
+    Update(Update),
     /// List supported Zig and Rust targets
     Targets,
+}
+
+/// Add and pin a Git dependency under a local import name
+#[derive(Args)]
+pub struct Add {
+    pub package: String,
+    /// Repository URL
+    #[usage(long)]
+    pub git: String,
+    /// Use this tag instead of the remote HEAD
+    #[usage(long)]
+    pub tag: Option<String>,
+    /// Track this branch on explicit updates
+    #[usage(long)]
+    pub branch: Option<String>,
+    /// Pin a full commit ID
+    #[usage(long)]
+    pub rev: Option<String>,
+    /// Package directory inside the repository
+    #[usage(long)]
+    pub subdir: Option<String>,
+    /// Project manifest (default: nearest deox.toml)
+    #[usage(long)]
+    pub manifest_path: Option<PathBuf>,
+}
+
+#[derive(Args, Default)]
+pub struct Policy {
+    /// Require existing pins for all selected Git dependencies
+    #[usage(long)]
+    pub locked: bool,
+    /// Only use cached Git packages, without contacting remotes
+    #[usage(long)]
+    pub offline: bool,
+}
+
+/// Download and pin all declared Git dependencies, including transitive ones
+#[derive(Args)]
+pub struct Fetch {
+    /// Project manifest (default: nearest deox.toml)
+    #[usage(long)]
+    pub manifest_path: Option<PathBuf>,
+    #[usage(flatten)]
+    pub policy: Policy,
+}
+
+/// Refresh Git pins in deox.lock, optionally for one direct dependency
+#[derive(Args)]
+pub struct Update {
+    /// Project manifest (default: nearest deox.toml)
+    #[usage(long)]
+    pub manifest_path: Option<PathBuf>,
+    pub package: Option<String>,
 }
 
 /// Check types and report reference warnings
 #[derive(Args)]
 pub struct Check {
+    #[usage(flatten)]
+    pub policy: Policy,
     /// Load std modules from this directory instead of the bundled snapshot
     #[usage(long)]
     pub std_dir: Option<PathBuf>,
@@ -49,6 +107,8 @@ pub struct Check {
 /// Compile a program or emit a library, Rust bindings or IR
 #[derive(Args)]
 pub struct Build {
+    #[usage(flatten)]
+    pub policy: Policy,
     /// Load std modules from this directory instead of the bundled snapshot
     #[usage(long)]
     pub std_dir: Option<PathBuf>,
@@ -131,6 +191,8 @@ impl Sanitize {
 /// Compile and run native unit tests from this file and its local imports
 #[derive(Args)]
 pub struct Test {
+    #[usage(flatten)]
+    pub policy: Policy,
     /// Load std modules from this directory instead of the bundled snapshot
     #[usage(long)]
     pub std_dir: Option<PathBuf>,

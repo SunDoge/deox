@@ -4,6 +4,7 @@ mod cli;
 mod cross;
 mod debug;
 mod link;
+mod packages;
 mod runner;
 mod toolchain;
 use backend::Backend;
@@ -109,6 +110,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = cli::Cli::parse().command;
     let (src, timings, trace) = match &command {
         cli::Command::Test(t) => return runner::run(t),
+        cli::Command::Add(a) => return Ok(packages::add(a)?),
+        cli::Command::Fetch(f) => return Ok(packages::fetch(f)?),
+        cli::Command::Update(u) => return Ok(packages::update(u)?),
         cli::Command::Targets => {
             println!("{:<25} Rust", "Zig");
             for t in deox_compiler::target::TARGETS {
@@ -125,7 +129,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (requested, format) = match &command {
         cli::Command::Build(b) => (b.target.as_deref(), b.emit.unwrap_or(Emit::Exe)),
         cli::Command::Check(c) => (c.target.as_deref(), Emit::Mir),
-        cli::Command::Test(_) | cli::Command::Targets => unreachable!(),
+        _ => unreachable!(),
     };
     let target = requested
         .or_else(|| {
@@ -157,27 +161,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ),
         _ => unreachable!(),
     };
-    let load = || {
-        deox_compiler::Sources::with_options(
-            src,
-            &text,
-            deox_compiler::SourceOptions {
-                debug,
-                all,
-                std_dir,
-                ..Default::default()
-            },
-        )
-        .map(|s| {
-            if let Some(t) = target {
-                s.with_target(t)
-            } else {
-                s
-            }
-        })
+    let load = |policy: &cli::Policy| {
+        packages::Resolver::new(policy)
+            .load(
+                src,
+                &text,
+                deox_compiler::SourceOptions {
+                    debug,
+                    all,
+                    std_dir,
+                    ..Default::default()
+                },
+            )
+            .map(|s| {
+                if let Some(t) = target {
+                    s.with_target(t)
+                } else {
+                    s
+                }
+            })
     };
     if let cli::Command::Check(c) = &command {
-        let warnings = load()?.check(&mut timer, trace, c.borrow)?;
+        let warnings = load(&c.policy)?.check(&mut timer, trace, c.borrow)?;
         if !warnings.is_empty() {
             if c.strict {
                 return Err(warnings.into());
@@ -241,6 +246,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if library && (trace || backend != Backend::Llvm) {
         return Err("library output requires LLVM without --test-trace".into());
     }
+    let sources = load(&b.policy)?;
     let inputs = b.libraries.resolve(target)?;
     let options = backend::Link {
         trace,
@@ -248,14 +254,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let emit_code = |timer: &mut Timer| {
         if emit == Emit::Rust {
-            load()?.rust_bindings(timer, trace)
+            sources.rust_bindings(timer, trace)
         } else if emit == Emit::LlvmIr {
-            load()?.llvm_ir(timer, trace)
+            sources.llvm_ir(timer, trace)
         } else {
             if matches!(emit, Emit::Js | Emit::Ts) {
-                load()?.web_bindings(timer, emit == Emit::Ts)
+                sources.web_bindings(timer, emit == Emit::Ts)
             } else {
-                load()?.mir(timer, trace)
+                sources.mir(timer, trace)
             }
         }
     };
@@ -325,9 +331,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             cache: cache.as_deref(),
             link: options,
         }
-        .build(&load()?, &file, &mut timer)?;
+        .build(&sources, &file, &mut timer)?;
     } else if library {
-        let sources = load()?;
         let mut bindings = b.rust_bindings.as_ref().map(|_| String::new());
         if let Some(worker) = worker.as_deref() {
             let mut codegen = debug::Codegen {
@@ -364,7 +369,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     } else if emit == Emit::Exe {
         let ir = tmp.0.join("module.ll");
-        let sources = load()?;
         if let Some(mode) = b.sanitize {
             let code = if mode.lifetime() {
                 sources.lifetime_ir(&mut timer, trace)?

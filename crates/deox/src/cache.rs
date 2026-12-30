@@ -10,6 +10,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub fn default_dir() -> Option<PathBuf> {
+    env::var_os("XDG_CACHE_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("HOME")
+                .filter(|p| !p.is_empty())
+                .map(|p| PathBuf::from(p).join(".cache"))
+        })
+        .map(|p| p.join("deox"))
+}
+
 fn resolve(exe: &OsStr) -> Option<PathBuf> {
     let path = Path::new(exe);
     if path.components().count() > 1 {
