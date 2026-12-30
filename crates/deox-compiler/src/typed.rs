@@ -261,7 +261,7 @@ pub fn check(
             let mark = c.locals.len();
             let a = c.expr(attr)?;
             c.locals.truncate(mark);
-            expect(a.info, Ty::Bool, a.span, "E0601 attribute")?;
+            types.expect(a.info, Ty::Bool, a.span, "E0601 attribute")?;
             attrs.push(a)
         }
         for (n, t) in f.params {
@@ -281,7 +281,7 @@ pub fn check(
             return Err(body.end.error("E0106 missing result"));
         }
         if factory.is_none() && !types.externals.contains(&sig.name) {
-            expect(
+            types.expect(
                 ty,
                 f.ret,
                 body.tail.as_ref().map_or(body.end, |e| e.span),
@@ -362,11 +362,32 @@ fn unresolved(types: &Types, t: Ty) -> bool {
     }
 }
 
-fn expect(got: Ty, want: Ty, s: Span, msg: &str) -> Result<()> {
-    if got == Ty::Never || got == want {
-        Ok(())
-    } else {
-        Err(s.error(format!("{msg}: expected {want:?}, got {got:?}")))
+impl Types {
+    fn expect(&self, got: Ty, want: Ty, s: Span, msg: &str) -> Result<()> {
+        if got == Ty::Never || got == want {
+            Ok(())
+        } else {
+            Err(self.type_mismatch(got, want, s, msg))
+        }
+    }
+
+    #[cold]
+    fn type_mismatch(&self, got: Ty, want: Ty, span: Span, msg: &str) -> Error {
+        if want.nonnull_pointer() && self.optional_pointer(got).is_some() {
+            span.error(format!(
+                "{msg} requires a non-null pointer. Unwrap the Option with match, let ... else or ?"
+            ))
+        } else if got.nonnull_pointer() && self.optional_pointer(want) == Some(got) {
+            span.error(format!(
+                "{msg} expects an optional pointer. Wrap the value in core::Option::Some(...)"
+            ))
+        } else if want.nonnull_pointer() && got.integer() {
+            span.error(format!(
+                "{msg} requires a non-null pointer. Integers cannot be used as pointers"
+            ))
+        } else {
+            span.error(format!("{msg}: expected {want:?}, got {got:?}"))
+        }
     }
 }
 
@@ -426,7 +447,7 @@ pub(crate) fn predicate(
         return Err(expr.span.error("E0604 expected scalar type condition"));
     }
     let e = Checker::new(types, &Solver::default(), &HashMap::new(), env, Ty::Bool).expr(expr)?;
-    expect(e.info, Ty::Bool, e.span, "E0604 type condition")?;
+    types.expect(e.info, Ty::Bool, e.span, "E0604 type condition")?;
     Ok(e)
 }
 
@@ -529,7 +550,8 @@ impl<'a> Checker<'a> {
                 }
                 Stmt::While(cond, b) => {
                     let cond = self.expr(cond)?;
-                    expect(cond.info, Ty::Bool, cond.span, "E0104 condition")?;
+                    self.types
+                        .expect(cond.info, Ty::Bool, cond.span, "E0104 condition")?;
                     exited |= cond.info == Ty::Never;
                     self.loops += 1;
                     self.scopes.push(HashMap::new());
@@ -552,7 +574,7 @@ impl<'a> Checker<'a> {
                         return Err(n.1.error("E0702 immovable capture"));
                     }
                     let value = self.expected(e, false, Some(ty))?;
-                    expect(value.info, ty, n.1, "E0109 assignment")?;
+                    self.types.expect(value.info, ty, n.1, "E0109 assignment")?;
                     exited |= value.info == Ty::Never;
                     Stmt::Discard(Expr {
                         kind: Kind::Builtin(Builtin::Store, vec![ptr, value]),
@@ -573,7 +595,8 @@ impl<'a> Checker<'a> {
                     if matches!(e.kind,Kind::Read(x) if x.0==l.0) && !self.types.copy(e.info) {
                         return Err(e.span.error("E0204 self move"));
                     }
-                    expect(e.info, self.locals[l.0], e.span, "E0109 assignment")?;
+                    self.types
+                        .expect(e.info, self.locals[l.0], e.span, "E0109 assignment")?;
                     Stmt::Set(l, e)
                 }
                 Stmt::Return(e) => {
@@ -583,7 +606,8 @@ impl<'a> Checker<'a> {
                             .error("E0802 use a final expression for the lambda result"));
                     }
                     let e = self.expected(e, false, Some(self.locals[0]))?;
-                    expect(e.info, self.locals[0], e.span, "E0109 wrong return type")?;
+                    self.types
+                        .expect(e.info, self.locals[0], e.span, "E0109 wrong return type")?;
                     exited = true;
                     Stmt::Return(e)
                 }
@@ -647,6 +671,9 @@ impl<'a> Checker<'a> {
     }
     fn pointer_place(&self, value: ExprT, write: bool) -> Result<ExprT> {
         if !matches!(value.info, Ty::Ptr(..)) {
+            if self.types.optional_pointer(value.info).is_some() {
+                return Err(value.span.error("E0301 unwrap the optional pointer with match, let ... else or ? before dereferencing"));
+            }
             return Ok(value);
         }
         let op = Builtin::Reborrow(write);
@@ -882,7 +909,7 @@ impl<'a> Checker<'a> {
                 }
                 for (arg, t) in out.iter_mut().zip(&proto.params) {
                     self.reborrow_argument(arg, *t)?;
-                    expect(
+                    self.types.expect(
                         arg.info,
                         self.types.subst(*t, &[receiver]),
                         arg.span,
@@ -964,7 +991,12 @@ impl<'a> Checker<'a> {
             for (a, t) in out.iter_mut().zip(&signature.params) {
                 self.reborrow_argument(a, *t)?;
                 if !self.types.infer(*t, a.info, &mut vars) {
-                    return Err(a.span.error("E0103 argument type"));
+                    return Err(self.types.type_mismatch(
+                        a.info,
+                        *t,
+                        a.span,
+                        "E0103 argument type",
+                    ));
                 }
             }
             for (slot, arg) in vars[count..].iter_mut().zip(&constants) {
@@ -1072,7 +1104,8 @@ impl<'a> Checker<'a> {
                 };
                 let (id, mut args) = self.types.try_parts(carrier, e.span)?;
                 if annotation.is_some() {
-                    expect(success, args[0], body.end, "E0901 try success type")?;
+                    self.types
+                        .expect(success, args[0], body.end, "E0901 try success type")?;
                 }
                 if success != Ty::Never {
                     args[0] = success;
@@ -1145,7 +1178,8 @@ impl<'a> Checker<'a> {
                         if result == Ty::Never {
                             result = ty
                         } else {
-                            expect(ty, result, arm.name.1, "E0105 incompatible arms")?
+                            self.types
+                                .expect(ty, result, arm.name.1, "E0105 incompatible arms")?
                         }
                         seen.fill(true);
                         resolved.push(Arm {
@@ -1204,7 +1238,8 @@ impl<'a> Checker<'a> {
                     if result == Ty::Never {
                         result = ty
                     } else {
-                        expect(ty, result, arm.name.1, "E0105 incompatible arms")?
+                        self.types
+                            .expect(ty, result, arm.name.1, "E0105 incompatible arms")?
                     }
                     resolved.push(Arm {
                         name: arm.name,
@@ -1314,7 +1349,7 @@ impl<'a> Checker<'a> {
             }
             Kind::Builtin(Builtin::Hint(t), mut args) => {
                 let v = self.expected(args.remove(0), false, Some(t))?;
-                expect(v.info, t, v.span, "E0109 binding type")?;
+                self.types.expect(v.info, t, v.span, "E0109 binding type")?;
                 return Ok(v);
             }
             Kind::Builtin(Builtin::Complement, mut args) => {
@@ -1397,7 +1432,8 @@ impl<'a> Checker<'a> {
                 arg.kind = Kind::Inline(body);
                 let body = self.expr(arg)?;
                 self.fields.pop();
-                expect(body.info, Ty::Unit, e.span, "E0604 field loop body")?;
+                self.types
+                    .expect(body.info, Ty::Unit, e.span, "E0604 field loop body")?;
                 (Kind::Builtin(Builtin::Fields(t), vec![body]), Ty::Unit)
             }
             Kind::Builtin(Builtin::Eval, args) => {
@@ -1699,7 +1735,7 @@ impl<'a> Checker<'a> {
                         return Err(n.1.error("E0103 expected trace(i32)"));
                     }
                     let a = self.expr(args.into_iter().next().unwrap())?;
-                    expect(a.info, Ty::I32, a.span, "E0103 trace")?;
+                    self.types.expect(a.info, Ty::I32, a.span, "E0103 trace")?;
                     let ty = if a.info == Ty::Never {
                         Ty::Never
                     } else {
@@ -1793,7 +1829,8 @@ impl<'a> Checker<'a> {
                         return Err(l.span.error("E0109 expected scalar"));
                     }
                     if l.info != Ty::Never {
-                        expect(r.info, l.info, r.span, "E0109 equality")?
+                        self.types
+                            .expect(r.info, l.info, r.span, "E0109 equality")?
                     }
                     Ty::Bool
                 } else {
@@ -1834,7 +1871,8 @@ impl<'a> Checker<'a> {
             }
             Kind::If(c, y, n) => {
                 let c = self.expr(*c)?;
-                expect(c.info, Ty::Bool, c.span, "E0104 condition")?;
+                self.types
+                    .expect(c.info, Ty::Bool, c.span, "E0104 condition")?;
                 // A direct compile-time type test proves an equality only in
                 // the positive arm. Refine existing bindings while checking
                 // that arm, then restore their types before checking the other.
@@ -1873,7 +1911,7 @@ impl<'a> Checker<'a> {
                 {
                     b
                 } else {
-                    expect(
+                    self.types.expect(
                         b,
                         a,
                         n.tail.as_ref().map_or(n.end, |e| e.span),

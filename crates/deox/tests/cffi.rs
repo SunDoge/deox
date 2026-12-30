@@ -366,7 +366,15 @@ fn rejects_null_and_incompatible_pointers_at_compile_time() {
         ),
         (
             "import std::core;fn main()->i32{let p:*const i32=core::Option::<*const i32>::None();0}",
-            "E0109",
+            "Unwrap the Option",
+        ),
+        (
+            r#"import std::core;extern fn accept(p:core::Option<*const u8>);fn main()->i32{accept(c"x");0}"#,
+            "core::Option::Some",
+        ),
+        (
+            "import std::core;extern fn accept(p:*const i32);extern fn maybe()->core::Option<*const i32>;fn main()->i32{accept(maybe());0}",
+            "requires a non-null pointer",
         ),
         (
             "import std::ffi;fn main()->i32{let p=ffi::cast::<i32>(0usize);0}",
@@ -374,18 +382,18 @@ fn rejects_null_and_incompatible_pointers_at_compile_time() {
         ),
         (
             "import std::core;import std::ffi;extern fn maybe()->core::Option<*const i32>;fn main()->i32{i32(ffi::addr(maybe()))}",
-            "invalid C pointer",
+            "Unwrap the Option",
         ),
         (r#"fn main()->i32{let s=c"hi\0";0}"#, "interior NUL"),
         (r#"fn main()->i32{let p=c"x";*p=1;0}"#, "*const pointer"),
         (r#"fn main()->i32{let p:*mut u8=c"x";0}"#, "E0109"),
         (
             "import std::core;extern fn maybe()->core::Option<*const i32>;fn main()->i32{*maybe()}",
-            "E0301",
+            "unwrap the optional pointer",
         ),
         (
             "extern fn bad(p:*const ()); fn main()->i32{bad(0);0}",
-            "E0103",
+            "Integers cannot be used as pointers",
         ),
         (
             "extern fn bad()->*const ();fn main()->i32{*bad()}",

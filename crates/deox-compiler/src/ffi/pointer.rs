@@ -57,6 +57,9 @@ impl Pointer {
                 types.check_pointee(*i)?;
                 Ok(*p)
             }
+            (_, [t, ..]) if types.optional_pointer(*t).is_some() => {
+                Err("invalid C pointer. Unwrap the Option with match, let ... else or ? before use")
+            }
             _ => Err("invalid C pointer, mutability, element type or argument count"),
         }
     }

@@ -84,6 +84,9 @@ impl Builtin {
                 Ok(Ty::Ref(*i, m))
             }
             (Reborrow(true), [Ty::Ptr(_, false)]) => Err("cannot write through a *const pointer"),
+            (Reborrow(_), [t]) if types.optional_pointer(*t).is_some() => {
+                Err("unwrap the optional pointer before borrowing the pointee")
+            }
             (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),
             (SliceBorrow, [Ty::Ref(i, m)]) => match types.elem(*i) {
                 Ty::Slice(element, write) if !m || write => Ok(Ty::Slice(element, *m)),

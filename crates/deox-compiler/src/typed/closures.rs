@@ -312,7 +312,8 @@ impl Checker<'_> {
         if ret == Ty::Never {
             return Err(span.error("E0803 annotate closure result"));
         }
-        expect(actual, ret, span, "E0803 closure result")?;
+        self.types
+            .expect(actual, ret, span, "E0803 closure result")?;
         if ret
             .head()
             .is_some_and(|id| self.types.closure(id).is_some())
@@ -385,7 +386,7 @@ impl Checker<'_> {
             let mut values = vec![recv];
             for (arg, param) in args.into_iter().zip(spec.params) {
                 let value = self.expected(arg, false, Some(param))?;
-                expect(
+                self.types.expect(
                     value.info,
                     param,
                     value.span,
@@ -410,7 +411,8 @@ impl Checker<'_> {
         for (raw, t) in args.into_iter().zip(spec.params) {
             let mut arg = self.expected(raw, false, Some(t))?;
             self.reborrow_argument(&mut arg, t)?;
-            expect(arg.info, t, arg.span, "E0803 closure argument")?;
+            self.types
+                .expect(arg.info, t, arg.span, "E0803 closure argument")?;
             values.push(arg);
         }
         let site = Def(self.sites.len());
