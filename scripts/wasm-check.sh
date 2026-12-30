@@ -6,7 +6,9 @@ dx=target/debug/deox
 "$dx" build examples/wasm/wasi.dx --target wasm32-wasi -Os -o "$dir/wasi.wasm"
 for example in owners modern async closures collections gui; do
     "$dx" build "examples/$example.dx" --target wasm32-wasi -O2 -o "$dir/$example.wasm"
+    "$dx" build "examples/$example.dx" --target wasm32-wasi -O0 -o "$dir/$example-debug.wasm"
 done
+"$dx" build examples/restart.dx --target wasm32-wasi -O0 -o "$dir/restart-debug.wasm"
 "$dx" build examples/restart.dx --target wasm32-wasi --profile debug -O2 -o "$dir/restart.wasm"
 "$dx" build tests/wasm/output.dx --target wasm32-wasi -O2 -o "$dir/output.wasm"
 python tests/wasm/wasi.py "$dir"/*.wasm

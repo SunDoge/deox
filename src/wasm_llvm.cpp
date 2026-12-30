@@ -43,25 +43,29 @@ static bool emit(const char *level, const char *input, const char *output) {
     if (LLVMVerifyModule(module, LLVMReturnStatusAction, &error)) return failed();
     LLVMDisposeMessage(error);
     error = nullptr;
-    if (!debug) {
-        auto opts = LLVMCreatePassBuilderOptions();
-        // LLVM 23 represents size preferences as function attributes.
-        if (level[2] == 's' || level[2] == 'z') {
-            auto mark = [&](const char *name) {
-                auto id = LLVMGetEnumAttributeKindForName(name, strlen(name));
-                auto attr = LLVMCreateEnumAttribute(context, id, 0);
-                for (auto f = LLVMGetFirstFunction(module); f; f = LLVMGetNextFunction(f))
-                    if (!LLVMIsDeclaration(f))
-                        LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, attr);
-            };
-            mark("optsize");
-            if (level[2] == 'z') mark("minsize");
-        }
-        if (auto e = LLVMRunPasses(module, "default<O2>", machine, opts)) {
-            fprintf(stderr, "LLVM wasm passes: %s\n", LLVMGetErrorMessage(e));
-            return false;
-        }
-        LLVMDisposePassBuilderOptions(opts);
+    // LLVM 23 represents size preferences as function attributes.
+    if (level[2] == 's' || level[2] == 'z') {
+        auto mark = [&](const char *name) {
+            auto id = LLVMGetEnumAttributeKindForName(name, strlen(name));
+            auto attr = LLVMCreateEnumAttribute(context, id, 0);
+            for (auto f = LLVMGetFirstFunction(module); f; f = LLVMGetNextFunction(f))
+                if (!LLVMIsDeclaration(f))
+                    LLVMAddAttributeAtIndex(f, LLVMAttributeFunctionIndex, attr);
+        };
+        mark("optsize");
+        if (level[2] == 'z') mark("minsize");
+    }
+    // At -O0 every remaining stack slot becomes Wasm linear-memory traffic.
+    // Promote non-escaping locals before both codegen and the host's JIT.
+    auto opts = LLVMCreatePassBuilderOptions();
+    const char *passes = debug ? "function(mem2reg,simplifycfg)" : "default<O2>";
+    auto pass_error = LLVMRunPasses(module, passes, machine, opts);
+    LLVMDisposePassBuilderOptions(opts);
+    if (pass_error) {
+        char *message = LLVMGetErrorMessage(pass_error);
+        fprintf(stderr, "LLVM wasm passes: %s\n", message);
+        LLVMDisposeErrorMessage(message);
+        return false;
     }
     if (LLVMTargetMachineEmitToFile(machine, module, output, LLVMObjectFile, &error))
         return failed();

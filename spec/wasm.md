@@ -60,6 +60,8 @@ Node.js 可把第一个参数替换成 `readFileSync(new URL('./web.wasm', impor
 
 默认 `-O0`，可选 `-O2`、`-Os`、`-Oz`。后两档优化体积，链接 Wasm 时同时剥离调试信息。交叉构建不支持 TPDE 和 `--sanitize`，freestanding 不支持 `--test-trace`。
 
+直接 LLVM 后端在 `-O0` 下只运行 `mem2reg` 和 `simplifycfg`，把不需要地址的局部变量提升到 SSA，合并多余分支，再用 LLVM 的无优化代码生成。这样可减少线性内存访问、目标文件大小和开发宿主加载模块的时间。优化档仍用原来的 O2 流程。
+
 `pixi run wasm-check` 在 Wasmtime 中执行 WASI 示例，用 LLVM 校验 IR，在 Node.js 中测试四档优化、同步回调、整数边界、内存扩容和复用，最后用 TypeScript 严格检查绑定。
 
 ## 编译速度和回退
