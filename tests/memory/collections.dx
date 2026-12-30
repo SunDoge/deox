@@ -1,0 +1,79 @@
+import std.collections as c
+import std.memory as mem
+import std.core
+
+struct Id { n:i32 }
+impl c.Key for Id {
+    fn key_hash(&self)->usize { 7 }
+    fn key_eq(&self,other:&Id)->bool { self.n==other.n }
+}
+
+fn collisions() {
+    let mut m=c.HashMap::<Id,mem.Box<i32>>.new()
+    for i in 0..64 { m.insert(Id(i),mem.boxed(i)) }
+    for i in 0..32 {
+        let .Some(old)=m.remove(&Id(i*2)) else { assert(false);return }
+        assert(*old.get()==i*2)
+    }
+    for i in 0..32 {
+        let .Some(v)=m.get(&Id(i*2+1)) else { assert(false);return }
+        assert(*v.get()==i*2+1)
+        m.insert(Id(i*2),mem.boxed(100))
+    }
+    for i in 0..64 {
+        let .Some(old)=m.insert(Id(i),mem.boxed(42)) else { assert(false);return }
+        if i%2==0 {assert(*old.get()==100)} else {assert(*old.get()==i)}
+    }
+    assert(m.len()==64)
+    m.clear()
+    assert(m.is_empty())
+    m.insert(Id(2),mem.boxed(1))
+    assert(m.contains_key(&Id(2)))
+}
+fn queue() {
+    let mut d=c.VecDeque::<mem.Box<i32>>.new()
+    for i in 0..101 { d.push_back(mem.boxed(i)) }
+    for i in 0..50 {
+        let .Some(a)=d.pop_front() else { assert(false);return }
+        let .Some(b)=d.pop_back() else { assert(false);return }
+        assert(*a.get()==i)
+        assert(*b.get()==100-i)
+    }
+    assert(*d.get(0).get()==50)
+    d.clear()
+    for i in 0..100 { d.push_front(mem.boxed(i)) }
+    for i in 0..100 {
+        let .Some(x)=d.pop_back() else { assert(false);return }
+        assert(*x.get()==i)
+    }
+    assert(d.is_empty())
+    let mut v=mem.vec::<mem.Box<i32>>()
+    for i in 0..10 { v.push(mem.boxed(i)) }
+    let item=v.remove(2)
+    assert(*item.get()==2)
+    assert(*v.get(2).get()==3)
+    let last=v.swap_remove(0)
+    assert(*last.get()==0)
+    assert(*v.get(0).get()==9)
+}
+fn main()->i32 {
+    collisions()
+    queue()
+    let mut set=c.HashSet::<mem.String>.new()
+    assert(set.insert(mem.string("图形")))
+    assert(!set.insert(mem.string("图形")))
+    let key=mem.string("图形")
+    assert(set.contains(&key))
+    assert(set.remove(&key))
+    assert(!set.remove(&key))
+    let mut ids=c.HashSet::<i32>.new_in(mem.limited_allocator(64))
+    assert(ids.insert(0-5))
+    assert(!ids.try_reserve(100))
+    assert(ids.contains(&(0-5)))
+    ids.clear()
+    assert(ids.is_empty())
+    let mut small=c.VecDeque::<i32>.new_in(mem.limited_allocator(4))
+    assert(small.try_push_front(42))
+    assert(!small.try_push_front(2))
+    core.unwrap_or(small.pop_back(),0)
+}

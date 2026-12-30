@@ -4,7 +4,7 @@ dir=$(mktemp -d target/wasm.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
 dx=target/debug/deox
 "$dx" build examples/wasm/wasi.dx --target wasm32-wasi -Os -o "$dir/wasi.wasm"
-for example in owners modern async closures; do
+for example in owners modern async closures collections; do
     "$dx" build "examples/$example.dx" --target wasm32-wasi -O2 -o "$dir/$example.wasm"
 done
 "$dx" build examples/restart.dx --target wasm32-wasi --profile debug -O2 -o "$dir/restart.wasm"

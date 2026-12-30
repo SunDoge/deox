@@ -8,12 +8,12 @@ fn main()->i32 {
     let a=mem.limited_allocator(usize(128))
     let mut items=mem.vec_in::<mem.Box<Record>>(a)
     let owner=mem.box_init_in(a) [] || { make(40) }
-    (&mut items).push(owner)
-    let view=(&items).as_slice()
-    let first=(&view[0]).get()
+    items.push(owner)
+    let view=items.as_slice()
+    let first=view[0].get()
     let mut text=mem.string_in(a)
-    (&mut text).push_str("Deox")
-    (&mut text).push_str("语言")
+    text.push_str("Deox")
+    text.push_str("语言")
     assert(text.len()==usize(10))
     first.value+2
 }

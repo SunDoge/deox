@@ -375,3 +375,76 @@ fn trailing_capture_lifetime_and_array_arguments() {
         "7\n8\n",
     );
 }
+
+#[test]
+fn collections_match_rust_under_churn() {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    use std::fmt::Write;
+    let (mut counts, mut seen, mut queue) = (HashMap::new(), HashSet::new(), VecDeque::new());
+    let mut expected = String::new();
+    let mut seed = 17;
+    for i in 0..4096 {
+        seed = (seed * 251 + 1) % 65521;
+        let key = seed % 197;
+        let value = match seed % 4 {
+            0 => {
+                assert_eq!(seen.remove(&key), counts.contains_key(&key));
+                queue.push_front(i);
+                counts.remove(&key)
+            }
+            1 => {
+                assert_eq!(seen.contains(&key), counts.contains_key(&key));
+                queue.pop_front()
+            }
+            2 => {
+                queue.push_back(key);
+                counts.get(&key).copied()
+            }
+            _ => {
+                assert_eq!(seen.insert(key), !counts.contains_key(&key));
+                counts.insert(key, i).or_else(|| queue.pop_back())
+            }
+        };
+        writeln!(expected, "{}", value.unwrap_or(-1)).unwrap();
+    }
+    native(
+        "collections-churn",
+        r#"
+        import std.collections as c
+        import std.core
+        fn main()->i32 {
+            let mut counts=c.HashMap::<i32,i32>.new()
+            let mut seen=c.HashSet::<i32>.new()
+            let mut queue=c.VecDeque::<i32>.new()
+            let mut seed=17
+            for i in 0..4096 {
+                seed=(seed*251+1)%65521
+                let key=seed%197
+                let op=seed%4
+                if op==0 {
+                    assert(seen.remove(&key)==counts.contains_key(&key))
+                    queue.push_front(i)
+                    trace(core.unwrap_or(counts.remove(&key),-1))
+                }
+                if op==1 {
+                    assert(seen.contains(&key)==counts.contains_key(&key))
+                    trace(core.unwrap_or(queue.pop_front(),-1))
+                }
+                if op==2 {
+                    queue.push_back(key)
+                    trace(match counts.get(&key) { None=>-1, Some(v)=>*v })
+                }
+                if op==3 {
+                    assert(seen.insert(key)==!counts.contains_key(&key))
+                    trace(match counts.insert(key,i) {
+                        None=>core.unwrap_or(queue.pop_back(),-1), Some(v)=>v
+                    })
+                }
+                assert(counts.len()==seen.len())
+            }
+            42
+        }
+    "#,
+        &expected,
+    );
+}

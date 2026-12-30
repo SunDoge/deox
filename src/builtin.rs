@@ -22,6 +22,7 @@ impl Builtin {
                     | Heap::Reserve
                     | Heap::Push
                     | Heap::Reverse
+                    | Heap::Replace
                     | Heap::Pop
                     | Heap::Append
                     | Heap::Clear

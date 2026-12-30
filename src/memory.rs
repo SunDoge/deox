@@ -18,6 +18,8 @@ impl Heap {
             "mem_reserve" => Reserve,
             "mem_push" => Push,
             "mem_pop" => Pop,
+            "mem_replace" => Replace,
+            "mem_reverse" => Reverse,
             "mem_append" => Append,
             "mem_clear" => Clear,
             "std$memory$boxed" | "std$memory$box_in" => BoxInit(false),
@@ -210,6 +212,7 @@ impl Types {
             (Capacity | Limit, []) if buffer => Ok(Ty::Usize),
             (Reserve, [Ty::Usize]) if *mutable && buffer => Ok(Ty::Bool),
             (Push, [x]) if *mutable && vector && *x == elem => Ok(Ty::Unit),
+            (Replace, [Ty::Usize, x]) if *mutable && vector && *x == elem => Ok(elem),
             (Reverse, []) if *mutable && vector => Ok(Ty::Unit),
             (Pop, []) if *mutable && vector => Ok(elem),
             (Append, [Ty::Slice(j, false)])

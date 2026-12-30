@@ -57,6 +57,24 @@ impl<T:Move> Vec<T> {
         if self.len()==usize(0) {core.Option::None::<T>()}
         else { core.Option::Some(mem_pop(self)) }
     }
+    pub fn is_empty(&self)->bool { self.len()==0 }
+    pub fn reverse(&mut self) { mem_reverse(self) }
+    pub fn replace(&mut self,i:usize,x:T)->T { mem_replace(self,i,x) }
+    pub fn swap_remove(&mut self,i:usize)->T {
+        assert(i<self.len())
+        let last=mem_pop(self)
+        if i==self.len() { last } else { self.replace(i,last) }
+    }
+    pub fn remove(&mut self,i:usize)->T {
+        assert(i<self.len())
+        let mut last=mem_pop(self)
+        let mut j=self.len()
+        while i<j {
+            j-=1
+            last=self.replace(j,last)
+        }
+        last
+    }
     pub fn truncate(&mut self,n:usize)->() {
         while n<self.len() { mem_pop(self); }
     }
@@ -66,7 +84,7 @@ impl<T:Move> Vec<T> {
 pub fn string_in(a:Allocator)->String { mem_string(a.limit) }
 pub fn string(bytes:&[u8])->String {
     let mut s=string_in(allocator())
-    (&mut s).push_str(bytes)
+    s.push_str(bytes)
     s
 }
 impl String {
@@ -84,7 +102,7 @@ impl String {
 
 pub fn try_string_in(a:Allocator,bytes:&[u8])->core.Option<String>{
     let mut text=string_in(a)
-    if (&mut text).try_push_str(bytes) {core.Option::Some(text)}
+    if text.try_push_str(bytes) {core.Option::Some(text)}
     else {core.Option::None::<String>()}
 }
 

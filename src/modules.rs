@@ -167,6 +167,7 @@ impl Sources {
         if name == "std" {
             let key = parts.join(".");
             let src = match key.as_str() {
+                "std.collections" => include_str!("../lib/collections.dx"),
                 "std.memory" => include_str!("../lib/memory.dx"),
                 "std.core" => include_str!("../lib/core.dx"),
                 "std.arena" => include_str!("../lib/arena.dx"),

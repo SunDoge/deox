@@ -17,7 +17,7 @@ fn main() -> i32 {
         i = i + usize(1)
         if c == u8(32) { continue }
         let n = match digit(c) { Ok(x) => x, Err(code) => { return code } }
-        last = core.Option::Some((&mut pool).push(n,last))
+        last = core.Option::Some(pool.push(n,last))
     }
     match last {
         Some(b) => match b.prev {

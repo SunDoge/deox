@@ -34,9 +34,9 @@ echo $?  # 42
 import std.memory as mem
 fn main()->i32 {
     let mut v=vec::<i32>()
-    (&mut v).push(42)
-    let r=(&v).get(usize(0))
-    (&mut v).reserve(usize(100))
+    v.push(42)
+    let r=v.get(usize(0))
+    v.reserve(usize(100))
     *r
 }
 ```

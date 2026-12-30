@@ -1375,6 +1375,27 @@ impl<'a> Checker<'a> {
                 if !explicit.is_empty() && Builtin::named(&n.0).is_some() {
                     return Err(n.1.error("E0401 unexpected type arguments"));
                 }
+                if matches!(n.0.as_str(), ".len" | "len") && args.len() == 1 {
+                    let mut out = if n.0 == ".len" {
+                        self.arguments(&n, args, &explicit, hint)?
+                    } else {
+                        vec![self.project(args.into_iter().next().unwrap(), true)?]
+                    };
+                    let root = out[0].info;
+                    if matches!(out[0].kind, Kind::Field(..))
+                        && self.types.storage_of(root).is_some()
+                    {
+                        self.auto_borrow(&mut out[0], Ty::Ref(self.types.intern(root), false))?;
+                    }
+                    if let Ok(info) = Builtin::Len.result(&[out[0].info], self.types) {
+                        return Ok(Expr {
+                            kind: Kind::Builtin(Builtin::Len, out),
+                            span: e.span,
+                            info,
+                        });
+                    }
+                    return self.call(n, out, explicit, e.span, false, hint);
+                }
                 if let Some(op) = Builtin::named(&n.0) {
                     return self.builtin(op, args, e.span);
                 }

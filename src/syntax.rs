@@ -401,6 +401,7 @@ pub enum Heap {
     Push,
     Pop,
     Reverse,
+    Replace,
     Append,
     Clear,
     BoxInit(bool),

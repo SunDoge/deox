@@ -180,6 +180,23 @@ rev.end{label}:"
                 .unwrap();
                 "0".into()
             }
+            Replace => {
+                let index = self.operand(m, args[1]).1;
+                let ok = self.instruction(format!("icmp ult {word} {index}, {n}"));
+                self.guard(ok);
+                let slot =
+                    self.instruction(format!("getelementptr {elem}, ptr {data}, {word} {index}"));
+                let new = self.operand(m, args[2]).1;
+                if self.types.lifetime {
+                    let stride = self.stride(element);
+                    self.line(format!(
+                        "call void @dx_expire(ptr {slot}, {word} {stride}, i32 4)"
+                    ));
+                }
+                let old = self.instruction(format!("load {elem}, ptr {slot}"));
+                self.line(format!("store {elem} {new}, ptr {slot}"));
+                old
+            }
             Pop => {
                 let ok = self.instruction(format!("icmp ne {word} {n}, 0"));
                 self.guard(ok);

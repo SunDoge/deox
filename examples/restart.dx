@@ -17,7 +17,7 @@ fn main() -> i32 {
         assert(next.restore(data.as_slice()))
         assert(next.open && next.selected == 7)
         assert(next.texture == 0u64)
-        assert((&next.query).as_bytes().len() == 4)
+        assert(next.query.as_bytes().len() == 4)
         return next.count
     }
     state.count

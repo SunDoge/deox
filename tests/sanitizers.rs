@@ -74,6 +74,10 @@ fn invalidation_and_address_reuse() {
             "R0304",
             "import std.memory as mem; fn main()->i32{let mut t=mem.string(\"hi\");let b=(&t).as_bytes();(&mut t).clear();i32(b[0])}",
         ),
+        (
+            "R0304",
+            "import std.memory as mem;fn main()->i32{let mut v=mem.vec::<i32>();v.push(42);let p=v.get(0);v.replace(0,1);*p}",
+        ),
         ("R0306", FREE),
     ] {
         for opt in ["-O0", "-O2"] {

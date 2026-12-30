@@ -214,6 +214,13 @@ pub fn parse(
         } else if p.eat("trait") {
             let name = p.name()?;
             p.need("{")?;
+            // The receiver is already parameter zero in trait prototypes.
+            p.generics.push(Generic {
+                name: Name("Self".into(), name.1),
+                bounds: vec![],
+                value: None,
+                position: None,
+            });
             let mut methods = std::collections::BTreeMap::new();
             while !p.eat("}") {
                 p.need("fn")?;

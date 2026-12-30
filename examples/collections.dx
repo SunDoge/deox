@@ -1,0 +1,25 @@
+import std.collections as c
+import std.memory as mem
+
+fn main()->i32 {
+    let a=mem.limited_allocator(4096)
+    let mut counts=c.HashMap::<i32,i32>.new_in(a)
+    let mut seen=c.HashSet::<i32>.new_in(a)
+    let mut events=c.VecDeque::<i32>.new_in(a)
+
+    events.push_back(1)
+    events.push_front(2)
+    events.push_back(1)
+    while !events.is_empty() {
+        let .Some(id)=events.pop_front() else { break }
+        if seen.insert(id) {
+            counts.insert(id,14);
+        } else {
+            let .Some(n)=counts.get_mut(&id) else { return 1 }
+            *n+=14
+        }
+    }
+    let mut total=0
+    for value in counts.values() { total+=value }
+    total
+}

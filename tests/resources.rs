@@ -335,6 +335,7 @@ fn main()->i32 {
 #[test]
 fn allocation_and_placement() {
     for (name, src) in [
+        ("collections", include_str!("../examples/collections.dx")),
         ("owners", include_str!("../examples/owners.dx")),
         ("allocator", include_str!("memory/allocators.dx")),
         ("utf8", include_str!("memory/utf8.dx")),
@@ -346,6 +347,11 @@ fn allocation_and_placement() {
         assert!(warnings.is_empty(), "{name}: {warnings}");
         run(name, src, &[]);
     }
+    run(
+        "collection-ownership",
+        include_str!("memory/collections.dx"),
+        &[],
+    );
     run(
         "heap-drop",
         include_str!("memory/drop.dx"),

@@ -260,17 +260,19 @@ match value { Ok(sum) => sum, Err(code) => code }
 
 ## 分配器和容器
 
+`import std.collections as c` 提供 `c.HashMap<K,V>`、`c.HashSet<K>` 和 `c.VecDeque<T>`。三者都支持 `.new()` 和 `.new_in(allocator)`。参见[事件队列示例](examples/collections.dx)和[容器接口](spec/collections.md)。
+
 ```rust
 import std.memory as mem
 
 fn main() -> i32 {
     let a = mem.limited_allocator(usize(128))
     let mut values = mem.vec_in::<i32>(a)
-    (&mut values).push(40)
+    values.push(40)
     let extra = mem.box_init_in(a) [] || { 2 }
     let mut label = mem.string_in(a)
-    (&mut label).push_str("Deox")
-    *(&values).get(usize(0)) + *(&extra).get()
+    label.push_str("Deox")
+    *values.get(usize(0)) + *extra.get()
 }
 ```
 
