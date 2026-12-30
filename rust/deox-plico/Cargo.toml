@@ -8,6 +8,11 @@ publish = false
 # resolves PLICO_DIR to the local checkout before invoking Cargo.
 [workspace]
 
+[[bin]]
+name = "deox-plico"
+path = "src/main.rs"
+required-features = ["dev-host"]
+
 [dependencies]
 # Compile a new guest's functions in parallel. Use the same engine as plico-wasm.
 wasmtime = { version = "50", default-features = false, features = ["parallel-compilation"], optional = true }

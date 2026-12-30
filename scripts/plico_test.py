@@ -14,6 +14,7 @@ from threading import Thread
 import time
 
 from plico import EXAMPLE, OUT, PACKAGE, dev_env, host, prepare
+from plico_native import app_dir, PREVIEW_LIB
 
 
 def fixture(tmp):
@@ -299,14 +300,16 @@ def check_injection():
     # Exercise the public CLI, including its handling of files and stdin.
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         tmp = Path(directory).resolve()
-        env = dict(os.environ, DEOX_PLICO_TRACE="1")
+        env = dict(os.environ, DEOX_PLICO_TRACE="1", DEOX_PLICO_TIMINGS="1")
         png = tmp / "preview.png"
+        logs = []
 
         def capture(*args, app=EXAMPLE, stdin=None, error=None):
             png.unlink(missing_ok=True)
             cmd = [sys.executable, "-B", Path(__file__).with_name("plico.py"),
                    "capture", app, "-o", png, *args]
             result = sp.run(cmd, env=env, capture_output=True, text=True, input=stdin, timeout=60)
+            logs.append(result.stderr)
             if error:
                 assert result.returncode and error in result.stderr, result.stderr
                 assert not png.exists()
@@ -341,6 +344,31 @@ def check_injection():
         # The default view deliberately fails. Successful capture proves the
         # first call already sees the patch, preserving nonzero omitted fields.
         app = fixture(tmp)
+        directory = app_dir(app, True)
+        exe = directory / "deox-plico"
+        adapter = directory / "entry.o"
+        platform = directory / PREVIEW_LIB
+        original = app.read_text()
+        assert capture("--state", source, app=app) == expected
+        rust_files = (adapter.stat().st_mtime_ns, platform.stat().st_mtime_ns)
+        edited = original.replace("return value + 1", "return value + 7")
+        app.write_text(edited)
+        assert capture("--scenario", scenario, "--state", source, app=app)[-1] == [
+            "49", "-4", "31", "31"]
+        assert all(f"Plico {kind}" in logs[-1] for kind in ("host reused", "adapter reused", "link:")), logs[-1]
+        if "worker unavailable" not in logs[-1]:
+            assert re.search(r"debug units: [1-9]\d* reused, 1 compiled", logs[-1]), logs[-1]
+        assert (adapter.stat().st_mtime_ns, platform.stat().st_mtime_ns) == rust_files
+        previous = exe.stat().st_mtime_ns
+        # A library with the wrong ABI must fail before replacing a runnable build.
+        app.write_text(edited.replace("fn deox_ui(", "fn wrong_entry("))
+        capture(app=app, error="deox_ui")
+        assert exe.stat().st_mtime_ns == previous
+        sp.run([exe], env=dict(env, DEOX_PLICO_CAPTURE=str(png)), check=True, stdout=sp.PIPE)
+        assert png.read_bytes().startswith(b"\x89PNG")
+        print("native link: one edited function, Rust host and adapter reused, invalid ABI rejected")
+
+        app.write_text(original)
         src = app.read_text().replace("State(0, 0, 0)", "State(4, 9, 5)")
         src = src.replace("local_a: i32, local_b: i32", '#[rename("count")] local_a: i32, #[transient] local_b: i32')
         src = src.replace("    let mut ui =", "    if state.local_a == 4 { return 0 }\n    let mut ui =")
@@ -348,13 +376,31 @@ def check_injection():
         data = app.parents[1] / "state.json"
         data.write_text('{"count":8}')
         assert capture("--state", data, app=app) == [["8", "9", "5", "5"]]
-        exe = OUT / "cargo/release/deox-plico"
+        assert "Plico host reused" in logs[-1] and "Plico adapter rustc" in logs[-1], logs[-1]
+        assert platform.stat().st_mtime_ns == rust_files[1]
         previous = exe.stat().st_mtime_ns
         data.write_text('{"count":12}')
         assert capture("--state", data, app=app) == [["12", "9", "5", "5"]]
         assert exe.stat().st_mtime_ns == previous, "editing a fixture relinked the host"
+        assert "Plico link reused" in logs[-1], logs[-1]
         capture("--state", '{"local_b":1}', app=app, error="unknown state field 'local_b'")
         print("native capture: first view, aliases, transient fields and fixture reuse passed")
+        shutil.rmtree(directory)
+
+
+def check_standalone_host():
+    cmd = [sys.executable, "-B", Path(__file__).with_name("plico.py"), "build"]
+    env = dict(os.environ, DEOX="/missing/deox", DEOX_APP="/missing/app.dx")
+    for flags in (["--preview"], []):
+        path = sp.check_output([*cmd, "--host-only", *flags], env=env, text=True)
+        assert Path(path.strip().splitlines()[-1]).is_file(), path
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        directory = Path(tmp) / "standalone preview"
+        sp.run([*cmd, "--preview", EXAMPLE, "--out-dir", directory], check=True)
+        assert (directory / PREVIEW_LIB).is_file()
+        sp.run(["xvfb-run", "-a", sys.executable, "-B", __file__, "preview",
+                directory / "deox-plico-preview"], check=True)
+    print("native host: independent Cargo builds and relocated preview passed")
 
 
 def check_native(exe):
@@ -362,6 +408,7 @@ def check_native(exe):
     env = {k: v for k, v in os.environ.items()
            if not (k.startswith("DEOX") or k.startswith("PLICO_"))}
     assert b"DEOX_PLICO_STATE" not in Path(exe).read_bytes()
+    assert PREVIEW_LIB.encode() not in Path(exe).read_bytes()
     proc = sp.Popen([exe], env=env)
     screen = Screen(None)
     try:
@@ -486,8 +533,7 @@ def main(mode):
                     "--all", "--strict", "--borrow"], check=True)
         check_site_codegen(dx)
         host(EXAMPLE, native=True, preview=True, test=True)
-        preview = host(EXAMPLE, native=True, preview=True)
-        sp.run(["xvfb-run", "-a", sys.executable, "-B", __file__, "preview", preview], check=True)
+        check_standalone_host()
         check_injection()
         native = host(EXAMPLE, native=True)
         sp.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", sys.executable, "-B",

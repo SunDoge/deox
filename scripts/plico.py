@@ -6,17 +6,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "target/plico"
-HOST = ROOT / "rust/deox-plico"
+import plico_native as native_build
+from plico_native import ROOT, OUT, HOST, CARGO
+
 PACKAGE = ROOT / "packages/plico"
 EXAMPLE = ROOT / "examples/plico/src/main.dx"
-CARGO = os.environ.get("CARGO", "cargo")
 
 
-def prepare():
+def prepare(host_only=False):
     checkout = Path(os.getenv("PLICO_DIR", ROOT.parent.parent / "projects/plico")).resolve()
     for name in ("plico-tree", "plico-desktop", "plico-wasm"):
         if not (checkout / "crates" / name / "Cargo.toml").is_file():
@@ -30,10 +28,10 @@ def prepare():
             staging = Path(tmp) / "checkout"
             staging.symlink_to(checkout, target_is_directory=True)
             staging.replace(link)
+    if host_only:
+        return
     if "DEOX" not in os.environ:
-        subprocess.run([CARGO, "build", "--release", "--locked", "--bin", "deox",
-                        "--target-dir", ROOT / "target"], cwd=ROOT, check=True)
-        os.environ["DEOX"] = str(ROOT / "target/release/deox")
+        os.environ["DEOX"] = str(native_build.compiler())
     else:
         exe = shutil.which(os.environ["DEOX"])
         if not exe:
@@ -43,6 +41,8 @@ def prepare():
 
 def package_dirs(app):
     """Find this Deox package and all local path dependencies."""
+    import tomllib
+
     seen = set()
 
     def add(root):
@@ -60,14 +60,15 @@ def package_dirs(app):
 
 
 def host(app, native=False, preview=False, test=False):
-    env = dict(os.environ, DEOX_APP=str(app), DEOX_PLICO_WATCH=package_dirs(app))
+    if native and not test:
+        return native_build.build(app, preview)
     args = [CARGO, "test" if test else "build", "--locked",
             "--manifest-path", HOST / "Cargo.toml", "--target-dir", OUT / "cargo"]
     if native:
         args += ["--release", "--no-default-features"]
         if preview:
             args += ["--features", "preview"]
-    subprocess.run(args, env=env, cwd=ROOT, check=True)
+    subprocess.run(args, cwd=ROOT, check=True)
     return OUT / "cargo" / ("release" if native else "debug") / "deox-plico"
 
 
@@ -86,6 +87,10 @@ def main():
     parser = argparse.ArgumentParser(prog=f"plico{'-' + mode if mode != 'dev' else ''}")
     parser.add_argument("app", nargs="?", type=Path, default=os.getenv("DEOX_APP", EXAMPLE))
     if mode == "build":
+        parser.add_argument("--host-only", action="store_true",
+                            help="prepare the Rust host independently of any Deox application")
+        parser.add_argument("--out-dir", type=Path, default=OUT,
+                            help="publish the program and its preview library here")
         parser.add_argument("--preview", action="store_true",
                             help="build a reusable native preview with state injection")
     else:
@@ -98,19 +103,25 @@ def main():
     args = parser.parse_args(sys.argv[2:])
     if mode == "dev" and args.watch and args.state is not None:
         parser.error("--state starts a native preview and cannot be combined with --watch")
+    if mode == "build" and args.host_only:
+        if args.out_dir != OUT:
+            parser.error("--out-dir is for publishing an application")
+        prepare(host_only=True)
+        print(native_build.runtime(args.preview, force=True)[0])
+        return
     app = args.app.resolve()
     if not app.is_file():
         sys.exit(f"Missing Deox entry: {app}")
     prepare()
     if mode == "build":
-        # Cargo uses one filename for different feature sets. A later capture
-        # test must never replace a native binary someone plans to distribute.
         compiled = host(app, native=True, preview=args.preview)
-        published = OUT / ("deox-plico-preview" if args.preview else "deox-plico")
-        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
-            copy = Path(tmp) / "deox-plico"
-            shutil.copy2(compiled, copy)
-            copy.replace(published)
+        output = args.out_dir.absolute()
+        output.mkdir(parents=True, exist_ok=True)
+        published = output / ("deox-plico-preview" if args.preview else "deox-plico")
+        if args.preview:
+            name = native_build.PREVIEW_LIB
+            native_build.publish(compiled.parent / name, output / name)
+        native_build.publish(compiled, published)
         print(published)
         return
     if mode == "dev" and args.watch:

@@ -16,7 +16,7 @@ printf '%s\n' '{"local_b":-3}' | pixi run plico-capture --state -
 
 本机默认布局为 `code/rust/deox` 与 `code/projects/plico`，此时可省略 `PLICO_DIR`。[启动脚本](../scripts/plico.py) 在 `target/plico/checkout` 创建指向本地 Plico 的符号链接。可用 `DEOX` 指定现成的编译器。所有任务都可传入其他入口文件，如 `pixi run plico-capture examples/plico/src/main.dx`。复制示例时需要调整 [deox.toml](../examples/plico/deox.toml) 到 [plico 包](../packages/plico/src/lib.dx) 的相对路径。
 
-窗口与截图默认使用同一原生预览，直接链接 Deox 静态库，没有文件监听或 Wasmtime。截图默认写入 `target/plico/preview.png`，默认尺寸 640 × 480。每次启动都从新状态开始，关闭后不会自动写盘。更改 JSON 不会触发重新链接。
+窗口与截图默认使用同一原生预览，Deox 业务代码和 Rust 宿主独立构建。预览没有文件监听或 Wasmtime。截图默认写入 `target/plico/preview.png`，默认尺寸 640 × 480。每次启动都从新状态开始，关闭后不会自动写盘。更改 JSON 不会触发重新链接。
 
 ## 状态注入
 
@@ -132,19 +132,39 @@ u8、u32、u64、usize、i32、i64 都可直接作为键。业务结构体实现
 ## 编译和发布
 
 ```sh
+# 可选。在任何 Deox 应用构建前准备 Rust 宿主
+pixi run plico-build --preview --host-only
+pixi run plico-build --host-only
+
+# 默认发布到 target/plico，可用 --out-dir 指定目录
+pixi run plico-build --preview
+DEOX_PLICO_STATE='{"local_a":42}' target/plico/deox-plico-preview
 pixi run plico-build
 target/plico/deox-plico
 ```
 
-- 原生预览使用 Deox `--profile debug -O0` 和启用 `preview` 的 Rust 宿主。宿主保留最新一次成功返回的快照和界面数据。
-- 发布任务把 Deox `--profile release -O2` 的静态库与 `--release --no-default-features` 的宿主链接，直接调用 `deox_native`。发布程序不读取预览状态、场景或截图环境变量，不含快照派生、文件监听和 Wasmtime。示例的 `State` 需符合 [C 兼容记录](ffi.md) 约束。发布程序仍依赖平台桌面库，尚未启用跨语言 LTO。
+[构建脚本](../scripts/plico_native.py) 将 Rust 宿主、Deox 业务库和[类型检查入口](../rust/deox-plico/entry.rs) 分开。首次构建会自动准备对应宿主。`--host-only` 不需要应用或 Deox 编译器，也可以用来让 Cargo 重新确认依赖。用 `DEOX_PLICO_TIMINGS=1 pixi run plico-build --preview` 查看各阶段耗时和编译单元数量。
+
+| 修改 | 下一次构建 |
+| --- | --- |
+| 预览 JSON 或点击脚本 | 复用程序，启动时注入 |
+| 业务逻辑、文案 | 重新检查 Deox，复用未变的函数和 Rust 产物，归档变化时链接 |
+| Rust 绑定内容，如快照字段别名 | rustc 单独编译入口对象，重新链接 |
+| 平台源码、Cargo 清单或依赖文件 | 重新调用 Cargo 检查和构建宿主 |
+
+原生构建用 `--emit staticlib --rust-bindings` 同时生成业务库和接口。入口对象在编译时核对回调签名，通过版本化 C 接口将回调交给宿主。普通业务编辑不会调用 Cargo 或 rustc。应用按入口的真实路径和构建配置隔离缓存，多个应用可共用同一宿主。类型检查或链接失败时保留上一次可执行文件。
+
+- 原生预览使用 Deox `--profile debug -O0` 和[函数级缓存](incremental.md)，只把业务库及入口对象链接进小型程序。**复制预览时需一起保留同目录的 `libdeox_plico_preview.so`**。动态库包含启用 `preview` 的 Rust 宿主，使用 `$ORIGIN` 在程序目录查找。入口把快照字段表交给宿主，宿主保留最近一次成功返回的快照和界面数据。
+- 发布使用 Deox `--profile release -O2` 的整模块缓存。Rust 宿主以 `--release --no-default-features` 编译成静态库，最终程序通过类型检查过的入口调用 `deox_native`。发布程序无需预览动态库，不读取预览状态、场景或截图环境变量，不含快照派生、文件监听和 Wasmtime。示例的 `State` 需符合 [C 兼容记录](ffi.md) 约束。发布程序仍依赖平台桌面库，尚未启用跨语言 LTO。
 - 已有的 Wasm 开发宿主可用 `pixi run plico --watch` 单独启动，不能与 `--state` 同用。其[缓冲区适配代码](../packages/plico/buffers.c) 使用 ABI `0x44580002`。
+
+Rust 宿主和入口只在可信本地目录缓存。脚本检查 Cargo 的依赖清单、工具和文件元数据，链接还检查业务库内容及链接器报告的输入。在本机沿用 Rust 工具链附带的 LLD。自定义工具链或系统库环境发生变化时可重新运行对应的 `--host-only`，或清理 `target/plico/native` 重新构建。见[冷构建及增量对照](native-build.md)。
 
 回复按小端序写入 u16 快照长度、快照和界面指令。每条非结束指令由 u8 标签、u64 控件键和负载组成，结束标签 0 没有键。发布版快照长度为 0。单次回复上限为 64 KiB，快照最多 65532 字节，另需留出界面指令空间。[宿主](../rust/deox-plico/src/frame.rs) 在提交整帧前检查长度、UTF-8、事件号、控件键、布局配对、32 层深度和 4096 个节点的限制。只运行可信的本地代码。
 
 ## 验证
 
-`pixi run plico-check` 检查原生窗口、状态注入和发布程序。需要 `xvfb-run`、`xauth`、`xdotool` 和 libX11。存在 Mesa lavapipe 时默认使用软件 Vulkan。[测试脚本](../scripts/plico_test.py) 在临时副本上修改测试输入，验证首帧、状态覆盖、截图一致性、输入错误、真实点击、挂载稳定性和仅改 JSON 时的二进制复用。
+`pixi run plico-check` 检查原生窗口、状态注入和发布程序。需要 `xvfb-run`、`xauth`、`xdotool` 和 libX11。存在 Mesa lavapipe 时默认使用软件 Vulkan。[测试脚本](../scripts/plico_test.py) 在临时副本上修改测试输入，验证首帧、状态覆盖、截图一致性、输入错误、真实点击、挂载稳定性、编辑后函数复用、绑定更新、错误接口拒绝发布和仅改 JSON 时的二进制复用。
 
 `pixi run plico-check --watch` 额外运行原有 Wasm 兼容性测试。原有的 `pixi run plico-bench` 和 `pixi run plico-bench --rust` 测量 Wasm 编辑到窗口可见的时间。
 
