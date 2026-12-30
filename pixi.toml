@@ -31,3 +31,8 @@ demand-bench = "cargo build --release && python scripts/demand-bench.py"
 tokio-check = { cmd = "bash scripts/tokio-check.sh", depends-on = ["build"] }
 gui-bench = "cargo build --release && python scripts/gui_bench.py --rust"
 std-check = "bash scripts/std-check.sh"
+plico = "python -B scripts/plico.py dev"
+plico-build = "python -B scripts/plico.py build"
+plico-capture = "python -B scripts/plico.py capture"
+plico-check = "python -B scripts/plico_test.py check"
+plico-bench = "python -B scripts/plico_test.py bench"

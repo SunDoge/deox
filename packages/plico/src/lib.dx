@@ -1,0 +1,118 @@
+// Immediate declarations. The host retains only the resulting values, never
+// Deox references or callbacks. Tags are shared with rust/deox-plico/src/frame.rs.
+pub struct Ui { bytes: &mut [u8], cursor: usize, valid: bool }
+
+impl Ui {
+    // Write straight into the disjoint reply buffer owned by the host.
+    pub fn new(output: &mut [u8], snapshot: &[u8]) -> Ui {
+        let mut ui = Ui(output, 0, true)
+        ui.string(snapshot)
+        ui
+    }
+
+    fn byte(&mut self, value: u8) {
+        if self.cursor == self.bytes.len() {
+            self.valid = false
+            return
+        }
+        self.bytes[self.cursor] = value
+        self.cursor += 1
+    }
+
+    fn string(&mut self, bytes: &[u8]) {
+        if bytes.len() > 65535 || bytes.len() + 2 > self.bytes.len() - self.cursor {
+            self.valid = false
+            return
+        }
+        self.byte(u8(bytes.len() & 255usize))
+        self.byte(u8(bytes.len() >> 8usize))
+        for i in 0usize..bytes.len() { self.bytes[self.cursor + i] = bytes[i] }
+        self.cursor += bytes.len()
+    }
+
+    fn start(&mut self, kind: u8, padding: u8, gap: u8) {
+        self.byte(kind)
+        self.byte(padding)
+        self.byte(gap)
+    }
+
+    #[trailing]
+    pub fn column(&mut self, padding: u8, gap: u8, body: impl Fn(&mut Ui)) {
+        self.start(1, padding, gap)
+        body(&mut *self)
+        self.byte(0)
+    }
+    #[trailing]
+    pub fn row(&mut self, gap: u8, body: impl Fn(&mut Ui)) {
+        self.start(2, 0, gap)
+        body(&mut *self)
+        self.byte(0)
+    }
+    #[trailing]
+    pub fn card(&mut self, padding: u8, gap: u8, body: impl Fn(&mut Ui)) {
+        self.start(3, padding, gap)
+        body(&mut *self)
+        self.byte(0)
+    }
+    #[trailing]
+    pub fn grid(&mut self, columns: u8, gap: u8, body: impl Fn(&mut Ui)) {
+        self.start(4, 0, gap)
+        self.byte(columns)
+        body(&mut *self)
+        self.byte(0)
+    }
+
+    pub fn text(&mut self, value: &[u8], size: u8, weight: u32) {
+        if weight < 100 || weight > 900 || weight % 100 != 0 {
+            self.valid = false
+            return
+        }
+        self.byte(5)
+        self.byte(size)
+        self.byte(u8(weight / 100))
+        self.string(value)
+    }
+    fn control(&mut self, id: u32, style: u8, label: &[u8]) {
+        self.byte(6)
+        self.byte(style)
+        for i in 0u32..4u32 {
+            self.byte(u8((id >> (i * 8u32)) & 255u32))
+        }
+        self.string(label)
+    }
+    pub fn button(&mut self, id: u32, label: &[u8]) { self.control(id, 0, label) }
+    pub fn primary(&mut self, id: u32, label: &[u8]) { self.control(id, 1, label) }
+    pub fn ghost(&mut self, id: u32, label: &[u8]) { self.control(id, 2, label) }
+
+    pub fn finish(&self) -> usize {
+        if self.valid { self.cursor } else { 0 }
+    }
+}
+
+#[test]
+fn exact_fit_and_utf8() {
+    let mut bytes = [0u8; 10]
+    let mut ui = Ui.new(&mut bytes[0..10], "a")
+    ui.text("é", 14, 400)
+    assert(ui.finish() == 10)
+    assert(bytes[0] == 1 && bytes[2] == 97 && bytes[3] == 5)
+    assert(bytes[6] == 2 && bytes[8] == 195 && bytes[9] == 169)
+}
+
+#[test]
+fn short_buffer_rejects_the_whole_reply() {
+    let mut bytes = [42u8; 16]
+    let mut ui = Ui.new(&mut bytes[0..8], "")
+    ui.button(7, "Click")
+    assert(ui.finish() == 0 && bytes[8] == 42)
+}
+
+#[test]
+fn nested_layout_and_action_bytes() {
+    let mut bytes = [0u8; 32]
+    let mut ui = Ui.new(&mut bytes[0..32], "")
+    ui.row(8) [] |row| { row.primary(0x01020304u32, "+") }
+    assert(ui.finish() == 15)
+    assert(bytes[2] == 2 && bytes[4] == 8 && bytes[5] == 6 && bytes[6] == 1)
+    assert(bytes[7] == 4 && bytes[10] == 1 && bytes[13] == 43 && bytes[14] == 0)
+}

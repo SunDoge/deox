@@ -4,6 +4,17 @@
 
 从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。另见[一等闭包示例](examples/closures.dx)。语法规则见 [表达式与控制流](spec/syntax.md)。
 
+## 在 Plico 里开发界面
+
+在 Linux 上指定本地 Plico 仓库，运行[桌面计数器](examples/plico/src/main.dx)。
+
+```sh
+export PLICO_DIR=/path/to/plico
+pixi run plico
+```
+
+点击几次加号，再改动 `examples/plico/src/main.dx` 中的标题或步长并保存。窗口保留当前计数，后台只重新编译 Deox 业务代码。用 `pixi run plico-capture` 生成截图，用 `pixi run plico-build` 生成原生程序 `target/plico/deox-plico`。详见 [Plico 接入、测试和实测数据](spec/plico.md)。
+
 ## 单元测试
 
 在源码文件顶层写 `#[test]`，测试函数可直接调用同文件的私有函数。

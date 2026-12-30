@@ -39,4 +39,9 @@ target/debug/deox check examples/println.dx --strict --borrow
 target/debug/deox test lib/time.dx
 target/debug/deox check examples/gui.dx --strict --borrow
 target/debug/deox build examples/gui.dx --emit=llvm-ir | opt -passes=verify -disable-output
+# The UI package and both entry points can be checked without the Plico checkout.
+target/debug/deox test packages/plico/src/lib.dx
+target/debug/deox test examples/plico/src/main.dx
+target/debug/deox check examples/plico/src/main.dx --target wasm32-freestanding --all --strict --borrow
+target/debug/deox check examples/plico/src/main.dx --profile release --all --strict --borrow
 target/debug/deox test tests/stdlib.dx

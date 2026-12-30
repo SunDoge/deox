@@ -1,0 +1,30 @@
+[package]
+name = "deox-plico"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Keep GUI + Wasmtime out of the compiler's workspace. scripts/plico.py
+# resolves PLICO_DIR to the local checkout before invoking Cargo.
+[workspace]
+
+[dependencies]
+# Compile a new guest's functions in parallel. Use the same engine as plico-wasm.
+wasmtime = { version = "50", default-features = false, features = ["parallel-compilation"], optional = true }
+notify = { version = "8.2", optional = true }
+serde_json = { version = "1", optional = true }
+plico-tree = { path = "../../target/plico/checkout/crates/plico-tree" }
+plico-desktop = { path = "../../target/plico/checkout/crates/plico-desktop", default-features = false, features = ["wgpu"] }
+plico-wasm = { path = "../../target/plico/checkout/crates/plico-wasm", features = ["host"], optional = true }
+
+[features]
+default = ["dev-host"]
+dev-host = ["dep:plico-wasm", "dep:notify", "dep:wasmtime", "preview"]
+preview = ["dep:serde_json"]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false

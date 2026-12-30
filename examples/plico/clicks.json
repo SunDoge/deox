@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "viewport": { "width": 640, "height": 480, "scale": 1.0 },
+  "steps": [
+    { "after_ms": 0, "command": { "action": "click", "role": "button", "label": "+", "occurrence": 0 } },
+    { "after_ms": 100, "command": { "action": "click", "role": "button", "label": "−", "occurrence": 1 } },
+    { "after_ms": 100, "command": { "action": "click", "role": "button", "label": "+", "occurrence": 2 } },
+    { "after_ms": 100, "command": { "action": "click", "role": "button", "label": "+", "occurrence": 3 } }
+  ],
+  "time_ms": 500
+}

@@ -1,0 +1,2 @@
+[dependencies]
+plico = { path = "../../packages/plico" }
