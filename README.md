@@ -14,7 +14,7 @@ pixi run plico --state '{"local_a":42}'
 pixi run plico-capture --state examples/plico/state.json -o target/plico/preview.png
 ```
 
-预览默认关闭文件监听。在 [JSON 样例](examples/plico/state.json) 中只填要覆盖的字段，其他字段沿用 Deox 的初始值。更换 JSON 无需重新链接。用 `pixi run plico-build --preview` 生成可反复执行的预览程序，`pixi run plico-build` 生成去掉注入功能的发布程序。详见 [Plico 状态注入、控件标识和测试](spec/plico.md)。
+预览默认关闭文件监听。在 [JSON 样例](examples/plico/state.json) 中只填要覆盖的字段，其他字段沿用 Deox 的初始值。更换 JSON 无需重新链接。用 `pixi run plico-build --preview` 生成可反复执行的预览程序，复制时请带上同目录的 `libdeox_plico_preview.so`。使用 `pixi run plico-build` 生成去掉注入功能的发布程序，无需预览动态库。详见 [Plico 状态注入、控件标识和测试](spec/plico.md)。
 
 ## 单元测试
 
@@ -234,10 +234,14 @@ pixi run compare
 
 ```sh
 pixi run target/debug/deox build examples/pick.dx --cache-dir target/objects --timings -o target/pick
+pixi run target/debug/deox build examples/gui.dx --cache-dir target/objects --function-cache --timings -o target/gui
+pixi run target/debug/deox test lib/str.dx --cache-dir target/test-cache --function-cache --timings
 pixi run incremental
 ```
 
 默认关闭缓存。请使用可信的本地目录。LLVM 构建会读取当前选中的依赖，源码快照命中时跳过前端和代码生成。直接链接时可复用已校验的可执行文件，省去链接。较大的 O0 模块按函数分组缓存，局部修改只重新生成受影响组的机器码。自定义工具配置或运行库变化时可更换目录或设置 DEOX_CACHE_EPOCH。损坏的条目会重新生成。
+
+`--function-cache` 在 Pixi 原生 -O0 下按函数复用 ELF，支持可执行文件、静态库、目标文件和测试。源码修改后仍会运行前端。Plico 预览自动启用函数缓存，Rust 宿主可用 `pixi run plico-build --preview --host-only` 单独准备。文案和业务逻辑编辑可复用宿主与入口对象。运行 `pixi run native-bench scalar` 或 `pixi run native-bench preview` 复测。[LLVM 与 Plico 编译速度对比](spec/native-build.md) 包含测试条件和发布版结果。
 
 [后端比较](spec/backends.txt)和[增量基准](spec/incremental.txt)包含机器信息和原始样本。早期版本在本机 11 个小模块在 O0、O2 下共 22 组对照，缓存命中后重复构建耗时降幅的中位数为 43.00%。[M8 决策](spec/incremental.md)优先实施目标文件缓存。泛型代码共享、自举和跨平台 ABI 仍待后续评估。
 

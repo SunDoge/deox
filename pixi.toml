@@ -30,6 +30,7 @@ ffi-lto-check = { cmd = "bash scripts/ffi-lto-check.sh", depends-on = ["build"] 
 demand-bench = "cargo build --release && python scripts/demand-bench.py"
 tokio-check = { cmd = "bash scripts/tokio-check.sh", depends-on = ["build"] }
 gui-bench = "cargo build --release && python scripts/gui_bench.py --rust"
+native-bench = "cargo build --release --locked --bin deox && python -B scripts/native_bench.py"
 std-check = "bash scripts/std-check.sh"
 plico = "python -B scripts/plico.py dev"
 plico-build = "python -B scripts/plico.py build"
