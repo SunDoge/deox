@@ -16,9 +16,8 @@ use std::{
 };
 
 const KIND: &str = "LLVM debug";
-pub fn worker() -> Option<&'static Path> {
-    let path = Path::new(option_env!("DEOX_DEBUG_WORKER")?);
-    (path.is_file() && crate::link::pinned()).then_some(path)
+pub fn worker() -> Option<PathBuf> {
+    crate::link::worker(option_env!("DEOX_DEBUG_WORKER")?)
 }
 
 // A single file for all IR and a pipe of ordered ELF records. The worker

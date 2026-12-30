@@ -32,8 +32,22 @@ fn plan() -> Option<(&'static Path, std::str::Lines<'static>)> {
     }
     Some((exe, args))
 }
-pub fn pinned() -> bool {
-    plan().is_some()
+/// Development workers are only valid with the verified Pixi toolchain.
+/// Dist workers are shipped under the same prefix as the current executable.
+pub fn worker(configured: &str) -> Option<PathBuf> {
+    let path = Path::new(configured);
+    let path = if path.is_absolute() {
+        let _ = plan()?;
+        path.to_owned()
+    } else {
+        env::current_exe()
+            .ok()?
+            .parent()?
+            .parent()?
+            .join("libexec/deox")
+            .join(path)
+    };
+    path.is_file().then_some(path)
 }
 
 fn wild() -> Option<PathBuf> {

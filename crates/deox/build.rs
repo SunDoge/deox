@@ -65,6 +65,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/toolchain.rs");
     println!("cargo:rerun-if-env-changed=CONDA_PREFIX");
+    println!("cargo:rerun-if-env-changed=DEOX_DIST");
+    let dist = env::var("DEOX_DIST").as_deref() == Ok("1");
     let mut custom = false;
     for &name in toolchain::OVERRIDES {
         println!("cargo:rerun-if-env-changed={name}");
@@ -74,28 +76,38 @@ fn main() {
     println!("cargo:rerun-if-changed=../../pixi.lock");
     let args = if custom { None } else { plan() };
     println!("cargo:rerun-if-env-changed=CARGO_HOME");
-    if let Some(path) = wild() {
+    if !dist && let Some(path) = wild() {
         println!("cargo:rerun-if-changed={}", path.display());
         println!("cargo:rustc-env=DEOX_WILD={}", path.display());
     }
+    // A distribution resolves its own workers relative to bin/deox. Never
+    // execute the packager's tools or reuse its absolute linker arguments.
+    let register = |key: &str, path: PathBuf| {
+        let name = if dist {
+            path.file_name().unwrap()
+        } else {
+            path.as_os_str()
+        };
+        println!("cargo:rustc-env={key}={}", name.to_string_lossy());
+    };
     if args.is_some()
         && let Some(worker) = debug_worker()
     {
-        println!("cargo:rustc-env=DEOX_DEBUG_WORKER={}", worker.display());
+        register("DEOX_DEBUG_WORKER", worker);
     }
     println!("cargo:rerun-if-changed=src/wasm_llvm.cpp");
     println!("cargo:rerun-if-changed=../../lib/wasm.c");
     if args.is_some()
         && let Some(worker) = wasm_worker()
     {
-        println!("cargo:rustc-env=DEOX_WASM_WORKER={}", worker.display());
+        register("DEOX_WASM_WORKER", worker);
         if wasi_runtime().is_some() {
             println!("cargo:rustc-env=DEOX_WASI_RUNTIME=1");
         }
     }
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("link.args"),
-        args.unwrap_or_default(),
+        args.filter(|_| !dist).unwrap_or_default(),
     )
     .unwrap();
 }

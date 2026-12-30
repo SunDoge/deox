@@ -142,7 +142,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     .flatten();
     if b.function_cache && (cache.is_none() || worker.is_none()) {
         return Err(
-            "--function-cache requires --cache-dir and the native Pixi debug backend at -O0".into(),
+            "--function-cache requires --cache-dir and the native Pixi debug backend or bundled LLVM worker at -O0".into(),
         );
     }
     if b.sanitize.is_some() && (emit != Emit::Exe || backend != Backend::Llvm) {
@@ -249,7 +249,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else if library {
         let sources = load()?;
         let mut bindings = b.rust_bindings.as_ref().map(|_| String::new());
-        if let Some(worker) = worker {
+        if let Some(worker) = worker.as_deref() {
             let mut codegen = debug::Codegen {
                 worker,
                 emit,
@@ -293,7 +293,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             backend::sanitized(mode, code, &ir, &file, opt, options)?;
             timer.mark("instrumentation + codegen + link");
-        } else if let Some(worker) = worker {
+        } else if let Some(worker) = worker.as_deref() {
             let mut codegen = debug::Codegen {
                 worker,
                 emit,

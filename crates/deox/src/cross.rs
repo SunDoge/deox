@@ -40,12 +40,14 @@ impl Cross<'_> {
         Ok(())
     }
 
-    fn worker(&self) -> Option<&'static Path> {
-        if !self.wasm_worker || !crate::link::pinned() {
+    fn worker(&self) -> Option<PathBuf> {
+        if !self.wasm_worker {
             return None;
         }
-        let path = Path::new(option_env!("DEOX_WASM_WORKER")?);
-        (path.is_file() && path.with_file_name("wasm-runtime.o").is_file()).then_some(path)
+        let path = crate::link::worker(option_env!("DEOX_WASM_WORKER")?)?;
+        path.with_file_name("wasm-runtime.o")
+            .is_file()
+            .then_some(path)
     }
 
     fn runtime(&self) -> &'static [&'static str] {
@@ -237,6 +239,7 @@ impl Cross<'_> {
             "module.o"
         });
         let worker = self.worker();
+        let worker = worker.as_deref();
         let wasm_output = worker.filter(|path| self.direct_link(path)).map(|_| output);
         self.compile(sources, &obj, worker, wasm_output, timer)?;
         if wasm_output.is_some() {

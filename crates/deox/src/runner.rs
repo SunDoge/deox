@@ -42,7 +42,7 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let cache = t.cache_dir.as_deref();
     let worker = t.sanitize.is_none().then(debug::worker).flatten();
     if t.function_cache && (cache.is_none() || worker.is_none()) {
-        return Err("--function-cache requires --cache-dir and the native Pixi debug backend without --sanitize".into());
+        return Err("--function-cache requires --cache-dir and the native Pixi debug backend or bundled LLVM worker without --sanitize".into());
     }
     if let Some(mode) = t.sanitize {
         let code = if mode.lifetime() {
@@ -51,7 +51,7 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
             src.native_ir(&mut timer, false, false)?
         };
         backend::sanitized(mode, code, &ir, &exe, "-O0", link)?;
-    } else if let Some(worker) = worker {
+    } else if let Some(worker) = worker.as_deref() {
         let mut codegen = debug::Codegen {
             worker,
             dir: cache,
