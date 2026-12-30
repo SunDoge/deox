@@ -4,7 +4,18 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
+include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
+
+#[derive(Default)]
+pub struct SourceOptions<'a> {
+    pub debug: bool,
+    pub all: bool,
+    pub testing: bool,
+    /// Complete directory of Deox standard modules, with no bundled fallback.
+    pub std_dir: Option<&'a Path>,
+}
 pub struct Sources {
+    std_dir: Option<PathBuf>,
     testing: bool,
     pub(crate) tests: Vec<crate::TestCase>,
     pub(crate) debug: bool,
@@ -28,22 +39,51 @@ impl Sources {
         Self::configured(path, src, true, true)
     }
     pub fn configured(path: &str, src: &str, debug: bool, all: bool) -> Result<Self, String> {
-        Self::load_mode(path, src, debug, all, false)
+        Self::with_options(
+            path,
+            src,
+            SourceOptions {
+                debug,
+                all,
+                ..Default::default()
+            },
+        )
     }
     pub fn for_tests(path: &str, src: &str, debug: bool) -> Result<Self, String> {
-        Self::load_mode(path, src, debug, false, true)
+        Self::with_options(
+            path,
+            src,
+            SourceOptions {
+                debug,
+                testing: true,
+                ..Default::default()
+            },
+        )
     }
     pub fn tests(&self) -> &[crate::TestCase] {
         &self.tests
     }
-    fn load_mode(
-        path: &str,
-        src: &str,
-        debug: bool,
-        all: bool,
-        testing: bool,
-    ) -> Result<Self, String> {
+    pub fn with_options(path: &str, src: &str, options: SourceOptions<'_>) -> Result<Self, String> {
+        let SourceOptions {
+            debug,
+            all,
+            testing,
+            std_dir,
+        } = options;
+        let std_dir = std_dir
+            .map(|dir| {
+                if !dir.is_dir() {
+                    return Err(format!(
+                        "{}: E0505 invalid standard library directory",
+                        dir.display()
+                    ));
+                }
+                dir.canonicalize()
+                    .map_err(|e| format!("{}: E0505 {e}", dir.display()))
+            })
+            .transpose()?;
         let mut sources = Self {
+            std_dir,
             testing,
             tests: vec![],
             debug,
@@ -58,7 +98,7 @@ impl Sources {
             scopes: vec![],
             roots: vec![],
         };
-        sources.add(Path::new(path), src, 0)?;
+        sources.add(Path::new(path), src, 0, None)?;
         Ok(sources)
     }
     /// Hash precisely the snapshot seen by parsing and orphan checking,
@@ -102,8 +142,14 @@ impl Sources {
     pub fn file(&self, offset: usize) -> u32 {
         (self.files.partition_point(|(start, _)| *start <= offset) - 1) as u32
     }
-    fn add(&mut self, path: &Path, src: &str, package: usize) -> Result<usize, String> {
-        let key = if package == usize::MAX {
+    fn add(
+        &mut self,
+        path: &Path,
+        src: &str,
+        package: usize,
+        standard: Option<&str>,
+    ) -> Result<usize, String> {
+        let key = if standard.is_some() && self.std_dir.is_none() {
             path.to_owned()
         } else {
             path.canonicalize().unwrap_or_else(|_| path.to_owned())
@@ -173,8 +219,8 @@ impl Sources {
                 .map_err(|e| format!("{}: {}", path.display(), e.1))?;
             let prefix = if local_tests {
                 crate::testing::prefix(id)
-            } else if package == usize::MAX {
-                format!("std${}$", path.extension().unwrap().to_string_lossy())
+            } else if let Some(name) = standard {
+                format!("std${name}$")
             } else if id == 0 && !tokens.iter().any(|t| t.text == "import") {
                 String::new()
             } else {
@@ -197,36 +243,45 @@ impl Sources {
         self.active.pop();
         Ok(id)
     }
+    fn standard(&mut self, name: &str) -> Result<usize, String> {
+        let Some(root) = &self.std_dir else {
+            let key = format!("std.{name}");
+            let src = bundled(name).ok_or_else(|| format!("E0505 unknown module {key}"))?;
+            return self.add(Path::new(&key), src, usize::MAX, Some(name));
+        };
+        let file = root.join(format!("{name}.dx"));
+        let path = file
+            .canonicalize()
+            .map_err(|e| format!("{}: E0505 {e}", file.display()))?;
+        if !path.starts_with(root) {
+            return Err(format!(
+                "{}: E0508 outside standard library",
+                path.display()
+            ));
+        }
+        if !self.active.contains(&path)
+            && let Some(&id) = self.loaded.get(&path)
+            && self.packages[id] == usize::MAX
+        {
+            return Ok(id);
+        }
+        let src =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: E0505 {e}", path.display()))?;
+        // Keep the logical filename (including an in-tree alias) in the
+        // source fingerprint. add() canonicalizes the file for cycle checks.
+        self.add(&file, &src, usize::MAX, Some(name))
+    }
     fn import(&mut self, package: usize, parts: &[String]) -> Result<usize, String> {
         let (name, tail) = parts.split_first().unwrap();
         if name == "std" {
-            let key = parts.join(".");
-            // Formatting expands into ordinary calls to these private helpers.
-            if matches!(key.as_str(), "std.io" | "std.fmt") {
-                self.add(
-                    Path::new("std.render"),
-                    include_str!("../lib/render.dx"),
-                    usize::MAX,
-                )?;
-            }
-            let src = match key.as_str() {
-                "std.io" => include_str!("../lib/io.dx"),
-                "std.log" => include_str!("../lib/log.dx"),
-                "std.fmt" => include_str!("../lib/fmt.dx"),
-                "std.collections" => include_str!("../lib/collections.dx"),
-                "std.memory" => include_str!("../lib/memory.dx"),
-                "std.decimal" => include_str!("../lib/decimal.dx"),
-                "std.time" => include_str!("../lib/time.dx"),
-                "std.task" => include_str!("../lib/task.dx"),
-                "std.str" => include_str!("../lib/str.dx"),
-                "std.math" => include_str!("../lib/math.dx"),
-                "std.core" => include_str!("../lib/core.dx"),
-                "std.arena" => include_str!("../lib/arena.dx"),
-                "std.stack" => include_str!("../lib/stack.dx"),
-                "std.persist" => include_str!("../lib/persist.dx"),
-                _ => return Err(format!("E0505 unknown module {key}")),
+            let [module] = tail else {
+                return Err(format!("E0505 unknown module {}", parts.join(".")));
             };
-            return self.add(Path::new(&key), src, usize::MAX);
+            // Formatting expands into calls to these private helpers.
+            if matches!(module.as_str(), "io" | "fmt") {
+                self.standard("render")?;
+            }
+            return self.standard(module);
         }
         if package == usize::MAX {
             return Err("E0508 standard library cannot import application code".into());
@@ -282,6 +337,6 @@ impl Sources {
         }
         let src =
             std::fs::read_to_string(&key).map_err(|e| format!("{}: E0505 {e}", key.display()))?;
-        self.add(&key, &src, owner)
+        self.add(&key, &src, owner, None)
     }
 }

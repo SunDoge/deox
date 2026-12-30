@@ -21,6 +21,9 @@ pub enum Command {
 /// Check types and report reference warnings
 #[derive(Args)]
 pub struct Check {
+    /// Load std modules from this directory instead of the bundled snapshot
+    #[usage(long)]
+    pub std_dir: Option<PathBuf>,
     /// Check every body in the active build profile
     #[usage(long)]
     pub all: bool,
@@ -46,6 +49,9 @@ pub struct Check {
 /// Compile a program or emit a library, Rust bindings or IR
 #[derive(Args)]
 pub struct Build {
+    /// Load std modules from this directory instead of the bundled snapshot
+    #[usage(long)]
+    pub std_dir: Option<PathBuf>,
     /// Override build profile (default debug at -O0, release otherwise)
     #[usage(long, choices("debug", "release"))]
     pub profile: Option<String>,
@@ -123,6 +129,9 @@ impl Sanitize {
 /// Compile and run native unit tests from this file and its local imports
 #[derive(Args)]
 pub struct Test {
+    /// Load std modules from this directory instead of the bundled snapshot
+    #[usage(long)]
+    pub std_dir: Option<PathBuf>,
     pub file: String,
     /// Only run tests whose qualified names contain this substring
     #[usage(long)]

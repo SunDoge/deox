@@ -251,3 +251,100 @@ fn nested_package_uses_its_own_root_and_file_scope() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn disk_std_is_a_complete_live_snapshot_for_build_check_and_test() {
+    let root = std::env::temp_dir().join(format!("dx-std-{}", std::process::id()));
+    let lib = root.join("lib");
+    fs::create_dir_all(&lib).unwrap();
+    let command = |args: &[&str], error: Option<&str>| {
+        let r = Command::new(env!("CARGO_BIN_EXE_deox"))
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&r.stderr).into_owned();
+        if let Some(code) = error {
+            assert!(!r.status.success() && log.contains(code), "{args:?}: {log}");
+        } else {
+            assert!(r.status.success(), "{args:?}: {log}");
+        }
+        log
+    };
+    fs::write(
+        root.join("main.dx"),
+        "import std.widget; fn main()->i32{widget.count()}",
+    )
+    .unwrap();
+    fs::write(
+        lib.join("widget.dx"),
+        "import std.model; pub fn count()->i32{model.value()+1}",
+    )
+    .unwrap();
+    let build = [
+        "build",
+        "main.dx",
+        "--std-dir",
+        "lib",
+        "--cache-dir",
+        "cache",
+        "--timings",
+        "-o",
+        "app",
+    ];
+    let model = lib.join("model.dx");
+    command(&["check", "main.dx"], Some("E0505"));
+    for n in [40, 41] {
+        fs::write(&model, format!("pub fn value()->i32{{{n}}}")).unwrap();
+        command(&["check", "--std-dir", "lib", "main.dx", "--all"], None);
+        assert!(!command(&build, None).contains("source + object cache hit"));
+        let code = Command::new(root.join("app")).status().unwrap().code();
+        assert_eq!(code, Some(n + 1));
+        assert!(command(&build, None).contains("source + object cache hit"));
+    }
+    fs::write(
+        root.join("tests.dx"),
+        "import std.widget; #[test] fn live(){assert(widget.count()==42)}",
+    )
+    .unwrap();
+    command(&["test", "tests.dx", "--std-dir=lib"], None);
+    fs::write(&model, "pub fn value()->i32{missing()}").unwrap();
+    assert!(command(&build, Some("E0102")).contains("model.dx"));
+    fs::write(
+        &model,
+        "import std.core; pub fn value()->i32{core.unwrap_or(core.Option::Some(42),0)}",
+    )
+    .unwrap();
+    // No fallback to a copy of std.core embedded in the binary.
+    assert!(command(&build, Some("E0505")).contains("core.dx"));
+    fs::write(&model, "import app.extra; pub fn value()->i32{extra.foo()}").unwrap();
+    command(&build, Some("E0508"));
+    fs::write(
+        &model,
+        "import std.widget; pub fn value()->i32{widget.count()}",
+    )
+    .unwrap();
+    command(&build, Some("E0505"));
+    fs::remove_file(&model).unwrap();
+    std::os::unix::fs::symlink("../main.dx", &model).unwrap();
+    command(&build, Some("E0508"));
+    assert_eq!(
+        Command::new(root.join("app")).status().unwrap().code(),
+        Some(42)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bundled_and_disk_std_emit_identical_ir() {
+    let ir = |args: &[&str]| {
+        let r = Command::new(env!("CARGO_BIN_EXE_deox"))
+            .args(["build", "examples/gui.dx", "--emit=llvm-ir"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        r.stdout
+    };
+    assert!(ir(&[]) == ir(&["--std-dir", "lib"]));
+}

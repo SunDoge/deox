@@ -60,8 +60,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if matches!(format, Emit::Js | Emit::Ts) && !target.is_some_and(|t| t.web()) {
         return Err("JS/TS bindings require wasm32-freestanding".into());
     }
-    let (debug, all) = match &command {
-        cli::Command::Check(c) => (c.profile.as_deref() != Some("release"), c.all),
+    let (debug, all, std_dir) = match &command {
+        cli::Command::Check(c) => (
+            c.profile.as_deref() != Some("release"),
+            c.all,
+            c.std_dir.as_deref(),
+        ),
         cli::Command::Build(b) => (
             b.profile
                 .as_deref()
@@ -69,11 +73,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     p == "debug"
                 }),
             false,
+            b.std_dir.as_deref(),
         ),
         _ => unreachable!(),
     };
     let load = || {
-        deox::Sources::configured(src, text, debug, all).map(|s| {
+        deox::Sources::with_options(
+            src,
+            text,
+            deox::SourceOptions {
+                debug,
+                all,
+                std_dir,
+                ..Default::default()
+            },
+        )
+        .map(|s| {
             if let Some(t) = target {
                 s.with_target(t)
             } else {

@@ -5,7 +5,16 @@ use std::{fs, process::Command};
 pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let mut timer = Timer::new(t.timings);
     let text = fs::read_to_string(&t.file)?;
-    let src = Sources::for_tests(&t.file, &text, t.profile.as_deref() != Some("release"))?;
+    let src = Sources::with_options(
+        &t.file,
+        &text,
+        deox::SourceOptions {
+            debug: t.profile.as_deref() != Some("release"),
+            testing: true,
+            std_dir: t.std_dir.as_deref(),
+            ..Default::default()
+        },
+    )?;
     let tests = src
         .tests()
         .iter()

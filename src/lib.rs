@@ -17,7 +17,7 @@ pub mod mir;
 mod mobility;
 mod modules;
 mod web;
-pub use modules::Sources;
+pub use modules::{SourceOptions, Sources};
 mod mono;
 mod numeric;
 mod optimize;

@@ -159,6 +159,8 @@ target/hash
 
 ## 模块和标准库
 
+在 [lib/](lib) 编辑标准库后，运行 `pixi run std-check` 即可用已有编译器验证。使用 `--std-dir lib` 可直接编译工作区的库源码，新增模块也无需注册 Rust 代码。见[标准库开发流程](spec/modules.md)。
+
 [GUI 基础 API](spec/gui.md) 包含浮点数学、格式化、分级日志、字符串解析和单调时间。[业务示例](examples/gui.dx) 把输入解析、进度插值、颜色和标签更新放在同一帧，复用字符串分配。用 `pixi run target/debug/deox build examples/println.dx -o target/hello` 构建[完整示例](examples/println.dx)，运行 `target/hello` 查看输出。
 
 ```deox

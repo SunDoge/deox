@@ -21,7 +21,7 @@ fn main() -> i32 {
 ## 路径与依赖
 
 - `app` 指向当前包。沿入口文件的父目录向上查找最近的 `deox.toml`。有清单时，源码根为清单旁的 `src/` 目录，若该目录不存在则使用清单所在目录。无清单时使用入口文件所在目录。
-- `std` 固定指向编译器内置的 core、memory、collections、stack、arena、persist。本地同名文件不会覆盖它。
+- `std` 默认指向编译器打包的标准库，也可以显式指定开发目录。
 - 其他首段来自当前包清单的直接依赖。只支持本地路径，路径相对于声明它的清单。依赖包也需要自己的清单，可以为空。在依赖包内，`app` 指向该依赖自身。
 
 ```toml
@@ -30,6 +30,26 @@ plico = { path = "../plico" }
 ```
 
 `import plico` 加载依赖源码根的 `lib.dx`，`import plico.ui` 加载 `ui.dx`。同一文件只加载一次。已加载模块形成有向无环图，环路报 E0505 并显示路径。页面间需要共享状态时，可以把状态类型提取到独立模块。详见[按需加载](demand.md)。
+
+## 用 Deox 开发标准库
+
+`lib/` 中的 `.dx` 文件就是标准模块。普通构建自动把它们打包为编译器内置快照。新增 `lib/layout.dx` 即可用 `import std.layout`，无需在 Rust 中注册模块名。包内的同名文件不会隐式覆盖标准库。
+
+在开发时为 `build`、`check` 或 `test` 指定 `--std-dir lib`，可用已有编译器直接试验新 API、修改实现和运行单元测试。改动语言或编译器内建操作时仍需重新构建编译器。示例命令从仓库根目录执行。
+
+```sh
+pixi run build
+pixi run std-check
+pixi run target/debug/deox check examples/gui.dx --std-dir lib --all --strict --borrow
+pixi run target/debug/deox test tests/stdlib.dx --std-dir lib --sanitize all
+pixi run target/debug/deox build examples/gui.dx --std-dir lib --cache-dir target/std-cache -o target/gui
+```
+
+`std-check` 复用已有的 target/debug/deox，找不到时才构建，也可以通过 DEOX 选择另一份编译器。它运行库内单元测试和[跨模块测试](../tests/stdlib.dx)，检查打印、GUI 与异步示例，并执行单帧更新。平时修改库代码后只需重复运行这条命令。
+
+- 路径指向完整的、可信的标准库目录。解析 `std.name` 时只读取其中的 `name.dx`。文件缺失报 E0505，目录外的符号链接和标准库反向依赖应用报 E0508。不会自动混入其他版本的内置模块。
+- 普通按需构建只加载实际使用的模块及其依赖。被加载文件的路径、内容、归属和导入关系参与缓存键。上层业务文件没改时，修改其标准库依赖也会重新检查和构建。
+- 编译器提供数值与内存原语、编译期求值、格式模板展开、协程状态机和 ABI。数学组合、数字与文本转换、日志策略、流缓冲、时钟和请求生命周期在 Deox 模块中实现。平台调用、LLVM 后端和对接 Rust Future 的适配器仍依赖宿主。当前工作流可以独立迭代标准库，编译器本身仍用 Rust 构建。
 
 ## 可见性与 ABI
 
