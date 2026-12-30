@@ -6,7 +6,7 @@
 - BE-02 使用 TPDE 前先运行 LLVM verifier，非法 IR 一律失败。-O2 模式使用 opt 的 default<O2> 流水线，-O0 使用原 IR。TPDE 仅生成目标文件，直接链接或交给 Clang 驱动链接。链接失败不回退。
 - BE-03 不为可写引用生成 noalias，不引入未经证明的对齐和 assume。未支持的属性必须报错。后端不得改变求值、移动和析构语义。
 
-测试见 tests/backend.rs、src/backend.rs 和 scripts/compare.py。
+测试见 crates/deox/tests/backend.rs、crates/deox/src/backend.rs 和 scripts/compare.py。
 
 
 - BE-04 在 x86-64 Linux 的固定 Pixi 环境，build.rs 用主机 C 编译器和 Pixi LLVM 23 静态库生成独立 deox-llc。默认原生 -O0 的可执行文件、单元测试、obj 和 staticlib 共用这个后端。驱动把所有未命中的 IR 放入一个批次，worker 按工作量使用至多 12 个线程，每个线程复用自己的目标机器，每个单元使用独立 LLVM 上下文。所有单元验证并生成 PIC 目标文件后，才按输入顺序返回 ELF。主机缺少开发库或工具不可用时回到 Clang。已执行的 LLVM 验证或代码生成失败会中止构建。

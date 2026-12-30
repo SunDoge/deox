@@ -1,0 +1,348 @@
+mod backend;
+mod cache;
+mod cli;
+mod cross;
+mod debug;
+mod link;
+mod runner;
+mod toolchain;
+use backend::Backend;
+use cli::Emit;
+use deox_compiler::Timer;
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let command = cli::Cli::parse().command;
+    let (src, timings, trace) = match &command {
+        cli::Command::Test(t) => return runner::run(t),
+        cli::Command::Targets => {
+            println!("{:<25} Rust", "Zig");
+            for t in deox_compiler::target::TARGETS {
+                println!("{:<25} {}", t.zig, t.rust);
+            }
+            return Ok(());
+        }
+        cli::Command::Build(b) => (&b.file, b.timings, b.test_trace),
+        cli::Command::Check(c) => (&c.file, c.timings, c.test_trace),
+    };
+    let src = src.as_str();
+    let bytes = fs::read(src)?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|e| format!("{src}: E0001 invalid UTF-8 at byte {}", e.valid_up_to()))?;
+    let mut timer = Timer::new(timings);
+    let (requested, format) = match &command {
+        cli::Command::Build(b) => (b.target.as_deref(), b.emit.unwrap_or(Emit::Exe)),
+        cli::Command::Check(c) => (c.target.as_deref(), Emit::Mir),
+        cli::Command::Test(_) | cli::Command::Targets => unreachable!(),
+    };
+    let target = requested
+        .or_else(|| {
+            matches!(format, Emit::Wasm | Emit::Js | Emit::Ts).then_some("wasm32-freestanding")
+        })
+        .filter(|&t| t != "native")
+        .map(deox_compiler::target::Target::parse)
+        .transpose()?;
+    if format == Emit::Wasm && !target.is_some_and(|t| t.wasm()) {
+        return Err("--emit wasm requires a wasm32 target".into());
+    }
+    if matches!(format, Emit::Js | Emit::Ts) && !target.is_some_and(|t| t.web()) {
+        return Err("JS/TS bindings require wasm32-freestanding".into());
+    }
+    let (debug, all, std_dir) = match &command {
+        cli::Command::Check(c) => (
+            c.profile.as_deref() != Some("release"),
+            c.all,
+            c.std_dir.as_deref(),
+        ),
+        cli::Command::Build(b) => (
+            b.profile
+                .as_deref()
+                .map_or(matches!(b.level.as_deref(), None | Some("0")), |p| {
+                    p == "debug"
+                }),
+            false,
+            b.std_dir.as_deref(),
+        ),
+        _ => unreachable!(),
+    };
+    let load = || {
+        deox_compiler::Sources::with_options(
+            src,
+            text,
+            deox_compiler::SourceOptions {
+                debug,
+                all,
+                std_dir,
+                ..Default::default()
+            },
+        )
+        .map(|s| {
+            if let Some(t) = target {
+                s.with_target(t)
+            } else {
+                s
+            }
+        })
+    };
+    if let cli::Command::Check(c) = &command {
+        let warnings = load()?.check(&mut timer, trace, c.borrow)?;
+        if !warnings.is_empty() {
+            if c.strict {
+                return Err(warnings.into());
+            }
+            eprintln!("{warnings}")
+        }
+        return Ok(());
+    }
+    let cli::Command::Build(b) = &command else {
+        unreachable!()
+    };
+    if b.zig.is_some() && target.is_none() {
+        return Err("--zig requires an explicit non-native --target".into());
+    }
+    if target.is_some() && (b.backend == Some(Backend::Tpde) || b.sanitize.is_some()) {
+        return Err("Zig --target builds do not support TPDE or --sanitize".into());
+    }
+    if target.is_some_and(|t| t.web()) && trace {
+        return Err("freestanding wasm has no --test-trace runtime".into());
+    }
+    let output = b.output.clone();
+    let cache = &b.cache_dir;
+    let default_backend = b.backend.is_none();
+    let backend = b.backend.unwrap_or(Backend::Llvm);
+    let opt = match b.level.as_deref() {
+        Some("2") => "-O2",
+        Some("s") => "-Os",
+        Some("z") => "-Oz",
+        _ => "-O0",
+    };
+    let emit = if format == Emit::Wasm {
+        Emit::Exe
+    } else {
+        format
+    };
+    let worker = (default_backend
+        && target.is_none()
+        && opt == "-O0"
+        && b.sanitize.is_none()
+        && matches!(emit, Emit::Exe | Emit::Obj | Emit::Staticlib))
+    .then(debug::worker)
+    .flatten();
+    if b.function_cache && (cache.is_none() || worker.is_none()) {
+        return Err(
+            "--function-cache requires --cache-dir and the native Pixi debug backend at -O0".into(),
+        );
+    }
+    if b.sanitize.is_some() && (emit != Emit::Exe || backend != Backend::Llvm) {
+        return Err("--sanitize requires an LLVM executable build".into());
+    }
+    if !b.link.is_empty() && emit != Emit::Exe {
+        return Err("--link requires executable output".into());
+    }
+    let library = matches!(emit, Emit::Obj | Emit::Staticlib);
+    if b.rust_bindings.is_some() && (!library || target.is_some()) {
+        return Err("--rust-bindings requires native --emit obj or --emit staticlib".into());
+    }
+    if library && (trace || backend != Backend::Llvm) {
+        return Err("library output requires LLVM without --test-trace".into());
+    }
+    let inputs = b
+        .link
+        .iter()
+        .map(fs::canonicalize)
+        .collect::<Result<Vec<_>, _>>()?;
+    let options = backend::Link {
+        trace,
+        inputs: &inputs,
+    };
+    let emit_code = |timer: &mut Timer| {
+        if emit == Emit::Rust {
+            load()?.rust_bindings(timer, trace)
+        } else if emit == Emit::LlvmIr {
+            load()?.llvm_ir(timer, trace)
+        } else {
+            if matches!(emit, Emit::Js | Emit::Ts) {
+                load()?.web_bindings(timer, emit == Emit::Ts)
+            } else {
+                load()?.mir(timer, trace)
+            }
+        }
+    };
+    if !library && emit != Emit::Exe && output.is_none() {
+        let code = emit_code(&mut timer)?;
+        io::stdout().write_all(code.as_bytes())?;
+        return Ok(());
+    }
+    let dest = output.unwrap_or_else(|| {
+        PathBuf::from(match emit {
+            Emit::Staticlib => "libdeox.a",
+            Emit::Exe if target.is_some_and(|t| t.wasm()) => "a.wasm",
+            Emit::Exe if target.is_some_and(|t| t.windows()) => "a.exe",
+            Emit::Obj if target.is_some_and(|t| t.windows()) => "deox.obj",
+            Emit::Obj => "deox.o",
+            _ => "a.out",
+        })
+    });
+    if dest.canonicalize().ok() == Some(fs::canonicalize(src)?) {
+        return Err("output would overwrite source".into());
+    }
+    if dest.is_dir() {
+        return Err("output path is a directory".into());
+    }
+    if let Some(path) = &b.rust_bindings {
+        let normalized = |p: &Path| -> io::Result<PathBuf> {
+            let parent = p
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            Ok(parent.canonicalize()?.join(
+                p.file_name()
+                    .ok_or_else(|| io::Error::other("missing filename"))?,
+            ))
+        };
+        if path.is_dir()
+            || normalized(path)? == normalized(&dest)?
+            || path.canonicalize().ok() == Some(fs::canonicalize(src)?)
+        {
+            return Err("--rust-bindings requires a distinct output file".into());
+        }
+    }
+    let dir = dest
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(format!(".deox-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let tmp = Scratch(dir);
+    let file = tmp.0.join("output");
+    if dest.canonicalize().is_ok_and(|d| inputs.contains(&d)) {
+        return Err("output would overwrite link input".into());
+    }
+    if let Some(target) = target
+        && (library || emit == Emit::Exe)
+    {
+        let zig = b
+            .zig
+            .clone()
+            .or_else(|| std::env::var_os("DEOX_ZIG").map(PathBuf::from));
+        cross::Cross {
+            target,
+            wasm_worker: zig.is_none() && target.wasm(),
+            zig: zig.unwrap_or_else(|| "zig".into()),
+            emit,
+            opt,
+            cache: cache.as_deref(),
+            link: options,
+        }
+        .build(&load()?, &file, &mut timer)?;
+    } else if library {
+        let sources = load()?;
+        let mut bindings = b.rust_bindings.as_ref().map(|_| String::new());
+        if let Some(worker) = worker {
+            let mut codegen = debug::Codegen {
+                worker,
+                emit,
+                trace,
+                dir: cache.as_deref(),
+                bindings: bindings.as_mut(),
+            };
+            codegen.library(&sources, &file, b.function_cache, &mut timer)?;
+        } else {
+            backend::library(
+                &sources,
+                &file,
+                opt,
+                emit == Emit::Staticlib,
+                cache.as_deref(),
+                bindings.as_mut(),
+                &mut timer,
+            )?;
+        }
+        timer.mark("library");
+        if let (Some(dest), Some(bindings)) = (&b.rust_bindings, bindings) {
+            let data = cache::bindings(&sources, bindings, cache.as_deref(), &mut timer)?;
+            // The generated Rust file may live on another filesystem.
+            // Stage beside its destination so rename stays atomic.
+            let parent = dest.parent().unwrap_or(Path::new("."));
+            let staging = parent.join(format!(".deox-bindings-{}", std::process::id()));
+            fs::create_dir(&staging)?;
+            let sidecar = Scratch(staging);
+            let staged = sidecar.0.join("bindings.rs");
+            fs::write(&staged, data)?;
+            fs::rename(staged, dest)?;
+        }
+    } else if emit == Emit::Exe {
+        let ir = tmp.0.join("module.ll");
+        let sources = load()?;
+        if let Some(mode) = b.sanitize {
+            let code = if mode.lifetime() {
+                sources.lifetime_ir(&mut timer, trace)?
+            } else {
+                sources.native_ir(&mut timer, trace, false)?
+            };
+            backend::sanitized(mode, code, &ir, &file, opt, options)?;
+            timer.mark("instrumentation + codegen + link");
+        } else if let Some(worker) = worker {
+            let mut codegen = debug::Codegen {
+                worker,
+                emit,
+                trace,
+                dir: cache.as_deref(),
+                bindings: None,
+            };
+            let objects = codegen.compile(&sources, &ir, b.function_cache, &mut timer)?;
+            backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
+        } else {
+            let index = cache
+                .as_deref()
+                .filter(|_| backend == Backend::Llvm)
+                .and_then(|d| cache::Index::new(d, &sources, trace, "clang"));
+            let obj = ir.with_extension("o");
+            if index.as_ref().is_some_and(|k| k.restore(opt, &obj)) {
+                timer.mark("source + object cache hit");
+                backend::link(&ir, &[obj], &file, options, cache.as_deref(), &mut timer)?;
+            } else {
+                let code = sources.native_ir(&mut timer, trace, false)?;
+                fs::write(&ir, &code)?;
+                backend::build(
+                    backend,
+                    &ir,
+                    &file,
+                    opt,
+                    options,
+                    cache.as_deref(),
+                    &mut timer,
+                )?;
+                if let Some(k) = index {
+                    k.save(&code)
+                }
+            }
+        }
+    } else {
+        let code = emit_code(&mut timer)?;
+        fs::write(&file, code)?
+    }
+    fs::rename(file, dest)?;
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}

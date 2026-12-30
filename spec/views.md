@@ -7,6 +7,6 @@
 - NUM-01 u8、usize、u64 使用显式整数转换。usize 为 64 位，+、-、* 和整数窄化越界 trap。assert(false) 直接 trap，不展开。i32 算术继续回绕。二维视图先检查坐标，再检查剩余尺寸，非空区域用受检乘加计算起止位置。空区域不访问像素，保留 stride。
 - CHECK-01 build 和 check 复用类型、初始化与 Move 检查。只有 check 分析 MIR 引用来源和失效，W0301 返回局部存储，W0302 临时借用逃逸，W0303 失效后使用。--strict 把警告提升为错误。check 不生成代码，不承诺完整别名分析。
 
-测试见 tests/views.rs 和 examples/image.dx。可选 W0304 和运行时插桩见[内存诊断](sanitizers.md)。
+测试见 crates/deox/tests/views.rs 和 examples/image.dx。可选 W0304 和运行时插桩见[内存诊断](sanitizers.md)。
 
-写入或索引前冻结引用或切片描述符。后续实参重写原绑定时，当前操作仍访问求值开始时的目标。&*p 和 &mut *p 显式重借用，不复制被引用值。可通过内嵌的可写切片读写元素，不可将该字段按值移出。见 tests/views.rs 的 freeze_pointer_and_project_writable_views。
+写入或索引前冻结引用或切片描述符。后续实参重写原绑定时，当前操作仍访问求值开始时的目标。&*p 和 &mut *p 显式重借用，不复制被引用值。可通过内嵌的可写切片读写元素，不可将该字段按值移出。见 crates/deox/tests/views.rs 的 freeze_pointer_and_project_writable_views。

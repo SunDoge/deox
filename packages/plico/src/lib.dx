@@ -1,7 +1,7 @@
 import std.component;
 
 // Immediate declarations. The host retains only the resulting values, never
-// Deox references or callbacks. Tags are shared with rust/deox-plico/src/frame.rs.
+// Deox references or callbacks. Tags are shared with crates/deox-plico/src/frame.rs.
 pub struct Ui { bytes: &mut [u8], cursor: usize, valid: bool, scope: u64 }
 
 // Stable across targets. Do not truncate a business key to the host's usize.

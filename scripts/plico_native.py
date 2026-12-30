@@ -14,7 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "target/plico"
-HOST = ROOT / "rust/deox-plico"
+HOST = ROOT / "crates/deox-plico"
 CARGO = os.environ.get("CARGO", "cargo")
 RUSTC = os.environ.get("RUSTC", "rustc")
 NATIVE = OUT / "native"
@@ -129,7 +129,9 @@ def compiler():
             sp.run([CARGO, "build", "--release", "--locked", "--bin", "deox",
                     "--target-dir", ROOT / "target"], cwd=ROOT, check=True)
             paths = dependencies(binary.with_suffix(".d"))
-            paths.extend(ROOT / p for p in ("Cargo.toml", "build.rs", "lib", "pixi.lock"))
+            paths.extend(ROOT / p for p in ("Cargo.toml", "crates/deox/Cargo.toml",
+                         "crates/deox/build.rs", "crates/deox-compiler/Cargo.toml",
+                         "crates/deox-compiler/build.rs", "lib", "pixi.lock"))
             remember(stamp, binary, key, paths)
     return binary
 

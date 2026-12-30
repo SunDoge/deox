@@ -1,6 +1,6 @@
 # 表达式与控制流
 
-完整程序见 [modern.dx](../examples/modern.dx)，正反例见 [modern.rs](../tests/modern.rs)。
+完整程序见 [modern.dx](../examples/modern.dx)，正反例见 [modern.rs](../crates/deox/tests/modern.rs)。
 
 ## 调用与泛型
 

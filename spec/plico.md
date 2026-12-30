@@ -143,7 +143,7 @@ pixi run plico-build
 target/plico/deox-plico
 ```
 
-[构建脚本](../scripts/plico_native.py) 将 Rust 宿主、Deox 业务库和[类型检查入口](../rust/deox-plico/entry.rs) 分开。首次构建会自动准备对应宿主。`--host-only` 不需要应用或 Deox 编译器，也可以用来让 Cargo 重新确认依赖。用 `DEOX_PLICO_TIMINGS=1 pixi run plico-build --preview` 查看各阶段耗时和编译单元数量。
+[构建脚本](../scripts/plico_native.py) 将 Rust 宿主、Deox 业务库和[类型检查入口](../crates/deox-plico/entry.rs) 分开。首次构建会自动准备对应宿主。`--host-only` 不需要应用或 Deox 编译器，也可以用来让 Cargo 重新确认依赖。用 `DEOX_PLICO_TIMINGS=1 pixi run plico-build --preview` 查看各阶段耗时和编译单元数量。
 
 | 修改 | 下一次构建 |
 | --- | --- |
@@ -160,7 +160,7 @@ target/plico/deox-plico
 
 Rust 宿主和入口只在可信本地目录缓存。脚本检查 Cargo 的依赖清单、工具和文件元数据，链接还检查业务库内容及链接器报告的输入。在本机沿用 Rust 工具链附带的 LLD。自定义工具链或系统库环境发生变化时可重新运行对应的 `--host-only`，或清理 `target/plico/native` 重新构建。见[冷构建及增量对照](native-build.md)。
 
-回复按小端序写入 u16 快照长度、快照和界面指令。每条非结束指令由 u8 标签、u64 控件键和负载组成，结束标签 0 没有键。发布版快照长度为 0。单次回复上限为 64 KiB，快照最多 65532 字节，另需留出界面指令空间。[宿主](../rust/deox-plico/src/frame.rs) 在提交整帧前检查长度、UTF-8、事件号、控件键、布局配对、32 层深度和 4096 个节点的限制。只运行可信的本地代码。
+回复按小端序写入 u16 快照长度、快照和界面指令。每条非结束指令由 u8 标签、u64 控件键和负载组成，结束标签 0 没有键。发布版快照长度为 0。单次回复上限为 64 KiB，快照最多 65532 字节，另需留出界面指令空间。[宿主](../crates/deox-plico/src/frame.rs) 在提交整帧前检查长度、UTF-8、事件号、控件键、布局配对、32 层深度和 4096 个节点的限制。只运行可信的本地代码。
 
 ## 验证
 

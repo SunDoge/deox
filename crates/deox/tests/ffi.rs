@@ -1,0 +1,410 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+const DX: &str = env!("CARGO_BIN_EXE_deox");
+fn temp(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("dx-ffi-{label}-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    root
+}
+fn run(root: &Path, bin: &str, args: &[&str], expected: i32) {
+    let result = Command::new(bin)
+        .env("OUT_DIR", root)
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(expected),
+        "{bin} {args:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+#[test]
+fn rust_calls_deox_and_deox_calls_back() {
+    let root = temp("host");
+    fs::write(
+        root.join("math.dx"),
+        include_str!("../../../examples/ffi/math.dx"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("host.rs"),
+        include_str!("../../../examples/ffi/host.rs"),
+    )
+    .unwrap();
+    run(&root, DX, &["check", "math.dx", "--strict"], 0);
+    run(
+        &root,
+        DX,
+        &["build", "math.dx", "--emit=rust", "-o", "bindings.rs"],
+        0,
+    );
+    for (opt, emit, file, link) in [
+        ("-O0", "--emit=obj", "math.o", "link-arg=math.o"),
+        ("-O2", "--emit=staticlib", "libmath.a", "link-arg=libmath.a"),
+    ] {
+        run(&root, DX, &["build", "math.dx", opt, emit, "-o", file], 0);
+        run(
+            &root,
+            "rustc",
+            &["--edition=2024", "host.rs", "-C", link, "-o", "host"],
+            0,
+        );
+        run(&root, "./host", &[], 0);
+    }
+    run(&root, DX, &["build", "math.dx"], 1);
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn deox_relinks_changed_rust_staticlib() {
+    let root = temp("client");
+    fs::write(
+        root.join("client.dx"),
+        include_str!("../../../examples/ffi/client.dx"),
+    )
+    .unwrap();
+    let src = include_str!("../../../examples/ffi/provider.rs");
+    for (value, status) in [("255", 42), ("123", 0)] {
+        fs::write(root.join("provider.rs"), src.replace("255", value)).unwrap();
+        run(
+            &root,
+            "rustc",
+            &[
+                "--edition=2024",
+                "--crate-type=staticlib",
+                "provider.rs",
+                "-o",
+                "libprovider.a",
+            ],
+            0,
+        );
+        for opt in ["-O0", "-O2"] {
+            run(
+                &root,
+                DX,
+                &[
+                    "build",
+                    "client.dx",
+                    opt,
+                    "--cache-dir",
+                    "cache",
+                    "--link",
+                    "libprovider.a",
+                    "-o",
+                    "client",
+                ],
+                0,
+            );
+            run(&root, "./client", &[], status);
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn rejects_nonportable_interfaces() {
+    for src in [
+        "struct A{x:i32} #[export] fn bad(a:&A)->i32{a.x}",
+        "#[repr(C)] struct A{x:i32} #[export] fn bad(a:A)->i32{a.x}",
+        "#[repr(C)] struct A{x:&[u8]} fn main()->i32{0}",
+        "#[export] fn bad<T>(x:T)->T{x}",
+        "extern fn bad()->&[i32]; fn main()->i32{0}",
+        "#[export] fn main()->i32{0}",
+    ] {
+        let msg = deox_compiler::check_source(
+            src,
+            "ffi.dx",
+            &mut deox_compiler::Timer::new(false),
+            false,
+        )
+        .unwrap_err();
+        assert!(msg.contains("E0504"), "{msg}");
+    }
+}
+#[test]
+fn cli_accepts_repeated_link_and_reports_choices() {
+    let root = temp("cli");
+    fs::write(
+        root.join("app.dx"),
+        "extern fn a()->i32;extern fn b()->i32;fn main()->i32{a()+b()}",
+    )
+    .unwrap();
+    for name in ["a", "b"] {
+        fs::write(
+            root.join(format!("{name}.c")),
+            format!("int {name}(void){{return 21;}}"),
+        )
+        .unwrap();
+        run(&root, "clang", &["-c", &format!("{name}.c")], 0);
+    }
+    run(
+        &root,
+        DX,
+        &["build", "app.dx", "--link=a.o", "--link", "b.o"],
+        0,
+    );
+    run(&root, "./a.out", &[], 42);
+    let result = Command::new(DX).args(["build", "--help"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&result.stdout).contains("staticlib"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn local_future_roundtrip_and_wake_policy() {
+    let root = temp("async");
+    fs::write(
+        root.join("app.dx"),
+        r#"
+        import std.task;
+        extern "C" fn pending()->u64;
+        #[export] async fn flag(b:bool, n:u8)->bool { b && n==255 }
+        #[export] async fn nested(x:f32)->f64 {
+            let saved=x
+            let view=&saved
+            yield_now()
+            if await(flag(true,255)) { f64(*view) } else {0.0}
+        }
+        #[export] async fn finish() {yield_now()}
+        #[export] async fn listen()->i64 {
+            let req=task.from_host(pending())
+            await(task.join(req))
+        }
+        #[export] async fn queued()->i64 {
+            let req=task.from_host(pending())
+            yield_now()
+            await(task.join(req))
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("adapter.rs"),
+        include_str!("../../deox-async/src/lib.rs"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("host.rs"),
+        r#"
+        use std::{future::Future, pin::Pin, sync::{Arc, atomic::{AtomicUsize,Ordering::Relaxed}},
+                  task::{Context, Poll, Wake, Waker}, cell::RefCell};
+        mod dx { include!("bindings.rs"); }
+        struct Count(AtomicUsize);
+        impl Wake for Count {
+            fn wake(self:Arc<Self>) { self.0.fetch_add(1, Relaxed); }
+        }
+        thread_local! {static LAST:RefCell<Option<Waker>>=const {RefCell::new(None)};}
+        static DROPS:AtomicUsize=AtomicUsize::new(0);
+        struct Ticket;
+        impl Drop for Ticket { fn drop(&mut self){DROPS.fetch_add(1, Relaxed);} }
+        #[unsafe(no_mangle)]
+        extern "C" fn pending()->u64 {
+            let ticket=Ticket;
+            deox_async::register(async move {
+                let _ticket=ticket;
+                std::future::poll_fn(|cx| {
+                    LAST.replace(Some(cx.waker().clone()));
+                    Poll::Pending
+                }).await
+            })
+        }
+        const _:dx::pending=pending;
+        fn main(){
+            let a=Arc::new(Count(AtomicUsize::new(0)));
+            let b=Arc::new(Count(AtomicUsize::new(0)));
+            let wa=a.clone().into();
+            let wb=b.clone().into();
+            let cx=&mut Context::from_waker(&wa);
+            unsafe {
+                let mut task=dx::nested(42.5);
+                assert_eq!(Pin::new(&mut task).poll(cx),Poll::Pending);
+                assert_eq!(a.0.load(Relaxed),1);
+                let mut moved=Box::pin(task);
+                assert_eq!(moved.as_mut().poll(cx),Poll::Ready(42.5));
+                let mut unit=Box::pin(dx::finish());
+                assert!(unit.as_mut().poll(cx).is_pending());
+                assert_eq!(unit.as_mut().poll(cx),Poll::Ready(()));
+                assert_eq!(a.0.load(Relaxed),2);
+                drop(dx::listen());
+                assert_eq!(DROPS.load(Relaxed),0);
+                let mut wait=Box::pin(dx::listen());
+                assert!(wait.as_mut().poll(cx).is_pending());
+                assert!(wait.as_mut().poll(&mut Context::from_waker(&wb)).is_pending());
+                assert_eq!(a.0.load(Relaxed),2);
+                assert_eq!(b.0.load(Relaxed),0);
+                LAST.take().unwrap().wake();
+                assert_eq!(b.0.load(Relaxed),1);
+                drop(wait);
+                assert_eq!(DROPS.load(Relaxed),1);
+                let mut queued=Box::pin(dx::queued());
+                assert!(queued.as_mut().poll(cx).is_pending());
+                drop(queued);
+                assert_eq!(DROPS.load(Relaxed),2);
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    run(
+        &root,
+        "rustc",
+        &[
+            "--edition=2024",
+            "--crate-type=rlib",
+            "--crate-name=deox_async",
+            "adapter.rs",
+        ],
+        0,
+    );
+    run(
+        &root,
+        DX,
+        &["build", "app.dx", "--emit=rust", "-o", "bindings.rs"],
+        0,
+    );
+    for opt in ["-O0", "-O2"] {
+        run(
+            &root,
+            DX,
+            &["build", "app.dx", "--emit=staticlib", opt, "-o", "libapp.a"],
+            0,
+        );
+        run(
+            &root,
+            "rustc",
+            &[
+                "--edition=2024",
+                "host.rs",
+                "--extern=deox_async=libdeox_async.rlib",
+                "-C",
+                "link-arg=libapp.a",
+                "-o",
+                "host",
+            ],
+            0,
+        );
+        run(&root, "./host", &[], 0);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_library_and_rust_abi_share_a_checked_snapshot() {
+    let root = temp("snapshot");
+    let source = root.join("state.dx");
+    let bindings = root.join("bindings.rs");
+    let body = r#"
+        #[repr(C)] #[persist]
+        struct State { #[rename("count")] value:i32 }
+        #[export] fn value(s:&State)->i32 { s.value }
+    "#;
+    fs::write(&source, body).unwrap();
+    for (opt, emit) in [("-O0", "obj"), ("-O0", "staticlib"), ("-O2", "staticlib")] {
+        let build = || {
+            let output = Command::new(DX)
+                .current_dir(&root)
+                .env_remove("LD_LIBRARY_PATH")
+                .args([
+                    "build",
+                    "state.dx",
+                    opt,
+                    "--emit",
+                    emit,
+                    "--cache-dir",
+                    "cache",
+                    "--rust-bindings",
+                    "bindings.rs",
+                    "--timings",
+                    "-o",
+                    "library",
+                ])
+                .output()
+                .unwrap();
+            let log = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{log}");
+            log
+        };
+        build();
+        let expected = fs::read_to_string(&bindings).unwrap();
+        assert_eq!(expected.contains("State.count:i32"), opt == "-O0");
+        run(
+            &root,
+            DX,
+            &[
+                "build",
+                "state.dx",
+                opt,
+                "--emit",
+                "rust",
+                "-o",
+                "separate.rs",
+            ],
+            0,
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("separate.rs")).unwrap(),
+            expected
+        );
+        let data = fs::read(root.join("library")).unwrap();
+        assert!(data.starts_with(if emit == "obj" {
+            b"\x7fELF"
+        } else {
+            b"!<arch>\n"
+        }));
+        fs::remove_file(&bindings).unwrap();
+        let log = build();
+        assert!(
+            log.contains("source + object cache hit") && log.contains("bindings cache hit"),
+            "{log}"
+        );
+        assert_eq!(fs::read_to_string(&bindings).unwrap(), expected);
+        assert_eq!(fs::read(root.join("library")).unwrap(), data);
+        for f in fs::read_dir(root.join("cache")).unwrap() {
+            let path = f.unwrap().path();
+            if path.extension().unwrap() == "dxr" {
+                fs::write(path, b"truncated").unwrap();
+            }
+        }
+        assert!(!build().contains("bindings cache hit"));
+        assert_eq!(fs::read_to_string(&bindings).unwrap(), expected);
+    }
+    for dest in ["state.dx", "./library"] {
+        run(
+            &root,
+            DX,
+            &[
+                "build",
+                "state.dx",
+                "--emit",
+                "staticlib",
+                "--rust-bindings",
+                dest,
+                "-o",
+                "library",
+            ],
+            1,
+        );
+    }
+    assert_eq!(fs::read_to_string(&source).unwrap(), body);
+    let old = fs::read(&bindings).unwrap();
+    fs::write(&source, body.replace("s.value", "unknown")).unwrap();
+    run(
+        &root,
+        DX,
+        &[
+            "build",
+            "state.dx",
+            "--emit",
+            "staticlib",
+            "--rust-bindings",
+            "bindings.rs",
+            "-o",
+            "library",
+        ],
+        1,
+    );
+    assert_eq!(fs::read(&bindings).unwrap(), old);
+    fs::remove_dir_all(root).unwrap();
+}

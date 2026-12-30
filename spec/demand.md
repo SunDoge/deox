@@ -53,7 +53,7 @@ struct State {
 }
 ```
 
-debug 配置下编译器为非泛型结构体生成 `save(&self) -> Vec<u8>` 和 `restore(&mut self, data: &[u8]) -> bool`。宿主负责在重启前保存字节，在新程序里创建默认状态，再调用 restore。示例见 [restart.dx](../examples/restart.dx)。[集成测试](../tests/demand.rs) 在两个不同的原生程序之间传递快照，覆盖字段变化和无效数据。没有自动写盘或重启窗口。
+debug 配置下编译器为非泛型结构体生成 `save(&self) -> Vec<u8>` 和 `restore(&mut self, data: &[u8]) -> bool`。宿主负责在重启前保存字节，在新程序里创建默认状态，再调用 restore。示例见 [restart.dx](../examples/restart.dx)。[集成测试](../crates/deox/tests/demand.rs) 在两个不同的原生程序之间传递快照，覆盖字段变化和无效数据。没有自动写盘或重启窗口。
 
 支持 i32、i64、u8、u32、usize、u64、f32、f64、bool 和 String。临时字段可标注 `#[transient]`。字段名变更后用 `#[rename("旧名")]` 固定旧键。新字段、类型改变的字段和临时字段保留当前值。删除字段及顺序变更不影响其他字段。restore 在修改状态前验证长度、标量范围和 UTF-8，失败返回 false。字符串按 UTF-8 重建，分配器、指针和内存布局不进入快照。
 

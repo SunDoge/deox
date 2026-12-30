@@ -70,14 +70,22 @@ version = "0.1.0"
 dependencies = [
  "ar_archive_writer",
  "blake3",
+ "deox-compiler",
  "object",
- "toml",
  "usage-rs",
 ]
 
 [[package]]
 name = "deox-async"
 version = "0.1.0"
+
+[[package]]
+name = "deox-compiler"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "toml",
+]
 
 [[package]]
 name = "equivalent"

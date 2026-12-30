@@ -32,4 +32,4 @@ fn main()->i32 {
 - pop_front、pop_back 返回 Option<T>。get、get_mut 从队首按 usize 下标访问，越界 trap。
 - 两个 Vec 分别保存逆序的前半段和正序的后半段。一端空时从另一端分来约一半，通常两端操作均摊 O(1)。分配失败时退回保序删除，单次 O(n)。
 
-[完整示例](../examples/collections.dx)展示用队列处理事件、集合去重、映射更新计数。[对照测试](../tests/modern.rs)用相同序列驱动 Rust 和 Deox 容器。[资源测试](../tests/memory/collections.dx)覆盖全部键碰撞、堆所有者移动和分配失败。
+[完整示例](../examples/collections.dx)展示用队列处理事件、集合去重、映射更新计数。[对照测试](../crates/deox/tests/modern.rs)用相同序列驱动 Rust 和 Deox 容器。[资源测试](../tests/memory/collections.dx)覆盖全部键碰撞、堆所有者移动和分配失败。

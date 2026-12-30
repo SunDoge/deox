@@ -123,7 +123,7 @@ fn main() -> i32 {
 - i32、i64、u8、u32、u64、usize、f32、f64、bool，支持数值运算、显式转换、同类型相等 ==、带 else 的 if 表达式和带值的 return。
 - 分号或换行分隔语句。右花括号前无分号的尾表达式提供块值。详见[语义规则](spec/README.md)和[设计决定](spec/decisions.md)。
 
-src/lex.rs 和 parse.rs 解析源码，typed.rs 完成名称解析和类型检查。lower.rs 把带类型的表达式降为非 SSA MIR，verify.rs 校验控制流和初始化，llvm.rs 生成文本 IR，backend.rs 调用后端并链接。当前主要后端为 LLVM。
+[deox-compiler](crates/deox-compiler) 包含前端、MIR 和 LLVM IR 生成，构建这个库无需编译原生 LLVM 工具。[deox](crates/deox) 提供 CLI、缓存、后端工具和链接。标准库与 Deox 测试用例保留在根目录的 lib/ 和 tests/。运行 cargo test --workspace 可覆盖全部核心 crate。Plico 宿主依赖本地 checkout，保留[独立工作区](crates/deox-plico)。
 
 ## 结构体和资源
 
@@ -262,7 +262,7 @@ echo $?
 
 - `async fn` 调用只在目标地址初始化任务。第一次 `poll(&mut task)` 开始执行，遇到 `yield_now()` 返回 false。完成后再轮询也返回 true。`result(&task)` 可重复读取标量或单元结果，提前读取或重入轮询会触发 trap。
 - `await(child())` 在父帧内构造子任务。`await(&mut child_task)` 等待已有任务。每次恢复只重试待完成的轮询，参数表达式只执行一次。
-- 帧包含状态、参数、局部槽和析构标记，不需要独立调用栈或堆分配。退出作用域会取消未完成的任务，按逆序清理仍持有的资源。见 [取消与恢复测试](tests/resources.rs)。
+- 帧包含状态、参数、局部槽和析构标记，不需要独立调用栈或堆分配。退出作用域会取消未完成的任务，按逆序清理仍持有的资源。见 [取消与恢复测试](crates/deox/tests/resources.rs)。
 - 当前支持非泛型异步函数，返回标量或 ()，入口 main 保持同步。帧按值递归会报布局错误。直接使用时由调用方轮询。借用的外部存储必须活到任务停止使用它，check 只提供有限的引用诊断。
 - 原生目标可以导出异步函数并在 Rust 中直接 await。用 pixi run tokio-check 运行[双向 Tokio 示例](examples/tokio/app.dx)，验证定时器唤醒、嵌套等待和取消。详见[异步互操作](spec/async.md)。
 

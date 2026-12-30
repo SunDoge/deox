@@ -71,4 +71,4 @@ pixi run target/debug/deox build examples/gui.dx --std-dir lib --cache-dir targe
 - FFI-01 使用 extern fn 导入主机符号，#[export] fn 导出 C ABI 函数。共享记录使用 #[repr(C)]。详见 [Rust 双向调用与类型契约](ffi.md)。
 - LIB-01 库使用显式模块加载。固定容量存储不重新分配，超限 trap。Arena 节点只在存储存活且未移动时可引用。测试使用带跨节点引用的分词样例。
 
-测试见 tests/modules.rs。
+测试见 crates/deox/tests/modules.rs。

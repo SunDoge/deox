@@ -1,14 +1,17 @@
-[package]
-name = "deox"
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/deox", "crates/deox-compiler", "crates/deox-async"]
+# The desktop host resolves a separate Plico checkout via PLICO_DIR.
+exclude = ["crates/deox-plico"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+publish = false
 
-[dependencies]
-ar_archive_writer = "0.5.5"
+[workspace.dependencies]
+deox-compiler = { path = "crates/deox-compiler" }
 blake3 = { version = "1.8.7", features = ["pure"] }
-object = { version = "0.39", default-features = false, features = ["archive", "read_core"] }
-toml = { version = "0.9", default-features = false, features = ["parse", "std", "serde"] }
-usage-rs = "7.7.0"
-
-[workspace]
-members = ["rust/deox-async"]
+object = { version = "0.39", default-features = false }
+usage-rs = "7.7"

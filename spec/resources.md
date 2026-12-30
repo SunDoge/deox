@@ -1,6 +1,6 @@
 # M2 值、作用域与资源
 
-下列规则由 tests/resources.rs 覆盖。新增语法使用 struct R { id: i32 }、R { id: 1 } 或 R(1)。具名初始化按源码顺序求值，按声明顺序布局。支持嵌套字段读取、impl R { fn get(self) -> i32 { self.id } } 和 r.get()。方法的 self 按值接收。impl Drop for R { fn drop(self) { trace(self.id) } } 中的 self 是只读、不得移动的析构视图。钩子隐式返回单元值，普通函数用 -> () 声明单元返回类型。--test-trace 为测试接入外部 trace(i32)，每次输出一行数字。
+下列规则由 crates/deox/tests/resources.rs 覆盖。新增语法使用 struct R { id: i32 }、R { id: 1 } 或 R(1)。具名初始化按源码顺序求值，按声明顺序布局。支持嵌套字段读取、impl R { fn get(self) -> i32 { self.id } } 和 r.get()。方法的 self 按值接收。impl Drop for R { fn drop(self) { trace(self.id) } } 中的 self 是只读、不得移动的析构视图。钩子隐式返回单元值，普通函数用 -> () 声明单元返回类型。--test-trace 为测试接入外部 trace(i32)，每次输出一行数字。
 
 - OWN-01 标量可复制，结构体默认移动。impl Copy for P {} 仅允许所有字段都可复制且没有析构钩子的类型。类型布局递归、重复字段或非法实现均拒绝。按值传参、返回、绑定、赋值、字段构造与丢弃消耗资源。a 移入 b 后只析构 b。
 - OWN-02 只允许完整初始化和整体替换。禁止把非 Copy 字段单独移出，允许读取嵌套标量。禁止 a = a 自移动。可变槽移出后允许重新写入。完整求出新值后再清理旧值并转移新值。

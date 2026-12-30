@@ -53,4 +53,4 @@ fn read(a: mem.Allocator) -> i32 {
 
 ## 验证
 
-`pixi run verify` 运行回归测试并验证 LLVM IR。`pixi run memory-check` 在 -O0 和 -O2 下为 [内存用例](../tests/memory) 插入 AddressSanitizer 检查并启用泄漏检测。[运行时检查回归测试](../tests/sanitizers.rs) 另用独立插桩子进程验证失效报告，详见[可选诊断](sanitizers.md)。
+`pixi run verify` 运行回归测试并验证 LLVM IR。`pixi run memory-check` 在 -O0 和 -O2 下为 [内存用例](../tests/memory) 插入 AddressSanitizer 检查并启用泄漏检测。[运行时检查回归测试](../crates/deox/tests/sanitizers.rs) 另用独立插桩子进程验证失效报告，详见[可选诊断](sanitizers.md)。

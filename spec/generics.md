@@ -9,7 +9,7 @@
 
 普通函数和固有方法可以把约束直接写在参数上，例如 `fn draw(id: impl WidgetKey, value: impl Copy + Move)`。每个 `impl` 都引入独立的匿名类型参数，调用端从实参推导，编译器沿用命名泛型的约束检查和静态分发。显式 `::<...>` 只填写命名参数。若两个参数必须同型，使用 `fn pair<T: WidgetKey>(a: T, b: T)`。闭包仍用 `impl Fn(...)` 或 `impl FnMut(...)`，普通 trait 的返回位置暂未开放。
 
-测试见 [generics.rs](../tests/generics.rs)。
+测试见 [generics.rs](../crates/deox/tests/generics.rs)。
 
 ## 数值约束
 

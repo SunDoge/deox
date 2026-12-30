@@ -15,7 +15,7 @@ async fn update(ms: u64, count: i64) -> i64 {
 }
 ```
 
-用 [build.rs](../examples/tokio/build.rs) 生成静态库和 Rust 绑定。Rust 包通过路径依赖 [deox-async](../rust/deox-async)，无需 proc macro。在已启用时间驱动的运行时内可以直接写 `let value = unsafe { dx::update(15, 40) }.await;`。使用独立本地任务时写 `tokio::task::spawn_local(unsafe { dx::update(15, 40) })`，等待 JoinHandle 即可。保证对应库及宿主服务在执行和析构期间有效，遵守导入函数各自的前置条件。
+用 [build.rs](../examples/tokio/build.rs) 生成静态库和 Rust 绑定。Rust 包通过路径依赖 [deox-async](../crates/deox-async)，无需 proc macro。在已启用时间驱动的运行时内可以直接写 `let value = unsafe { dx::update(15, 40) }.await;`。使用独立本地任务时写 `tokio::task::spawn_local(unsafe { dx::update(15, 40) })`，等待 JoinHandle 即可。保证对应库及宿主服务在执行和析构期间有效，遵守导入函数各自的前置条件。
 
 - 仅原生目标可用 `#[export] async fn`。入口接受标量，返回标量或单元。拒绝借用参数和泛型导出。Rust 句柄是本地 Future，不实现 Send 和 Sync。可以移动句柄，宿主为每个导出的根任务分配一块地址固定的内存，内部的 Deox 子任务仍然内嵌。
 - 构造时只保存参数。第一次 poll 执行函数体，`yield_now()` 会请求下一轮轮询。`wait_for_wake()` 要求已经注册了外部唤醒，挂起后不主动排队。嵌套 await 逐层传递这个区别。手动使用 Deox 的 `poll(&mut task)` 时两者都返回 false，重新轮询由调用方安排。
@@ -58,4 +58,4 @@ extern "C" fn timer_after(ms: u64) -> u64 {
 | `update__deox_poll` | 接收帧和结果地址。u8 返回值 0 表示主动让出，1 表示就绪，2 表示等待唤醒。仅就绪时写标量结果。 |
 | `update__deox_drop` | 按当前状态取消或清理，调用一次。存储由宿主释放。 |
 
-[集成测试](../tests/ffi.rs) 还覆盖标量与单元、移动句柄、更新唤醒器、初次轮询前取消、登记后取消以及挂起后取消。当前没有 Deox 自带执行器，Web 目标仍可在模块内使用手动轮询。
+[集成测试](../crates/deox/tests/ffi.rs) 还覆盖标量与单元、移动句柄、更新唤醒器、初次轮询前取消、登记后取消以及挂起后取消。当前没有 Deox 自带执行器，Web 目标仍可在模块内使用手动轮询。

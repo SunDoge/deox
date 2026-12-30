@@ -4,23 +4,23 @@
 
 |阶段|规则|主要测试|
 |---|---|---|
-|M2|[移动、循环和析构](resources.md)|tests/resources.rs|
-|M3|[引用、切片与独立检查](views.md)|tests/views.rs|
-|M4|[Trait、约束与实例化](generics.md)|tests/generics.rs|
-|M5|[枚举、包与库](modules.md)|tests/modules.rs|
-|M6|[编译期求值](comptime.md)|tests/comptime.rs|
-|M7|[后端与回退](backend.md)|tests/backend.rs、scripts/compare.py|
-|M8|[增量缓存与测量决策](incremental.md)|tests/cache.rs、scripts/incremental.py|
-|语法|[表达式与控制流](syntax.md)|tests/modern.rs|
-|内存|[分配器、容器和原地构造](memory.md)|tests/memory、tests/resources.rs、scripts/memory-check.sh|
-|WebAssembly|[WASI 与 JS 互操作](wasm.md)|tests/wasm.rs、scripts/wasm-check.sh|
-|桌面 GUI|[Plico 开发与原生发布](plico.md)|scripts/plico_test.py、rust/deox-plico、packages/plico|
-|编译策略|[按需编译与状态恢复](demand.md)|tests/demand.rs、tests/fast_build.rs|
+|M2|[移动、循环和析构](resources.md)|crates/deox/tests/resources.rs|
+|M3|[引用、切片与独立检查](views.md)|crates/deox/tests/views.rs|
+|M4|[Trait、约束与实例化](generics.md)|crates/deox/tests/generics.rs|
+|M5|[枚举、包与库](modules.md)|crates/deox/tests/modules.rs|
+|M6|[编译期求值](comptime.md)|crates/deox/tests/comptime.rs|
+|M7|[后端与回退](backend.md)|crates/deox/tests/backend.rs、scripts/compare.py|
+|M8|[增量缓存与测量决策](incremental.md)|crates/deox/tests/cache.rs、scripts/incremental.py|
+|语法|[表达式与控制流](syntax.md)|crates/deox/tests/modern.rs|
+|内存|[分配器、容器和原地构造](memory.md)|tests/memory、crates/deox/tests/resources.rs、scripts/memory-check.sh|
+|WebAssembly|[WASI 与 JS 互操作](wasm.md)|crates/deox/tests/wasm.rs、scripts/wasm-check.sh|
+|桌面 GUI|[Plico 开发与原生发布](plico.md)|scripts/plico_test.py、crates/deox-plico、packages/plico|
+|编译策略|[按需编译与状态恢复](demand.md)|crates/deox/tests/demand.rs、crates/deox/tests/fast_build.rs|
 
 ## M0–M1 单文件基础规则
 
 
-每个文件是一个模块。以下测试路径相对 tests/，由 cargo test 执行。
+每个文件是一个模块。Deox 用例在根目录 tests/ 下，Rust 测试在 crates/deox-compiler/tests/ 和 crates/deox/tests/ 下。用 cargo test 运行。
 
 |规则|行为及正常例|边界和错误|测试|
 |---|---|---|---|
