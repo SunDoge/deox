@@ -150,6 +150,19 @@ fn scoped_components_dispatch_by_trait_and_restore_after_early_exit() {
         }
         #[component]
         fn nested<T:component.ComponentScope>(ctx:&mut T)->u64 { caller_site() }
+        struct Badge { value:i32 }
+        impl Badge {
+            #[component]
+            fn show(self, ctx:&mut Context)->u64 {
+                assert(self.value==8 && ctx.active==caller_site())
+                ctx.active
+            }
+            #[component]
+            fn inspect(&self, ctx:&mut Context)->u64 {
+                assert(self.value==9 && ctx.active==caller_site())
+                ctx.active
+            }
+        }
         #[caller_site]
         comptime fn id()->u64 { caller_site() }
         fn main()->i32 {
@@ -161,6 +174,10 @@ fn scoped_components_dispatch_by_trait_and_restore_after_early_exit() {
             let a=nested(&mut ctx)
             let b=nested(&mut ctx)
             assert(a!=b && ctx.active==7 && ctx.entered==5 && ctx.restored==5)
+            let x=Badge(8).show(&mut ctx)
+            let y=Badge(8).show(&mut ctx)
+            let z=Badge(9).inspect(&mut ctx)
+            assert(x!=y && y!=z && ctx.active==7 && ctx.entered==8 && ctx.restored==8)
             42
         }
     "#;
@@ -200,6 +217,8 @@ fn diagnoses_wrong_site_signatures_and_missing_protocols() {
         ("#[caller_site] fn bad(){caller_site(5)}", "E0605"),
         ("#[caller_site] fn marked(){} fn bad(){marked(0)}", "E0103"),
         ("#[component] fn bad(x:i32){}", "E0605"),
+        ("struct S{} impl S{#[component] fn bad(self){}}", "E0605"),
+        ("#[component] fn bad(x:i32, ctx:&mut i32){}", "E0605"),
         ("#[component] fn bad(x:&mut i32){}", "ComponentScope"),
         (
             "import std.component; #[component] fn bad(x:&mut i32){}",

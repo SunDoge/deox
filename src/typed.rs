@@ -828,7 +828,8 @@ impl<'a> Checker<'a> {
                 {
                     self.auto_borrow(&mut out[0], *t)?;
                 }
-                for (arg, t) in out.iter().zip(&proto.params) {
+                for (arg, t) in out.iter_mut().zip(&proto.params) {
+                    self.reborrow_argument(arg, *t)?;
                     expect(
                         arg.info,
                         self.types.subst(*t, &[receiver]),
@@ -908,7 +909,8 @@ impl<'a> Checker<'a> {
             {
                 self.auto_borrow(&mut out[0], *t)?;
             }
-            for (a, t) in out.iter().zip(&signature.params) {
+            for (a, t) in out.iter_mut().zip(&signature.params) {
+                self.reborrow_argument(a, *t)?;
                 if !self.types.infer(*t, a.info, &mut vars) {
                     return Err(a.span.error("E0103 argument type"));
                 }
@@ -1992,6 +1994,19 @@ impl Checker<'_> {
         }
         Ok(out)
     }
+    // Passing an existing &mut binding to a declared &mut parameter is
+    // shorthand for &mut *binding. Check the parameter before substitution:
+    // a by-value T must still move, even if it is instantiated with &mut U.
+    fn reborrow_argument(&self, arg: &mut ExprT, declared: Ty) -> Result<()> {
+        if matches!(declared, Ty::Ref(_, true))
+            && matches!(arg.info, Ty::Ref(_, true))
+            && matches!(arg.kind, Kind::Read(_))
+        {
+            self.auto_borrow(arg, declared)?;
+        }
+        Ok(())
+    }
+
     fn auto_borrow(&self, v: &mut ExprT, param: Ty) -> Result<()> {
         let Ty::Ref(_, mutable) = param else {
             if let Ty::Ref(i, _) = v.info

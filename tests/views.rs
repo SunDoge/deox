@@ -200,3 +200,55 @@ fn freeze_pointer_and_project_writable_views() {
         false,
     )
 }
+
+#[test]
+fn mutable_reference_arguments_reborrow_only_for_reference_parameters() {
+    let src = r#"
+        struct Frame { count:i32 }
+        struct Add { n:i32 }
+        impl Add {
+            fn show(self, frame:&mut Frame) {frame.count+=self.n}
+        }
+        trait Draw { fn draw(self, frame:&mut Frame) }
+        impl Draw for Add {
+            fn draw(self, frame:&mut Frame) {self.show(frame)}
+        }
+        fn add(frame:&mut Frame, n:i32) {frame.count+=n}
+        fn forward<T>(target:&mut T, f:impl Fn(&mut T)) {
+            f(target)
+            f(target)
+        }
+        fn build(frame:&mut Frame) {
+            add(frame,1)
+            Add(2).show(frame)
+            Add(3).draw(frame)
+            Draw::draw(Add(4),frame)
+            forward(frame,[] |f| {add(f,10)})
+            for i in 0..3 {Add(4).show(frame)}
+            assert(frame.count==42)
+        }
+        fn main()->i32 {let mut frame=Frame(0);build(&mut frame);frame.count}
+    "#;
+    native("reborrow-argument", src, false);
+    let warnings = deox::check_borrows(src, "frame.dx", &mut Timer::new(false), false).unwrap();
+    assert!(warnings.is_empty(), "{warnings}");
+
+    for body in [
+        "take(r)",
+        "take::<&mut i32>(r)",
+        "let other=r",
+        "let stored=Holder(r)",
+    ] {
+        let code = format!(
+            "struct Holder {{r:&mut i32}} fn take<T>(value:T){{}}
+             fn main()->i32 {{let mut x=0; let r=&mut x; {body}; *r=42; x}}"
+        );
+        let err = compile(&code, "moves.dx", false, &mut Timer::new(false)).unwrap_err();
+        assert!(err.contains("E0201"), "{body}: {err}");
+    }
+    for arg in ["x", "&x"] {
+        let code =
+            format!("fn add(r:&mut i32){{*r=42}} fn main()->i32 {{let mut x=0; add({arg}); x}}");
+        assert!(compile(&code, "borrow.dx", false, &mut Timer::new(false)).is_err());
+    }
+}

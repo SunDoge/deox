@@ -66,7 +66,7 @@ fn source_name(name: &str) -> &str {
     name.rsplit('$').next().unwrap()
 }
 
-// #[component] is a scoped reborrow of the first parameter. Expand only
+// #[component] is a scoped reborrow of the context parameter. Expand only
 // the prologue. Returning, propagating an error and dropping the scope are
 // ordinary language operations, and no extra callback is specialized.
 pub(crate) fn expand_components(types: &Types, items: &mut [Function]) -> Result<()> {
@@ -75,8 +75,13 @@ pub(crate) fn expand_components(types: &Types, items: &mut [Function]) -> Result
             continue;
         }
         let span = f.name.1;
-        if f.constant || !matches!(f.params.first(), Some((_, Ty::Ref(_, true)))) {
-            return Err(span.error("E0605 #[component] expects a runtime function with a first parameter &mut T where T: std.component.ComponentScope"));
+        // A mutable receiver is itself the context. A component value can
+        // instead supply the context after self, as in show(self, ui: &mut Ui).
+        let context = usize::from(
+            f.name.0.starts_with("method.") && !matches!(f.params[0].1, Ty::Ref(_, true)),
+        );
+        if f.constant || !matches!(f.params.get(context), Some((_, Ty::Ref(_, true)))) {
+            return Err(span.error("E0605 #[component] expects a runtime function with &mut T first or after self or &self, where T: std.component.ComponentScope"));
         }
         if types.deferred.contains(&span.start) {
             continue;
@@ -92,7 +97,7 @@ pub(crate) fn expand_components(types: &Types, items: &mut [Function]) -> Result
         };
         let read = |name: &str| expr(Kind::Read(Name(name.into(), span)));
         let call = |name: &str, args| expr(Kind::Call(Name(name.into(), span), args, vec![]));
-        let target = std::mem::replace(&mut f.params[0].0, Name("$context".into(), span));
+        let target = std::mem::replace(&mut f.params[context].0, Name("$context".into(), span));
         let enter = call("std$component$enter", vec![read("$context"), read("$site")]);
         let guard = expr(Kind::Builtin(Builtin::Borrow(true), vec![read("$guard")]));
         let borrow = call("std$component$context", vec![guard]);

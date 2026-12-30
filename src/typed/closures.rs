@@ -333,7 +333,8 @@ impl Checker<'_> {
         self.auto_borrow(&mut recv, Ty::Ref(self.types.intern(ty), spec.mutable))?;
         let mut values = vec![recv];
         for (raw, t) in args.into_iter().zip(spec.params) {
-            let arg = self.expected(raw, false, Some(t))?;
+            let mut arg = self.expected(raw, false, Some(t))?;
+            self.reborrow_argument(&mut arg, t)?;
             expect(arg.info, t, arg.span, "E0803 closure argument")?;
             values.push(arg);
         }
