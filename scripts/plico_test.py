@@ -2,6 +2,7 @@
 import ctypes as c
 import json
 import os
+import re
 from pathlib import Path
 from queue import Queue, Empty
 import shutil
@@ -73,10 +74,10 @@ class Screen:
 
 
 class Window:
-    def __init__(self, program, app, tmp):
-        env = dev_env(app, tmp)
+    def __init__(self, program, env):
         env["DEOX_PLICO_TRACE"] = "1"
-        self.module = Path(env["PLICO_WASM_MODULE"])
+        if "PLICO_WASM_MODULE" in env:
+            self.module = Path(env["PLICO_WASM_MODULE"])
         self.proc = sp.Popen([program], stdout=sp.PIPE, stderr=sp.STDOUT, env=env)
         self.lines = Queue()
 
@@ -101,15 +102,21 @@ class Window:
             pass
         raise RuntimeError(f"Expected {prefix} (exit={self.proc.poll()})\n" + "\n".join(messages[-15:]))
 
-    def declared(self, counts, title="Counters"):
+    def declaration(self):
+        _, identities = self.wait("PLICO_IDENTITIES ")
+        self.ids = json.loads(identities)
         now, labels = self.wait("PLICO_DECLARED ")
+        return now, json.loads(labels)
+
+    def declared(self, counts, title="Counters"):
+        now, labels = self.declaration()
         a, b, c = map(str, counts)
         expected = [title, "Local A", a, "Local B", b, "Shared A", c, "Shared B", c]
-        assert json.loads(labels) == expected, (labels, expected)
+        assert labels == expected, (labels, expected)
         return now
 
-    def open(self):
-        self.declared((0, 0, 0))
+    def open(self, counts=(0, 0, 0)):
+        self.declared(counts)
         self.id = int(sp.check_output(["xdotool", "search", "--onlyvisible", "--pid",
                                         str(self.proc.pid), "--name", "Deox"]).splitlines()[0])
         self.screen = Screen(self.id)
@@ -147,7 +154,7 @@ def check_reload(win, app):
 
     # A valid Wasm binary can still produce an invalid view. Keep the old
     # program, and use the latest state when a later good build arrives.
-    replace(app, changed.replace('buttons.button(id + 2,', 'buttons.button(id,'))
+    replace(app, changed.replace('buttons.button(action_base + 2,', 'buttons.button(action_base,'))
     win.wait("Deox reload rejected:")
     win.plus()
     win.declared((12, 0, 0), "Updated")
@@ -220,7 +227,7 @@ def desktop(program, mode):
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         tmp = Path(directory)
         app = fixture(tmp)
-        win = Window(program, app, tmp)
+        win = Window(program, dev_env(app, tmp))
         try:
             win.open()
             (bench if mode == "bench" else check_reload)(win, app)
@@ -228,28 +235,130 @@ def desktop(program, mode):
             win.close()
 
 
+def check_site_codegen(dx):
+    # Distinct source call sites, not a runtime loop. Keep the actual Plico
+    # methods in the test, including the library-defined comptime mapper.
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        app = fixture(Path(directory))
+        buttons = "".join(f'    ui.button({i + 1}, "x")\n' for i in range(1000))
+        app.write_text("""import plico;
+#[export] fn declare(out: &mut [u8]) -> usize {
+    let mut ui = plico.Ui.new(out, "")
+""" + buttons + "    ui.finish()\n}\n")
+        ir = sp.check_output([dx, "build", app, "--emit", "llvm-ir"], text=True)
+        assert len(re.findall(r"^define .*@method\.\d+\.button\(", ir, re.M)) == 1
+        ids = re.findall(r"call .*@method\.\d+\.button\(.*i64 (\d+)\)", ir)
+        assert len(ids) == len(set(ids)) == 1000
+        assert "widget_site" not in ir, "site mapper leaked into runtime code"
+        print("Plico codegen: 1,000 constant site IDs, one button implementation")
+
+
 def check_capture(dev, native):
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         env = dev_env(EXAMPLE, Path(directory))
         env["DEOX_PLICO_TRACE"] = "1"
         env["DEOX_PLICO_SCENARIO"] = str(EXAMPLE.parents[1] / "clicks.json")
+        keys = []
         for program, image in [(dev, "dev.png"), (native, "native.png")]:
             env["DEOX_PLICO_CAPTURE"] = str(OUT / image)
             out = sp.check_output([program], env=env, text=True)
             labels = [json.loads(s.split(" ", 1)[1]) for s in out.splitlines()
                       if s.startswith("PLICO_DECLARED ")]
+            mounts = [json.loads(s.split(" ", 1)[1]) for s in out.splitlines()
+                      if s.startswith("PLICO_IDENTITIES ")]
+            assert len(mounts) == len(labels) and all(row == mounts[0] for row in mounts)
+            keys.append([key for key, _ in mounts[0]])
             assert [row[2::2] for row in labels] == [
                 ["0", "0", "0", "0"], ["1", "0", "0", "0"], ["1", "-1", "0", "0"],
                 ["1", "-1", "1", "1"], ["1", "-1", "2", "2"]], out
+        assert keys[0] == keys[1], "Wasm and native widget keys disagree"
         dev_png = (OUT / "dev.png").read_bytes()
         assert dev_png.startswith(b"\x89PNG") and (OUT / "native.png").read_bytes() == dev_png
         print("Wasm and native clicks and screenshots match:", OUT / "dev.png")
+
+
+def check_preview(exe):
+    env = dict(os.environ, DEOX_PLICO_STATE='{"local_a":42,"shared":17}')
+    win = Window(exe, env)
+    try:
+        win.open((42, 0, 17))
+        original = win.ids
+        assert len(original) == len({key for key, _ in original}) == 31
+        win.plus()
+        win.declared((43, 0, 17))
+        assert win.ids == original, "click remounted a widget"
+        print("native preview: injected first frame, click and 31 stable mounts passed")
+    finally:
+        win.close()
+
+
+def check_injection():
+    # Exercise the public CLI, including its handling of files and stdin.
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        tmp = Path(directory).resolve()
+        env = dict(os.environ, DEOX_PLICO_TRACE="1")
+        png = tmp / "preview.png"
+
+        def capture(*args, app=EXAMPLE, stdin=None, error=None):
+            png.unlink(missing_ok=True)
+            cmd = [sys.executable, "-B", Path(__file__).with_name("plico.py"),
+                   "capture", app, "-o", png, *args]
+            result = sp.run(cmd, env=env, capture_output=True, text=True, input=stdin, timeout=60)
+            if error:
+                assert result.returncode and error in result.stderr, result.stderr
+                assert not png.exists()
+                return
+            assert result.returncode == 0, result.stderr
+            assert png.read_bytes().startswith(b"\x89PNG")
+            return [json.loads(line.split(" ", 1)[1])[2::2]
+                    for line in result.stdout.splitlines() if line.startswith("PLICO_DECLARED ")]
+
+        source = EXAMPLE.parents[1] / "state.json"
+        expected = [["42", "-3", "17", "17"]]
+        assert capture("--state", source) == expected
+        reference = png.read_bytes()
+        assert capture("--state", source.read_text()) == expected and png.read_bytes() == reference
+        assert capture("--state", "-", stdin=source.read_text()) == expected and png.read_bytes() == reference
+        assert capture("--state", '{"local_b":7}') == [["0", "7", "0", "0"]]
+        assert capture() == [["0", "0", "0", "0"]]
+        scenario = tmp / "scenario.json"
+        recipe = json.loads((EXAMPLE.parents[1] / "clicks.json").read_text())
+        recipe["state"] = dict(local_a=42, local_b=-3, shared=3)
+        scenario.write_text(json.dumps(recipe))
+        assert capture("--scenario", scenario, "--state", '{"shared":17}') == [
+            *expected, ["43", "-3", "17", "17"], ["43", "-4", "17", "17"],
+            ["43", "-4", "18", "18"], ["43", "-4", "19", "19"]]
+        for data, error in [('{"unknown":1}', "unknown state field 'unknown'"),
+                            ('{"local_a":2147483648}', "expected i32"),
+                            ('{"local_a":false}', "expected i32"),
+                            ('[]', "expected a JSON state object"), ('{', "invalid state JSON")]:
+            capture("--state", data, error=error)
+        print("native capture: file, inline JSON, stdin, defaults, overrides and click replay passed")
+
+        # The default view deliberately fails. Successful capture proves the
+        # first call already sees the patch, preserving nonzero omitted fields.
+        app = fixture(tmp)
+        src = app.read_text().replace("State(0, 0, 0)", "State(4, 9, 5)")
+        src = src.replace("local_a: i32, local_b: i32", '#[rename("count")] local_a: i32, #[transient] local_b: i32')
+        src = src.replace("    let mut ui =", "    if state.local_a == 4 { return 0 }\n    let mut ui =")
+        app.write_text(src)
+        data = app.parents[1] / "state.json"
+        data.write_text('{"count":8}')
+        assert capture("--state", data, app=app) == [["8", "9", "5", "5"]]
+        exe = OUT / "cargo/release/deox-plico"
+        previous = exe.stat().st_mtime_ns
+        data.write_text('{"count":12}')
+        assert capture("--state", data, app=app) == [["12", "9", "5", "5"]]
+        assert exe.stat().st_mtime_ns == previous, "editing a fixture relinked the host"
+        capture("--state", '{"local_b":1}', app=app, error="unknown state field 'local_b'")
+        print("native capture: first view, aliases, transient fields and fixture reuse passed")
 
 
 def check_native(exe):
     # Exercise the actual shipping feature set without any compiler or module.
     env = {k: v for k, v in os.environ.items()
            if not (k.startswith("DEOX") or k.startswith("PLICO_"))}
+    assert b"DEOX_PLICO_STATE" not in Path(exe).read_bytes()
     proc = sp.Popen([exe], env=env)
     screen = Screen(None)
     try:
@@ -357,7 +466,7 @@ def main(mode):
         if not shutil.which(cmd):
             sys.exit(f"Install {cmd} for the isolated desktop test")
     prepare()
-    for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DEOX_PLICO_CAPTURE", "DEOX_PLICO_SCENARIO"):
+    for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DEOX_PLICO_CAPTURE", "DEOX_PLICO_SCENARIO", "DEOX_PLICO_STATE"):
         os.environ.pop(key, None)
     software = Path("/usr/share/vulkan/icd.d/lvp_icd.json")
     if software.is_file():
@@ -366,17 +475,26 @@ def main(mode):
         dx = os.environ["DEOX"]
         for src in (EXAMPLE, PACKAGE / "src/lib.dx"):
             sp.run([dx, "test", src, "--sanitize", "all"], check=True)
-        for profile in ("debug", "release"):
-            target = "wasm32-freestanding" if profile == "debug" else "native"
+        configs = [("debug", "native"), ("release", "native")]
+        if "--watch" in sys.argv:
+            configs.append(("debug", "wasm32-freestanding"))
+        for profile, target in configs:
             sp.run([dx, "check", EXAMPLE, "--profile", profile, "--target", target,
                     "--all", "--strict", "--borrow"], check=True)
+        check_site_codegen(dx)
+        host(EXAMPLE, native=True, preview=True, test=True)
+        preview = host(EXAMPLE, native=True, preview=True)
+        sp.run(["xvfb-run", "-a", sys.executable, "-B", __file__, "preview", preview], check=True)
+        check_injection()
+        native = host(EXAMPLE, native=True)
+        sp.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", sys.executable, "-B",
+                __file__, "native", native], check=True)
+        if "--watch" not in sys.argv:
+            return
         host(EXAMPLE, test=True)
     dev = host(EXAMPLE)
     if mode == "check":
         check_capture(dev, host(EXAMPLE, native=True, preview=True))
-        native = host(EXAMPLE, native=True)
-        sp.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24", sys.executable, "-B",
-                __file__, "native", native], check=True)
     sp.run(["xvfb-run", "-a", sys.executable, "-B", __file__, "desktop", dev, mode], check=True)
     if mode == "bench" and "--rust" in sys.argv:
         rust_bench()
@@ -385,6 +503,8 @@ def main(mode):
 if __name__ == "__main__":
     if sys.argv[1] == "desktop":
         desktop(*sys.argv[2:])
+    elif sys.argv[1] == "preview":
+        check_preview(sys.argv[2])
     elif sys.argv[1] == "native":
         check_native(sys.argv[2])
     elif sys.argv[1] == "rust-window":

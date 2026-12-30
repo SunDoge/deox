@@ -1,4 +1,5 @@
-"""Build the optional Plico host once. Editing a .dx file never invokes Cargo."""
+"""Native Plico previews accept a JSON fixture at launch, without a watcher."""
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -41,7 +42,7 @@ def prepare():
 
 
 def package_dirs(app):
-    """Watch this Deox package and all local path dependencies."""
+    """Find this Deox package and all local path dependencies."""
     seen = set()
 
     def add(root):
@@ -79,32 +80,64 @@ def dev_env(app, directory):
 
 
 def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("dev", "build", "capture"):
+        sys.exit("Expected dev, build or capture")
     mode = sys.argv[1]
-    app = Path(sys.argv[2] if len(sys.argv) > 2 else os.getenv("DEOX_APP", EXAMPLE)).resolve()
+    parser = argparse.ArgumentParser(prog=f"plico{'-' + mode if mode != 'dev' else ''}")
+    parser.add_argument("app", nargs="?", type=Path, default=os.getenv("DEOX_APP", EXAMPLE))
+    if mode == "build":
+        parser.add_argument("--preview", action="store_true",
+                            help="build a reusable native preview with state injection")
+    else:
+        parser.add_argument("--state", metavar="JSON|FILE|-", help="initial state fields, JSON file or stdin")
+    if mode == "dev":
+        parser.add_argument("--watch", action="store_true", help="use the existing live Wasm host")
+    if mode == "capture":
+        parser.add_argument("--scenario", type=Path, help="Plico preview scenario with optional state and steps")
+        parser.add_argument("-o", "--output", type=Path, help="destination PNG")
+    args = parser.parse_args(sys.argv[2:])
+    if mode == "dev" and args.watch and args.state is not None:
+        parser.error("--state starts a native preview and cannot be combined with --watch")
+    app = args.app.resolve()
     if not app.is_file():
         sys.exit(f"Missing Deox entry: {app}")
     prepare()
     if mode == "build":
         # Cargo uses one filename for different feature sets. A later capture
         # test must never replace a native binary someone plans to distribute.
-        compiled = host(app, native=True)
-        published = OUT / "deox-plico"
+        compiled = host(app, native=True, preview=args.preview)
+        published = OUT / ("deox-plico-preview" if args.preview else "deox-plico")
         with tempfile.TemporaryDirectory(dir=OUT) as tmp:
             copy = Path(tmp) / "deox-plico"
             shutil.copy2(compiled, copy)
             copy.replace(published)
         print(published)
         return
-    if mode not in ("dev", "capture"):
-        sys.exit("Expected dev, build or capture")
-    binary = host(app)
-    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
-        env = dev_env(app, Path(tmp))
-        if mode == "capture":
-            env.setdefault("DEOX_PLICO_CAPTURE", str(OUT / "preview.png"))
-        subprocess.run([binary], env=env, check=True)
-        if mode == "capture":
-            print(env["DEOX_PLICO_CAPTURE"])
+    if mode == "dev" and args.watch:
+        binary = host(app)
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            subprocess.run([binary], env=dev_env(app, Path(tmp)), check=True)
+        return
+
+    env = os.environ.copy()
+    if args.state is not None:
+        data = args.state
+        if data != "-" and not data.lstrip().startswith(("{", "[")):
+            path = Path(data)
+            if not path.is_file():
+                parser.error(f"missing state file: {path}")
+            data = "@" + str(path.resolve())
+        env["DEOX_PLICO_STATE"] = data
+    if mode == "capture":
+        if args.scenario:
+            env["DEOX_PLICO_SCENARIO"] = str(args.scenario.resolve())
+        if args.output:
+            env["DEOX_PLICO_CAPTURE"] = str(args.output.absolute())
+        env.setdefault("DEOX_PLICO_CAPTURE", str(OUT / "preview.png"))
+    binary = host(app, native=True, preview=True)
+    subprocess.run([binary], env=env, check=True)
+    if mode == "capture":
+        print(env["DEOX_PLICO_CAPTURE"])
 
 
 if __name__ == "__main__":

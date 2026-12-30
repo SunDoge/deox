@@ -4,6 +4,12 @@ mod guest;
 #[cfg(not(feature = "dev-host"))]
 #[path = "native.rs"]
 mod guest;
+#[cfg(all(feature = "preview", not(feature = "dev-host")))]
+mod state;
+#[cfg(all(feature = "preview", not(feature = "dev-host")))]
+use state::State as Seed;
+#[cfg(any(not(feature = "preview"), feature = "dev-host"))]
+type Seed = ();
 #[cfg(feature = "dev-host")]
 mod watch;
 
@@ -26,7 +32,11 @@ struct Application {
 }
 
 impl Application {
-    fn new() -> Result<Self, String> {
+    fn new(_seed: Seed) -> Result<Self, String> {
+        #[cfg(all(feature = "preview", not(feature = "dev-host")))]
+        let initial = state::snapshot(guest::STATE_KEYS, _seed)?;
+        #[cfg(any(not(feature = "preview"), feature = "dev-host"))]
+        let initial = [];
         #[cfg(feature = "dev-host")]
         let (loader, mut guest) = guest::Loader::new(
             env::var_os("PLICO_WASM_MODULE")
@@ -35,7 +45,7 @@ impl Application {
         )?;
         #[cfg(not(feature = "dev-host"))]
         let mut guest = Guest::new();
-        let frame = guest.update(0, &[])?;
+        let frame = guest.update(0, &initial)?;
         Ok(Self {
             guest,
             frame,
@@ -51,11 +61,13 @@ impl Application {
 
 impl TreeView for Application {
     fn show(&mut self, ui: &mut Ui<'_>) {
-        self.frame.show(ui, &mut self.pending);
         #[cfg(feature = "preview")]
         if self.changed && self.trace {
-            self.frame.trace();
+            self.frame.show_traced(ui, &mut self.pending);
+            self.changed = false;
+            return;
         }
+        self.frame.show(ui, &mut self.pending);
         self.changed = false;
     }
 
@@ -108,12 +120,11 @@ impl TreeView for Application {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let view = Application::new()?;
     #[cfg(feature = "preview")]
     if let Some(path) = env::var_os("DEOX_PLICO_CAPTURE") {
-        let scenario = match env::var_os("DEOX_PLICO_SCENARIO") {
-            Some(path) => plico_desktop::PreviewScenario::<()>::load(path)?,
-            None => plico_desktop::PreviewScenario::<()> {
+        let mut scenario = match env::var_os("DEOX_PLICO_SCENARIO") {
+            Some(path) => plico_desktop::PreviewScenario::<Seed>::load(path)?,
+            None => plico_desktop::PreviewScenario::<Seed> {
                 viewport: plico_desktop::PreviewViewport {
                     width: 640,
                     height: 480,
@@ -122,9 +133,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 ..Default::default()
             },
         };
-        scenario.render_tree(|()| view)?.write_png(path)?;
+        let view = Application::new(std::mem::take(&mut scenario.state))?;
+        scenario.render_tree(|_| view)?.write_png(path)?;
         return Ok(());
     }
+    let view = Application::new(Seed::default())?;
     plico_desktop::run_tree_with_services(
         view,
         plico_desktop::WindowOptions::titled("Deox · Plico", 640, 480).min_inner_size(560, 440),

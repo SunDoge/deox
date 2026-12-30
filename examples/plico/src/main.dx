@@ -21,15 +21,17 @@ fn update(state: &mut State, action: u32) {
     state.shared = change(change(state.shared, action, 30), action, 40)
 }
 
-fn counter(ui: &mut plico.Ui, id: u32, title: &[u8], value: i32) {
-    ui.card(18, 12) [id, title, value] |panel| {
+// Only the business event range is explicit. Each invocation has its own widget scope.
+#[component]
+fn counter(ui: &mut plico.Ui, action_base: u32, title: &[u8], value: i32) {
+    ui.card(18, 12) [action_base, title, value] |panel| {
         panel.text(title, 15, 600)
         let label = fmt.format("{}", value)
         panel.text(label.as_bytes(), 36, 600)
-        panel.row(8) [id] |buttons| {
-            buttons.ghost(id, "−")
-            buttons.primary(id + 1, "+")
-            buttons.button(id + 2, "Reset")
+        panel.row(8) [action_base] |buttons| {
+            buttons.ghost(action_base, "−")
+            buttons.primary(action_base + 1, "+")
+            buttons.button(action_base + 2, "Reset")
         }
     }
 }
@@ -53,7 +55,7 @@ if comptime build.debug {
     fn deox_ui(action: u32, previous: &[u8], out: &mut [u8]) -> usize {
         let mut state = initial()
         if previous.len() > 0 && !state.restore(previous) { return 0 }
-        update(&mut state, action)
+        if action != 0 { update(&mut state, action) }
         let snapshot = state.save()
         view(&state, out, snapshot.as_slice())
     }
@@ -61,7 +63,7 @@ if comptime build.debug {
     #[export]
     fn deox_native(action: u32, state: &mut State, out: &mut [u8]) -> usize {
         let mut next = if action == 0 { initial() } else { *state }
-        update(&mut next, action)
+        if action != 0 { update(&mut next, action) }
         let written = view(&next, out, "")
         if written != 0 { *state = next }
         written

@@ -1,11 +1,55 @@
+import std.component;
+
 // Immediate declarations. The host retains only the resulting values, never
 // Deox references or callbacks. Tags are shared with rust/deox-plico/src/frame.rs.
-pub struct Ui { bytes: &mut [u8], cursor: usize, valid: bool }
+pub struct Ui { bytes: &mut [u8], cursor: usize, valid: bool, scope: u64 }
+
+// Stable across targets. Do not truncate a business key to the host's usize.
+pub trait WidgetKey {
+    fn widget_key(&self) -> u64
+}
+impl WidgetKey for u8 { fn widget_key(&self) -> u64 { u64(*self) } }
+impl WidgetKey for u32 { fn widget_key(&self) -> u64 { u64(*self) } }
+impl WidgetKey for u64 { fn widget_key(&self) -> u64 { *self } }
+impl WidgetKey for usize { fn widget_key(&self) -> u64 { u64(*self) } }
+impl WidgetKey for i32 {
+    fn widget_key(&self) -> u64 {
+        if *self < 0 { ~u64(~*self) } else { u64(*self) }
+    }
+}
+impl WidgetKey for i64 {
+    fn widget_key(&self) -> u64 {
+        if *self < 0 { ~u64(~*self) } else { u64(*self) }
+    }
+}
+
+// Keep the identity policy here. Only the static part runs at comptime.
+// A scope distinguishes different uses of a component and keyed list items.
+fn combine(parent: u64, child: u64) -> u64 {
+    let word = (parent ^ child) * 0x9e37_79b1_85eb_ca87u64
+    word ^ (word >> 32u64)
+}
+comptime fn widget_site(module: u64, caller: u64, callee: u64, ordinal: u32) -> u64 {
+    // The three names are already independently hashed. Use an odd stride
+    // so all ordinals at this callee produce distinct 64-bit constants.
+    (module + caller * 0x9e37_79b1_85eb_ca87u64) ^ (callee + u64(ordinal) * 0xc2b2_ae3d_27d4_eb4fu64)
+}
+
+impl component.ComponentScope for Ui {
+    fn enter_component(&mut self, site: u64) -> u64 {
+        let previous = self.scope
+        self.scope = combine(previous, site)
+        previous
+    }
+    fn leave_component(&mut self, previous: u64) {
+        self.scope = previous
+    }
+}
 
 impl Ui {
     // Write straight into the disjoint reply buffer owned by the host.
     pub fn new(output: &mut [u8], snapshot: &[u8]) -> Ui {
-        let mut ui = Ui(output, 0, true)
+        let mut ui = Ui(output, 0, true, 0)
         ui.string(snapshot)
         ui
     }
@@ -30,59 +74,82 @@ impl Ui {
         self.cursor += bytes.len()
     }
 
-    fn start(&mut self, kind: u8, padding: u8, gap: u8) {
+    #[caller_site(widget_site)]
+    #[trailing]
+    pub fn keyed(&mut self, key: impl WidgetKey, body: impl Fn(&mut Ui)) {
+        let site = combine(caller_site(), WidgetKey::widget_key(&key))
+        let mut scope = component.enter(&mut *self, site)
+        body(component.context(&mut scope))
+    }
+
+    fn header(&mut self, kind: u8, site: u64) {
         self.byte(kind)
+        let key = combine(self.scope, site)
+        for i in 0u64..8u64 {
+            self.byte(u8((key >> (i * 8u64)) & 255u64))
+        }
+    }
+    fn start(&mut self, kind: u8, site: u64, padding: u8, gap: u8) {
+        self.header(kind, site)
         self.byte(padding)
         self.byte(gap)
     }
 
+    #[caller_site(widget_site)]
     #[trailing]
     pub fn column(&mut self, padding: u8, gap: u8, body: impl Fn(&mut Ui)) {
-        self.start(1, padding, gap)
+        self.start(1, caller_site(), padding, gap)
         body(&mut *self)
         self.byte(0)
     }
+    #[caller_site(widget_site)]
     #[trailing]
     pub fn row(&mut self, gap: u8, body: impl Fn(&mut Ui)) {
-        self.start(2, 0, gap)
+        self.start(2, caller_site(), 0, gap)
         body(&mut *self)
         self.byte(0)
     }
+    #[caller_site(widget_site)]
     #[trailing]
     pub fn card(&mut self, padding: u8, gap: u8, body: impl Fn(&mut Ui)) {
-        self.start(3, padding, gap)
+        self.start(3, caller_site(), padding, gap)
         body(&mut *self)
         self.byte(0)
     }
+    #[caller_site(widget_site)]
     #[trailing]
     pub fn grid(&mut self, columns: u8, gap: u8, body: impl Fn(&mut Ui)) {
-        self.start(4, 0, gap)
+        self.start(4, caller_site(), 0, gap)
         self.byte(columns)
         body(&mut *self)
         self.byte(0)
     }
 
+    #[caller_site(widget_site)]
     pub fn text(&mut self, value: &[u8], size: u8, weight: u32) {
         if weight < 100 || weight > 900 || weight % 100 != 0 {
             self.valid = false
             return
         }
-        self.byte(5)
+        self.header(5, caller_site())
         self.byte(size)
         self.byte(u8(weight / 100))
         self.string(value)
     }
-    fn control(&mut self, id: u32, style: u8, label: &[u8]) {
-        self.byte(6)
+    fn control(&mut self, site: u64, action: u32, style: u8, label: &[u8]) {
+        self.header(6, site)
         self.byte(style)
         for i in 0u32..4u32 {
-            self.byte(u8((id >> (i * 8u32)) & 255u32))
+            self.byte(u8((action >> (i * 8u32)) & 255u32))
         }
         self.string(label)
     }
-    pub fn button(&mut self, id: u32, label: &[u8]) { self.control(id, 0, label) }
-    pub fn primary(&mut self, id: u32, label: &[u8]) { self.control(id, 1, label) }
-    pub fn ghost(&mut self, id: u32, label: &[u8]) { self.control(id, 2, label) }
+    #[caller_site(widget_site)]
+    pub fn button(&mut self, action: u32, label: &[u8]) { self.control(caller_site(), action, 0, label) }
+    #[caller_site(widget_site)]
+    pub fn primary(&mut self, action: u32, label: &[u8]) { self.control(caller_site(), action, 1, label) }
+    #[caller_site(widget_site)]
+    pub fn ghost(&mut self, action: u32, label: &[u8]) { self.control(caller_site(), action, 2, label) }
 
     pub fn finish(&self) -> usize {
         if self.valid { self.cursor } else { 0 }
@@ -91,12 +158,12 @@ impl Ui {
 
 #[test]
 fn exact_fit_and_utf8() {
-    let mut bytes = [0u8; 10]
-    let mut ui = Ui.new(&mut bytes[0..10], "a")
+    let mut bytes = [0u8; 18]
+    let mut ui = Ui.new(&mut bytes[0..18], "a")
     ui.text("é", 14, 400)
-    assert(ui.finish() == 10)
+    assert(ui.finish() == 18)
     assert(bytes[0] == 1 && bytes[2] == 97 && bytes[3] == 5)
-    assert(bytes[6] == 2 && bytes[8] == 195 && bytes[9] == 169)
+    assert(bytes[14] == 2 && bytes[16] == 195 && bytes[17] == 169)
 }
 
 #[test]
@@ -112,7 +179,57 @@ fn nested_layout_and_action_bytes() {
     let mut bytes = [0u8; 32]
     let mut ui = Ui.new(&mut bytes[0..32], "")
     ui.row(8) [] |row| { row.primary(0x01020304u32, "+") }
-    assert(ui.finish() == 15)
-    assert(bytes[2] == 2 && bytes[4] == 8 && bytes[5] == 6 && bytes[6] == 1)
-    assert(bytes[7] == 4 && bytes[10] == 1 && bytes[13] == 43 && bytes[14] == 0)
+    assert(ui.finish() == 31)
+    assert(bytes[2] == 2 && bytes[12] == 8 && bytes[13] == 6 && bytes[22] == 1)
+    assert(bytes[23] == 4 && bytes[26] == 1 && bytes[29] == 43 && bytes[30] == 0)
+}
+
+if comptime build.test {
+    struct RowId { project: u32, row: u32 }
+    impl WidgetKey for RowId {
+        fn widget_key(&self) -> u64 {
+            (u64(self.project) << 32u64) | u64(self.row)
+        }
+    }
+
+    fn key_at(bytes: &[u8], offset: usize) -> u64 {
+        let mut key = 0u64
+        for i in 0usize..8usize {
+            key |= u64(bytes[offset + i]) << (u64(i) * 8u64)
+        }
+        key
+    }
+
+    #[component]
+    fn entry(ui: &mut Ui, action: u32) {
+        ui.button(action, "x")
+    }
+}
+
+#[test]
+fn scoped_keys_keep_all_bits_and_ignore_action_and_position() {
+    let mut bytes = [0u8; 128]
+    let mut ui = Ui.new(&mut bytes[0..128], "")
+    let mut action = 0u32
+    for project in [0u32, 1u32, 0u32] {
+        action += 1
+        ui.keyed(RowId(project, 5)) [action] |item| { entry(&mut *item, action) }
+    }
+    assert(ui.scope == 0)
+    assert(ui.finish() == 53)
+    // Three 17-byte button commands, each with a one-byte tag.
+    let data = &bytes[0..53]
+    assert(key_at(data, 3) != key_at(data, 20))
+    assert(key_at(data, 3) == key_at(data, 37))
+}
+
+#[test]
+fn integer_widget_keys() {
+    let mut bytes = [0u8; 128]
+    let mut ui = Ui.new(&mut bytes[0..128], "")
+    ui.keyed(9u32) [] |item| { item.text("x", 14, 400) }
+    ui.keyed(9u64) [] |item| { item.text("x", 14, 400) }
+    ui.keyed(-1) [] |item| { item.text("x", 14, 400) }
+    assert(ui.finish() == 44)
+    assert(WidgetKey::widget_key(&-1i64) == ~0u64)
 }

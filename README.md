@@ -6,14 +6,15 @@
 
 ## 在 Plico 里开发界面
 
-在 Linux 上指定本地 Plico 仓库，运行[桌面计数器](examples/plico/src/main.dx)。
+[桌面计数器](examples/plico/src/main.dx) 支持在启动时注入业务状态。Linux 上指定本地 Plico 仓库后，可以打开原生窗口，或直接生成 PNG。
 
 ```sh
 export PLICO_DIR=/path/to/plico
-pixi run plico
+pixi run plico --state '{"local_a":42}'
+pixi run plico-capture --state examples/plico/state.json -o target/plico/preview.png
 ```
 
-点击几次加号，再改动 `examples/plico/src/main.dx` 中的标题或步长并保存。窗口保留当前计数，后台只重新编译 Deox 业务代码。用 `pixi run plico-capture` 生成截图，用 `pixi run plico-build` 生成原生程序 `target/plico/deox-plico`。详见 [Plico 接入、测试和实测数据](spec/plico.md)。
+预览默认关闭文件监听。在 [JSON 样例](examples/plico/state.json) 中只填要覆盖的字段，其他字段沿用 Deox 的初始值。更换 JSON 无需重新链接。用 `pixi run plico-build --preview` 生成可反复执行的预览程序，`pixi run plico-build` 生成去掉注入功能的发布程序。详见 [Plico 状态注入、控件标识和测试](spec/plico.md)。
 
 ## 单元测试
 

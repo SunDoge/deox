@@ -10,7 +10,7 @@ extern size_t deox_ui(uint32_t action, const uint8_t *snapshot, size_t len,
                       uint8_t *dest, size_t capacity);
 
 #define EXPORT(name) __attribute__((export_name(#name))) uint32_t name
-EXPORT(abi_version)(void) { return 0x44580001; }
+EXPORT(abi_version)(void) { return 0x44580002; }
 EXPORT(buffer_capacity)(void) { return CAPACITY; }
 EXPORT(input_ptr)(void) { return (uintptr_t)input; }
 EXPORT(output_ptr)(void) { return (uintptr_t)output; }

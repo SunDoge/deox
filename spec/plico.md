@@ -1,88 +1,140 @@
 # 用 Deox 编写 Plico 桌面界面
 
-[计数器](../examples/plico/src/main.dx) 在 Deox 中声明布局、文字和按钮，处理点击并维护业务状态。Rust 宿主使用 Plico 的 `TreeView`、桌面事件循环和 wgpu 渲染。它是独立的 Cargo 工程，编译 Deox 本身不需要 Plico、窗口系统或 Wasmtime。
+[计数器](../examples/plico/src/main.dx) 用 Deox 声明布局、文字、按钮和业务状态。Rust 宿主通过 Plico 的 `TreeView`、桌面事件循环和 wgpu 绘制界面。编译器与宿主分属两个 Cargo 工程。单独编译 Deox 无需桌面依赖。
 
-## 运行
+## 原生窗口和无窗口截图
 
-在 Deox 仓库根目录执行。当前在 Linux x86-64 和 Plico `1560e7b7` 上验证。需要已有 Rust 工具链、Pixi、Plico 的桌面系统依赖和可用的 Vulkan 设备或软件驱动。
+在 Deox 仓库根目录运行。当前用 Linux x86-64 和 Plico `1560e7b7` 验证，需要 Rust、Pixi、Plico 桌面系统依赖和可用的 Vulkan 设备或软件驱动。
 
 ```sh
 pixi install --locked
 export PLICO_DIR=/path/to/plico
-pixi run plico
+pixi run plico --state '{"local_a":42,"shared":17}'
+pixi run plico-capture --state examples/plico/state.json -o target/plico/preview.png
+printf '%s\n' '{"local_b":-3}' | pixi run plico-capture --state -
 ```
 
-本机默认布局是 `code/rust/deox` 与 `code/projects/plico`，这种布局可以省略 `PLICO_DIR`。[启动脚本](../scripts/plico.py) 在 `target/plico/checkout` 建立到本地 Plico 源码的符号链接。使用其他 Plico 版本时需要核对接口和 [宿主锁文件](../rust/deox-plico/Cargo.lock)。可用 `DEOX` 指定已经构建好的编译器。
+本机默认布局为 `code/rust/deox` 与 `code/projects/plico`，此时可省略 `PLICO_DIR`。[启动脚本](../scripts/plico.py) 在 `target/plico/checkout` 创建指向本地 Plico 的符号链接。可用 `DEOX` 指定现成的编译器。所有任务都可传入其他入口文件，如 `pixi run plico-capture examples/plico/src/main.dx`。复制示例时需要调整 [deox.toml](../examples/plico/deox.toml) 到 [plico 包](../packages/plico/src/lib.dx) 的相对路径。
 
-1. 点击 Local A 的加号。只有这一张卡片增加。再点击 Shared A，Shared B 跟着变化。
-2. 修改 `examples/plico/src/main.dx` 中的 `"Counters"` 并保存。观察窗口标题下方的文字和原有计数。
-3. 把 `return value + 1` 改成 `return value + 5` 并保存。再次点击加号可以验证新步长。
-4. 试着保存一处语法错误。诊断会出现在终端，原窗口仍能处理点击。修复并保存即可继续。
+窗口与截图默认使用同一原生预览，直接链接 Deox 静态库，没有文件监听或 Wasmtime。截图默认写入 `target/plico/preview.png`，默认尺寸 640 × 480。每次启动都从新状态开始，关闭后不会自动写盘。更改 JSON 不会触发重新链接。
 
-其他入口可以直接传给三个任务。复制示例时记得调整 [deox.toml](../examples/plico/deox.toml) 中到 [plico 包](../packages/plico/src/lib.dx) 的相对路径。
+## 状态注入
+
+`--state` 接受 JSON 对象、UTF-8 文件路径或表示标准输入的 `-`。示例的[初始状态文件](../examples/plico/state.json) 为
+
+```json
+{"local_a":42,"local_b":-3,"shared":17}
+```
+
+界面首次声明时 Local A 为 42，Local B 为 −3，Shared A 和 Shared B 共用 17。点击任意共享计数器的加号，两个共享值都会变成 18。启动时只注入一次，后续操作从最新状态继续。
+
+- 每个字段先取 Deox `initial()` 的默认值，再应用场景文件的 `state`，最后应用 `--state` 的同名字段。
+- 入口文件定义 `#[persist] struct State`。可注入单层的 i32、i64、u8、u32、u64、usize、f32、f64、bool 和 UTF-8 String。整数要求 JSON 整数且在类型范围内。字符串适用于预览快照，发布示例的 C 布局另有限制。
+- 字段标有 `#[rename("old")]` 时使用 `old`。标有 `#[transient]` 的字段不参与注入。未知字段、类型错误、数值越界或过大的快照使程序以非零状态退出。自动化调用应检查退出码后再读取 PNG。
+- 编译器用 [`#[persist]` 的字段定义](demand.md) 在调试版 Rust 绑定里生成 `__deox_persist::State`。宿主按这些键只编码指定字段。Deox 首次执行 `deox_ui(0, previous, out)` 时构造初始值并恢复补丁，然后执行一次 `view`。事件 0 负责声明界面，示例会跳过业务事件处理。
+
+### 复现场景和点击
 
 ```sh
-pixi run plico examples/plico/src/main.dx
-pixi run plico-capture examples/plico/src/main.dx
-pixi run plico-build examples/plico/src/main.dx
-target/plico/deox-plico
+pixi run plico-capture --state examples/plico/state.json \
+  --scenario examples/plico/clicks.json -o target/plico/after.png
 ```
 
-`plico-capture` 默认生成 `target/plico/preview.png`，可以用 `DEOX_PLICO_CAPTURE` 改路径。使用 Plico 原生场景文件可以按语义标签重放输入。相同标签通过从零开始的 `occurrence` 区分。
+[点击场景](../examples/plico/clicks.json) 按语义标签重放四次点击，同名按钮用从 0 开始的 `occurrence` 区分。最终 Local A 为 43，Local B 为 −4，两个共享值均为 19。也可以将状态直接写入场景文件，和视口、时间及输入步骤一起版本管理。
+
+```json
+{
+  "version": 1,
+  "viewport": {"width": 640, "height": 480, "scale": 1.0},
+  "state": {"local_a": 42, "shared": 17},
+  "steps": [
+    {"after_ms": 0, "command": {"action": "click", "role": "button", "label": "+", "occurrence": 0}}
+  ],
+  "time_ms": 100
+}
+```
+
+### 让 agent 重复执行同一份程序
 
 ```sh
-DEOX_PLICO_SCENARIO=examples/plico/clicks.json pixi run plico-capture
+pixi run plico-build --preview
+DEOX_PLICO_STATE=@examples/plico/state.json \
+  DEOX_PLICO_CAPTURE=target/plico/first.png target/plico/deox-plico-preview
+DEOX_PLICO_STATE='{"local_a":99}' \
+  DEOX_PLICO_CAPTURE=target/plico/second.png target/plico/deox-plico-preview
 ```
 
-## Deox 接口
+预构建后直接运行可跳过 Pixi、Cargo 和 Deox 编译器。程序读取 `DEOX_PLICO_STATE` 时把 `@路径` 当作文件，`-` 当作标准输入，其他内容按 JSON 解析。还可设置 `DEOX_PLICO_SCENARIO` 和 `DEOX_PLICO_TRACE=1`。开启跟踪时每次状态更新输出 `PLICO_DECLARED` 文本列表和 `PLICO_IDENTITIES` 标识对，便于自动断言。修改 Deox 源码后重新运行预构建命令。
+
+## 控件和组件
 
 ```deox
 import plico;
 
-fn view(state: &State, output: &mut [u8], snapshot: &[u8]) -> usize {
-    let mut ui = plico.Ui.new(output, snapshot)
-    ui.column(24, 16) [state] |page| {
-        page.text("Counters", 26, 700)
-        page.grid(2, 16) [state] |cells| {
-            counter(&mut *cells, 10, "Local A", state.local_a)
-            counter(&mut *cells, 20, "Local B", state.local_b)
-        }
+#[component]
+fn counter(ui: &mut plico.Ui, action: u32, title: &[u8]) {
+    ui.card(18, 12) [title, action] |card| {
+        card.text(title, 15, 600)
+        card.primary(action, "+")
     }
-    ui.finish()
+}
+
+fn page(ui: &mut plico.Ui) {
+    counter(&mut *ui, 11, "Local A")
+    counter(&mut *ui, 21, "Local B")
 }
 ```
 
 | 调用 | 约定 |
 | --- | --- |
-| `column(padding, gap)`、`row(gap)`、`card(padding, gap)` | 用显式捕获列表传入尾随闭包，内边距和间距按 Plico 逻辑像素计算。 |
+| `column(padding, gap)`、`row(gap)`、`card(padding, gap)` | 用显式捕获列表传入尾随闭包，间距以 Plico 逻辑像素计算。 |
 | `grid(columns, gap)` | 1 到 32 个等宽列。 |
 | `text(bytes, size, weight)` | UTF-8，字号为非零 u8，字重为 100 到 900 的整百数。 |
-| `button(id, label)`、`primary(id, label)`、`ghost(id, label)` | 同一界面内每个按钮使用唯一且稳定的非零 u32 ID。改文案时可以沿用 ID。 |
-| `finish()` | 返回已写入的字节数，容量不足或写入失败返回 0。 |
+| `button(action, label)`、`primary(action, label)`、`ghost(action, label)` | 每个按钮使用全界面唯一的非零 u32 业务事件号。 |
+| `keyed(key)` | 用业务键区分重复的组件或列表行，不增加布局节点。 |
+| `finish()` | 返回已写字节数，容量不足或写入失败时返回 0。 |
 
-按钮 ID 直接对应业务事件。0 留给首次声明和重载，处理它时不要重复执行业务副作用。宿主在 Plico 的 `commit_declaration` 阶段投递点击，重新声明依赖该状态的控件。布局和绘制可重用已经解码的树，无需在每个动画帧跨语言调用。当前接口只覆盖上表中的控件。
+`WidgetKey` 标识同一父节点下的控件，Plico 用它匹配已有的 `NodeId`。按钮的 `action` 单独交给业务代码，宿主在 `commit_declaration` 阶段投递。改文案、显示值和事件号都不会改变控件的键。
 
-## 开发与发布
+[调用点标识](comptime.md) 在编译期计算。函数名、逻辑模块和对同一函数的调用序号参与计算，注释和行号不影响结果。`#[component]` 借助 `std.component.ComponentScope` 为各次静态调用建立独立作用域。改动父级、重命名定义、增删或重排同类调用时，标识可能变化。循环内的同一行代码共享一个调用点，应使用稳定的业务主键。
 
-- **开发**。第一次启动构建 Rust 宿主、Wasm 缓冲区适配代码和 Deox 模块。随后监听入口包及其本地依赖包中的 `.dx` 和 `deox.toml`。每次保存只运行 `deox build --emit wasm`，通过临时文件和重命名发布完整模块。Plico 的 `Reloads` 在后台加载候选模块并唤醒窗口。新依赖目录、Rust 宿主和 C 适配代码的变化需要重新启动任务。
-- **状态**。开发版的 `deox_ui` 从默认状态开始，用上一次有效的 [`#[persist]` 快照](demand.md) 恢复数据。宿主只持有快照字节和界面值。编译、加载、恢复或首次生成界面失败时保留旧实例。重载期间的点击会进入最近一次成功的状态。快照保存在内存，关闭进程后清空。
-- **发布**。`plico-build` 使用 `--release --no-default-features` 构建宿主，链接 Deox `-O2` 静态库，使用自动生成的 Rust 绑定直接调用 `deox_native`。此路径去掉 Wasmtime、文件监听、快照和预览入口。当前模板的 `State` 必须是 [C 兼容记录](ffi.md)，宿主保留这个记录，Deox 在首次调用时写入默认值。两条路径共用 `initial`、`update` 和 `view`。发布程序仍然依赖平台的桌面库，尚未启用跨语言 LTO。
+```deox
+struct RowId { project: u32, row: u32 }
+impl plico.WidgetKey for RowId {
+    fn widget_key(&self) -> u64 { (u64(self.project) << 32u64) | u64(self.row) }
+}
 
-开发用的 [Wasm 适配代码](../packages/plico/buffers.c) 实现 Plico 的 `export_buffers!` 接口，ABI 版本为 `0x44580001`。请求和回复各有 64 KiB。请求是小端 u32 事件 ID 和之前的快照。回复是小端 u16 快照长度、快照和界面指令。原生回复使用相同的指令格式，快照长度为 0。[宿主](../rust/deox-plico/src/frame.rs) 在替换界面前检查长度、UTF-8、按钮 ID、布局配对、32 层深度和 4096 个节点的限制。仅用于可信的本地开发代码，未限制模块执行时间，不能用它运行不受信任的插件。
-
-## 验证和计时
-
-```sh
-pixi run plico-check
-pixi run plico-bench
-pixi run plico-bench --rust
+fn rows(ui: &mut plico.Ui) {
+    for row in [7u32, 9u32] {
+        ui.keyed(RowId(3, row)) [] |item| { item.text("Item", 14, 400) }
+    }
+}
 ```
 
-[测试脚本](../scripts/plico_test.py) 需要 `xvfb-run`、`xauth`、`xdotool` 和 libX11。存在 Mesa lavapipe 时默认使用软件 Vulkan。桌面输入在独立 Xvfb 中发送，临时副本接收源码编辑。检查覆盖 Deox 单元测试和运行时检查、Rust 解码测试、Wasm 与原生点击截图对比、编译失败、坏模块和无效界面回退、字段改名恢复及依赖编辑。
+u8、u32、u64、usize、i32、i64 都可直接作为键。业务结构体实现 `plico.WidgetKey` 即可，`impl WidgetKey` 在编译期静态分发。重复的兄弟键会导致整帧被拒绝。
+
+## 编译和发布
+
+```sh
+pixi run plico-build
+target/plico/deox-plico
+```
+
+- 原生预览使用 Deox `--profile debug -O0` 和启用 `preview` 的 Rust 宿主。宿主保留最新一次成功返回的快照和界面数据。
+- 发布任务把 Deox `--profile release -O2` 的静态库与 `--release --no-default-features` 的宿主链接，直接调用 `deox_native`。发布程序不读取预览状态、场景或截图环境变量，不含快照派生、文件监听和 Wasmtime。示例的 `State` 需符合 [C 兼容记录](ffi.md) 约束。发布程序仍依赖平台桌面库，尚未启用跨语言 LTO。
+- 已有的 Wasm 开发宿主可用 `pixi run plico --watch` 单独启动，不能与 `--state` 同用。其[缓冲区适配代码](../packages/plico/buffers.c) 使用 ABI `0x44580002`。
+
+回复按小端序写入 u16 快照长度、快照和界面指令。每条非结束指令由 u8 标签、u64 控件键和负载组成，结束标签 0 没有键。发布版快照长度为 0。单次回复上限为 64 KiB，快照最多 65532 字节，另需留出界面指令空间。[宿主](../rust/deox-plico/src/frame.rs) 在提交整帧前检查长度、UTF-8、事件号、控件键、布局配对、32 层深度和 4096 个节点的限制。只运行可信的本地代码。
+
+## 验证
+
+`pixi run plico-check` 检查原生窗口、状态注入和发布程序。需要 `xvfb-run`、`xauth`、`xdotool` 和 libX11。存在 Mesa lavapipe 时默认使用软件 Vulkan。[测试脚本](../scripts/plico_test.py) 在临时副本上修改测试输入，验证首帧、状态覆盖、截图一致性、输入错误、真实点击、挂载稳定性和仅改 JSON 时的二进制复用。
+
+`pixi run plico-check --watch` 额外运行原有 Wasm 兼容性测试。原有的 `pixi run plico-bench` 和 `pixi run plico-bench --rust` 测量 Wasm 编辑到窗口可见的时间。
 
 `--rust` 另外通过 Git 导出本地 Plico 的 HEAD，在空目标目录用已下载的依赖离线构建该版本的 `examples/counter.rs`。直接使用 rustup 指向的 Cargo 和 rustc，开启增量编译，沿用项目的 dev 优化级别和行号信息。对照依赖该示例的源码结构。
 
-### 本机实测
+### Wasm 开发宿主历史数据（6f2cdc0）
 
 Linux x86-64，Core Ultra 9 285K，LLVM 23.1.7，Rust 1.101.0，Plico `1560e7b7`，软件 Vulkan 和 Xvfb。每种修改先预热 2 次，后测 21 次，每次改一个不同的值。以下为毫秒，P50 / P95。
 

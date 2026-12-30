@@ -4,7 +4,7 @@ use plico_wasm::{Module, Reloads};
 use std::path::Path;
 use wasmtime::{Config, Engine, OptLevel};
 
-const ABI: u32 = 0x4458_0001;
+const ABI: u32 = 0x4458_0002;
 pub struct Guest(Module);
 
 impl Guest {
