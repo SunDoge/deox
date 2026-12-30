@@ -1,6 +1,6 @@
 //! Target-aware scalar rules shared by type checking, CTFE and MIR folding.
 use crate::{
-    syntax::{Op, Ty, Value},
+    syntax::{Generic, Op, Ty, Types, Value},
     target::TargetLayout,
 };
 
@@ -143,5 +143,35 @@ impl Value {
             Ty::Usize => Self::Usize(n as u64),
             _ => unreachable!(),
         })
+    }
+}
+
+impl Generic {
+    pub(crate) fn implies(&self, bound: &str) -> bool {
+        self.bounds.iter().any(|b| {
+            b.0 == bound
+                || matches!(
+                    (b.0.as_str(), bound),
+                    ("Float", "Number") | ("Float" | "Number", "Copy" | "Move") | ("Copy", "Move")
+                )
+        })
+    }
+}
+
+impl Types {
+    fn parameter_has(&self, t: Ty, bound: &str) -> bool {
+        matches!(t,Ty::Param(i) if self.env.borrow().get(i).is_some_and(|g|g.implies(bound)))
+    }
+    pub(crate) fn numeric_param(&self, t: Ty) -> bool {
+        self.parameter_has(t, "Number")
+    }
+    pub(crate) fn number(&self, t: Ty) -> bool {
+        t.numeric() || self.numeric_param(t)
+    }
+    pub(crate) fn floating(&self, t: Ty) -> bool {
+        t.float() || self.parameter_has(t, "Float")
+    }
+    pub(crate) fn supports(&self, t: Ty, op: Op) -> bool {
+        t.supports(op) || (self.numeric_param(t) && Ty::F32.supports(op))
     }
 }

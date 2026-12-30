@@ -301,3 +301,33 @@ fn main()->i32{
     run("saved-trailing", src);
     run("saved-normal", &ordinary);
 }
+
+#[test]
+fn numeric_bounds_share_specialization_and_ctfe() {
+    let source = r#"
+        import std.math;
+        comptime fn twice<T:Number>(value:T)->T{value+value}
+        comptime fn half<T:Float>(x:T)->T{x*0.5}
+        fn literal<T:Number>()->T{256}
+        fn main()->i32{
+            assert(comptime(half(1f32))==0.5)
+            assert(comptime(math.clamp(42,0,12))==12)
+            i32(twice(21u32))
+        }"#;
+    let compile = |text: &str| deox::compile(text, "num.dx", false, &mut deox::Timer::new(false));
+    compile(source).unwrap();
+    for (body, code) in [
+        ("twice(true)", "E0402"),
+        ("half(1)", "E0402"),
+        ("literal::<u8>()", "E0003"),
+        ("math.min(false,true)", "E0402"),
+    ] {
+        let s = source.replace("i32(twice(21u32))", &format!("let bad={body};42"));
+        let err = compile(&s).unwrap_err();
+        assert!(err.contains(code), "{body}: {err}");
+    }
+    for expr in ["a & a", "a >> a", "a | a"] {
+        let s = format!("fn invalid<T:Number>(a:T)->T{{{expr}}} fn main()->i32{{42}}");
+        assert!(compile(&s).unwrap_err().contains("E0109"));
+    }
+}

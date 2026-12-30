@@ -366,13 +366,18 @@ impl Eval<'_> {
                 Ty::Const(v) => Ok(v),
                 _ => Err(unsupported()),
             },
-            Kind::Builtin(Builtin::Math(op), args) => {
-                let mut values = [Value::Unit; 3];
-                for (slot, a) in values.iter_mut().zip(args) {
-                    *slot = self.expr(a, frame)?;
+            Kind::Builtin(Builtin::Number(n, None), _) => Value::Wide(*n)
+                .cast(self.types.subst(e.info, self.bindings), self.types.layout())
+                .ok_or_else(|| e.span.error("E0003 integer literal out of range").into()),
+            Kind::Builtin(Builtin::Decimal(d, f), _) => {
+                match self.types.subst(e.info, self.bindings) {
+                    Ty::F32 if f32::from_bits(*f).is_finite() => Ok(Value::F32(*f)),
+                    Ty::F64 => Ok(Value::F64(*d)),
+                    _ => Err(e.span.error("E0003 float literal out of range").into()),
                 }
-                op.eval(&values[..args.len()], self.types.layout())
-                    .ok_or_else(|| e.span.error("E0601 invalid math arguments").into())
+            }
+            Kind::Builtin(Builtin::Math(op), args) => {
+                op.eval(self.expr(&args[0], frame)?).ok_or_else(unsupported)
             }
             Kind::Builtin(Builtin::Negate, args) => {
                 self.expr(&args[0], frame)?.negate().ok_or_else(unsupported)

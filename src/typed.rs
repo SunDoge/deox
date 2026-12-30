@@ -697,7 +697,7 @@ impl<'a> Checker<'a> {
                 return Err(span.error("E0301 expected writable reference"));
             };
             let t = self.types.elem(j);
-            if !t.supports(bin) || values[1].info != t {
+            if !self.types.supports(t, bin) || values[1].info != t {
                 return Err(span.error("E0109 invalid compound assignment"));
             }
             return Ok(Expr {
@@ -1143,6 +1143,26 @@ impl<'a> Checker<'a> {
                 }
                 (Kind::Match(Box::new(value), resolved), result)
             }
+            // Keep contextual literals with their original precision until
+            // a numeric generic is specialized.
+            Kind::Lit(Value::Int(n))
+                if n >= 0 && hint.is_some_and(|t| self.types.numeric_param(t)) =>
+            {
+                (
+                    Kind::Builtin(Builtin::Number(n as u64, None), vec![]),
+                    hint.unwrap(),
+                )
+            }
+            Kind::Builtin(op @ Builtin::Number(_, None), _)
+                if hint.is_some_and(|t| self.types.numeric_param(t)) =>
+            {
+                (Kind::Builtin(op, vec![]), hint.unwrap())
+            }
+            Kind::Builtin(op @ Builtin::Decimal(..), _)
+                if hint.is_some_and(|t| matches!(t, Ty::Param(_)) && self.types.floating(t)) =>
+            {
+                (Kind::Builtin(op, vec![]), hint.unwrap())
+            }
             Kind::Lit(Value::Int(n)) if n >= 0 && hint.is_some_and(Ty::numeric) => {
                 return integer(n as u64, hint, e.span);
             }
@@ -1177,9 +1197,13 @@ impl<'a> Checker<'a> {
                         });
                     }
                 }
-                let x = self.expected(args.remove(0), false, hint.filter(|t| t.numeric()))?;
+                let x = self.expected(
+                    args.remove(0),
+                    false,
+                    hint.filter(|&t| self.types.number(t)),
+                )?;
                 let ty = x.info;
-                if ty.float() {
+                if self.types.floating(ty) {
                     if let Kind::Lit(v) = x.kind {
                         (Kind::Lit(v.negate().unwrap()), ty)
                     } else {
@@ -1469,20 +1493,10 @@ impl<'a> Checker<'a> {
                     if !explicit.is_empty() {
                         return Err(n.1.error("E0401 unexpected type arguments"));
                     }
-                    // Choose a typed operand as the anchor without changing evaluation order.
-                    let anchor = args
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(_, x)| inference_priority(x))
-                        .map(|(i, _)| i)
-                        .ok_or_else(|| n.1.error("E0109 math function needs an argument"))?;
-                    let mut args = args;
-                    let first = self.expected(args.remove(anchor), false, op.input_hint(hint))?;
-                    let mut values = args
+                    let values = args
                         .into_iter()
-                        .map(|a| self.expected(a, false, Some(first.info)))
+                        .map(|a| self.expected(a, false, op.input_hint(hint)))
                         .collect::<Result<Vec<_>>>()?;
-                    values.insert(anchor, first);
                     let op = Builtin::Math(op);
                     let info = op
                         .result(
@@ -1646,7 +1660,7 @@ impl<'a> Checker<'a> {
             }
             Kind::Trace(..) | Kind::Construct(..) => unreachable!(),
             Kind::Binary(op, l, r) => {
-                let numeric = hint.filter(|t| t.numeric());
+                let numeric = hint.filter(|&t| self.types.number(t));
                 let (l, r) = if inference_priority(&l) < inference_priority(&r) {
                     let r = self.expected(*r, false, numeric)?;
                     (self.expected(*l, false, Some(r.info))?, r)
@@ -1656,7 +1670,7 @@ impl<'a> Checker<'a> {
                     (l, r)
                 };
                 let mut ty = if matches!(op, Op::Eq) {
-                    if !l.info.numeric() && !matches!(l.info, Ty::Never | Ty::Bool) {
+                    if !self.types.number(l.info) && !matches!(l.info, Ty::Never | Ty::Bool) {
                         return Err(l.span.error("E0109 expected scalar"));
                     }
                     if l.info != Ty::Never {
@@ -1807,7 +1821,34 @@ impl Checker<'_> {
         explicit: &[Ty],
         hint: Option<Ty>,
     ) -> Result<Vec<ExprT>> {
-        // Hints only flow from known types and earlier arguments. The
+        // For homogeneous numeric parameters a typed argument anywhere in
+        // the list determines contextual literal widths. Preserve call order.
+        if let Some(sig) = self.defs.get(&n.0)
+            && sig.generics.len() == 1
+            && sig.generics[0].implies("Number")
+            && sig.params.iter().all(|p| *p == Ty::Param(0))
+            && !args.is_empty()
+        {
+            let anchor = args
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, x)| inference_priority(x))
+                .unwrap()
+                .0;
+            let mut args = args;
+            let expected = explicit
+                .first()
+                .copied()
+                .or_else(|| hint.filter(|t| sig.ret == Ty::Param(0) && self.types.number(*t)));
+            let first = self.expected(args.remove(anchor), false, expected)?;
+            let mut values = args
+                .into_iter()
+                .map(|a| self.expected(a, false, Some(first.info)))
+                .collect::<Result<Vec<_>>>()?;
+            values.insert(anchor, first);
+            return Ok(values);
+        }
+        // Other hints flow from known types and earlier arguments. The
         // normal call resolver remains authoritative for bounds and arity.
         let mut out = Vec::with_capacity(args.len());
         let method = n.0.strip_prefix('.');

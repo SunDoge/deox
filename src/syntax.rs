@@ -288,11 +288,7 @@ impl Types {
     }
     pub fn copy(&self, t: Ty) -> bool {
         match t {
-            Ty::Param(i) => self
-                .env
-                .borrow()
-                .get(i)
-                .is_some_and(|g| g.bounds.iter().any(|b| b.0 == "Copy")),
+            Ty::Param(i) => self.env.borrow().get(i).is_some_and(|g| g.implies("Copy")),
             Ty::App(..) => crate::traits::Solver::default()
                 .prove(self, &self.env.borrow(), "Copy", t)
                 .is_ok(),

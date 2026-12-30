@@ -356,7 +356,7 @@ impl Writer<'_> {
                 let y = self.operand(m, args[1]).1;
                 self.arithmetic(bin, base, x, y)
             }
-            Math(op) => self.math(m, op, base, x, &args[1..], dst),
+            Math(op) => self.math(op, base, x, dst),
             Cast(to) => self.cast(base, to, x),
             Negate => self.instruction(format!("fneg {t} {x}")),
             Reborrow(_) => x,

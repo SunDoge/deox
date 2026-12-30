@@ -63,12 +63,7 @@ pub fn deferred(tokens: &[Token<'_>]) -> HashMap<usize, usize> {
             continue;
         }
         if let Some((sink, _, _)) = crate::format::named(name) {
-            work.extend([
-                "std$render$integer",
-                "std$render$signed",
-                "std$render$decimal",
-                "std$render$boolean",
-            ]);
+            work.extend(["std$render$number", "std$render$boolean"]);
             match sink {
                 crate::format::Sink::Stream(_) => {
                     work.extend(["std$io$start", "std$io$put", "std$io$finish"])

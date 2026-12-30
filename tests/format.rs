@@ -35,12 +35,14 @@ fn streams_allocators_and_evaluation_order() {
         import std.fmt;
         import std.log;
         import std.memory as mem;
+        fn display<T:Number>(x:T){terminal.print("{} ",x)}
         fn step(x:&mut i32)->i32 { *x += 1; *x }
         fn main()->i32{
             terminal.println("{{example}} %s %n\0 中文")
             terminal.println()
             let mut n=0
-            terminal.print("{} {} ",step(&mut n),step(&mut n))
+            display(step(&mut n))
+            terminal.print("{} ",step(&mut n))
             terminal.println("{:X} {:x} {:b} {:o} {} {}", 0xffffffffu32,-42,5u8,8usize, true, false)
             let label=mem.string("Count")
             let mut title=fmt.format_in(mem.limited_allocator(256), "{}: {}",label,n)

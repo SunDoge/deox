@@ -153,3 +153,16 @@ fn decimal(buf:&mut [u8;384], value:f64, places:i32, single:bool) -> &[u8] {
     }
     &buf[0..pos]
 }
+
+// This dispatch is specialized once per number type, not once per template.
+fn number<T:Number>(buf:&mut [u8;384], x:T, radix:u64, upper:bool, places:i32) -> &[u8] {
+    comptime if same_type::<T,f32>() || same_type::<T,f64>() {
+        decimal(buf, f64(x), places, same_type::<T,f32>())
+    } else {
+        comptime if same_type::<T,i32>() || same_type::<T,i64>() {
+            signed(buf, i64(x), radix, upper)
+        } else {
+            integer(buf, u64(x), radix, upper)
+        }
+    }
+}

@@ -11,7 +11,7 @@
 | `math.abs(x)` | 所有数字。有符号最小值按补码回绕到自身。 |
 | `math.floor(x)`、`math.ceil(x)`、`math.trunc(x)` | 保持浮点类型，分别向下、向上、向零取整。 |
 | `math.round(x)` | 最近整数，正好居中时远离零。 |
-| `math.lerp(a, b, t)` | 浮点插值 `a + (b - a) * t`，`t == 1` 时直接取 b。允许外推。 |
+| `math.lerp(a, b, t)` | 浮点插值。t 为 0 或 1 时直接返回端点，异号时使用加权和以免端点之差溢出。允许外推。 |
 | `math.sqrt(x)`、`math.is_nan(x)`、`math.is_finite(x)` | 平方根、NaN 判断、有限值判断。 |
 | `math.to_bits(x)`、`math.from_bits(bits)` | f32 和 u32 或 f64 和 u64 按位互转，包括负零与 NaN 的载荷。 |
 

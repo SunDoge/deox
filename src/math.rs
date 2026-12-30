@@ -1,43 +1,28 @@
 //! The scalar intrinsics in std.math are overloaded by operand type. The
 //! checker and MIR verifier share the signature rules. CTFE and MIR folding
 //! share evaluation, including domain failures that must trap at runtime.
-use crate::{
-    syntax::{Op, Ty, Value},
-    target::TargetLayout,
-};
+use crate::syntax::{Ty, Types, Value};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Math {
-    Min,
-    Max,
-    Clamp,
     Abs,
     Round,
     Floor,
     Ceil,
     Trunc,
     Sqrt,
-    Lerp,
-    IsNan,
-    IsFinite,
     ToBits,
     FromBits,
 }
 
 impl Math {
     pub(crate) const NAMES: &[(&str, Self)] = &[
-        ("min", Self::Min),
-        ("max", Self::Max),
-        ("clamp", Self::Clamp),
         ("abs", Self::Abs),
         ("round", Self::Round),
         ("floor", Self::Floor),
         ("ceil", Self::Ceil),
         ("trunc", Self::Trunc),
         ("sqrt", Self::Sqrt),
-        ("lerp", Self::Lerp),
-        ("is_nan", Self::IsNan),
-        ("is_finite", Self::IsFinite),
         ("to_bits", Self::ToBits),
         ("from_bits", Self::FromBits),
     ];
@@ -62,59 +47,32 @@ impl Math {
             _ => hint.filter(|t| t.numeric()),
         }
     }
-    pub(crate) fn result(self, args: &[Ty]) -> Result<Ty, &'static str> {
+    pub(crate) fn result(self, args: &[Ty], types: &Types) -> Result<Ty, &'static str> {
         use Math::*;
-        let count = match self {
-            Min | Max => 2,
-            Clamp | Lerp => 3,
-            _ => 1,
+        let &[t] = args else {
+            return Err("expected one argument");
         };
-        if args.len() != count {
-            return Err("wrong number of arguments");
-        }
-        let t = args[0];
-        if !t.numeric() || args.iter().any(|a| *a != t) {
-            return Err("expected numbers of the same type");
-        }
         match self {
-            Min | Max | Clamp | Abs => Ok(t),
+            Abs if types.number(t) => Ok(t),
             FromBits => match t {
                 Ty::U32 => Ok(Ty::F32),
                 Ty::U64 => Ok(Ty::F64),
                 _ => Err("expected u32 or u64"),
             },
-            _ if !t.float() => Err("expected f32 or f64"),
-            ToBits => Ok(if t == Ty::F32 { Ty::U32 } else { Ty::U64 }),
-            IsNan | IsFinite => Ok(Ty::Bool),
+            _ if !types.floating(t) => Err("expected f32 or f64"),
+            ToBits => match t {
+                Ty::F32 => Ok(Ty::U32),
+                Ty::F64 => Ok(Ty::U64),
+                _ => Err("expected a concrete float"),
+            },
             _ => Ok(t),
         }
     }
 
-    pub(crate) fn eval(self, args: &[Value], layout: TargetLayout) -> Option<Value> {
+    pub(crate) fn eval(self, x: Value) -> Option<Value> {
         use Math::*;
         use Value::*;
-        let x = args[0];
-        let cmp = |a: Value, op, b| a.binary_for(op, b, layout) == Some(Bool(true));
         match self {
-            Min | Max => {
-                let y = args[1];
-                let swap =
-                    !cmp(x, Op::Eq, x) || cmp(x, if self == Min { Op::Gt } else { Op::Lt }, y);
-                return Some(if swap { y } else { x });
-            }
-            Clamp => {
-                let (lo, hi) = (args[1], args[2]);
-                if !cmp(lo, Op::Le, hi) {
-                    return None;
-                }
-                return Some(if cmp(x, Op::Lt, lo) {
-                    lo
-                } else if cmp(x, Op::Gt, hi) {
-                    hi
-                } else {
-                    x
-                });
-            }
             Abs => {
                 return Some(match x {
                     Int(v) => Int(v.wrapping_abs()),
@@ -123,15 +81,6 @@ impl Math {
                     F64(v) => F64(v & !(1 << 63)),
                     _ => x,
                 });
-            }
-            Lerp => {
-                let (y, t) = (args[1], args[2]);
-                let one = Int(1).cast(t.ty(), layout)?;
-                if cmp(t, Op::Eq, one) {
-                    return Some(y);
-                }
-                let delta = y.binary_for(Op::Sub, x, layout)?;
-                return x.binary_for(Op::Add, delta.binary_for(Op::Mul, t, layout)?, layout);
             }
             ToBits => {
                 return match x {
@@ -153,8 +102,6 @@ impl Math {
             ($v:expr,$ty:ty,$kind:ident) => {{
                 let a = <$ty>::from_bits($v);
                 let result = match self {
-                    IsNan => return Some(Bool(a.is_nan())),
-                    IsFinite => return Some(Bool(a.is_finite())),
                     Round => a.round(),
                     Floor => a.floor(),
                     Ceil => a.ceil(),

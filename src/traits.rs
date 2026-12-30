@@ -178,7 +178,7 @@ impl Types {
         {
             for param in g {
                 for b in &param.bounds {
-                    if !matches!(b.0.as_str(), "Drop" | "Copy" | "Move")
+                    if !matches!(b.0.as_str(), "Drop" | "Copy" | "Move" | "Number" | "Float")
                         && !self.traits.contains_key(&b.0)
                     {
                         return Err(b.1.error("E0401 unknown bound"));
@@ -232,11 +232,7 @@ impl Solver {
         }
         let label = format!("{}: {name}", types.show(t));
         let result = if let Ty::Param(i) = t {
-            if env[i]
-                .bounds
-                .iter()
-                .any(|b| b.0 == name || name == "Move" && b.0 == "Copy")
-            {
+            if env[i].implies(name) {
                 Ok(())
             } else {
                 Err(format!("{}: {name} (missing bound)", env[i].name.0))
@@ -247,7 +243,10 @@ impl Solver {
             } else {
                 Err(format!("{label} (immovable)"))
             }
-        } else if name == "Copy" && !matches!(t, Ty::Struct(_) | Ty::App(..)) && types.copy(t) {
+        } else if name == "Number" && t.numeric()
+            || name == "Float" && t.float()
+            || name == "Copy" && !matches!(t, Ty::Struct(_) | Ty::App(..)) && types.copy(t)
+        {
             Ok(())
         } else if let Some((imp, args)) = types.implementation(name, t) {
             self.bounds(types, env, &imp.generics, &args)

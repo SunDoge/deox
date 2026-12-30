@@ -247,17 +247,20 @@ pub fn parse(
                 }
                 p.eat(";");
             }
-            if matches!(name.0.as_str(), "Copy" | "Drop" | "Move")
-                || p.types
-                    .traits
-                    .insert(
-                        name.0,
-                        Trait {
-                            methods,
-                            span: name.1,
-                        },
-                    )
-                    .is_some()
+            if matches!(
+                name.0.as_str(),
+                "Copy" | "Drop" | "Move" | "Number" | "Float"
+            ) || p
+                .types
+                .traits
+                .insert(
+                    name.0,
+                    Trait {
+                        methods,
+                        span: name.1,
+                    },
+                )
+                .is_some()
             {
                 return Err(name.1.error("E0401 duplicate trait"));
             }

@@ -104,8 +104,8 @@ impl Checker<'_> {
         if style == Style::Display && base == Ty::Bool {
             return self.fmt_call("std$render$boolean", vec![arg], span);
         }
-        if !base.numeric()
-            || matches!(style, Style::Fixed(_)) && !base.float()
+        if !self.types.number(base)
+            || matches!(style, Style::Fixed(_)) && !self.types.floating(base)
             || matches!(style, Style::Radix(..)) && !base.integer()
         {
             return Err(span.error(format!(
@@ -116,42 +116,24 @@ impl Checker<'_> {
         }
         let buf = scratch.get_or_insert_with(|| self.fmt_buffer(stmts, span, 384));
         let buffer = self.fmt_reference(buf.clone());
-        if base.float() {
-            let places = if let Style::Fixed(p) = style {
-                p as i32
-            } else {
-                -1
-            };
-            let value = builtin(span, Ty::F64, Builtin::Cast(Ty::F64), vec![arg]);
-            return self.fmt_call(
-                "std$render$decimal",
-                vec![
-                    buffer,
-                    value,
-                    literal(span, Value::Int(places)),
-                    literal(span, Value::Bool(base == Ty::F32)),
-                ],
-                span,
-            );
-        }
         let (radix, upper) = if let Style::Radix(r, u) = style {
             (r, u)
         } else {
             (10, false)
         };
-        let (name, wide) = if base.signed() {
-            ("std$render$signed", Ty::I64)
+        let places = if let Style::Fixed(p) = style {
+            p as i32
         } else {
-            ("std$render$integer", Ty::U64)
+            -1
         };
-        let value = builtin(span, wide, Builtin::Cast(wide), vec![arg]);
         self.fmt_call(
-            name,
+            "std$render$number",
             vec![
                 buffer,
-                value,
+                arg,
                 literal(span, Value::Wide(radix)),
                 literal(span, Value::Bool(upper)),
+                literal(span, Value::Int(places)),
             ],
             span,
         )

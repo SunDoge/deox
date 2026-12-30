@@ -256,6 +256,8 @@ impl Collector<'_> {
             e.kind,
             Kind::Builtin(
                 Builtin::Param(_)
+                    | Builtin::Number(..)
+                    | Builtin::Decimal(..)
                     | Builtin::FieldSize(..)
                     | Builtin::Eval
                     | Builtin::Size(_)
@@ -264,11 +266,11 @@ impl Collector<'_> {
                 _
             )
         ) {
-            e.kind =
-                Kind::Lit(
-                    self.ct
-                        .constant(self.types, self.templates, sites, &inst.args, e)?,
-                );
+            let value = self
+                .ct
+                .constant(self.types, self.templates, sites, &inst.args, e)?;
+            e.kind = Kind::Lit(value);
+            e.info = value.ty();
             return Ok(());
         }
         e.info = self.concrete(e.info, &inst.args);

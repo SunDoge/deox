@@ -1,4 +1,6 @@
 import std.math;
+comptime fn twice<T:Number>(x:T)->T { x + x }
+comptime fn halfway<T:Float>(a:T,b:T)->T { math.lerp(a,b,0.5) }
 fn evaluate(a:f64, b:f64, ratio:f64) -> f64 {
     let t=math.clamp(ratio, 0, 1)
     let lower=math.floor(math.min(a,b))
@@ -24,6 +26,9 @@ fn main() -> i32 {
     assert(math.trunc(-2.9) == -2)
     assert(math.to_bits(-0.0f32) == 0x8000_0000)
     assert(math.to_bits(math.from_bits(0x7ff8_0000_0000_1234u64)) == 0x7ff8_0000_0000_1234)
+    assert(halfway(-1.7e308,1.7e308)==0)
+    assert(comptime(halfway(1f32,3f32))==2)
+    assert(twice(21u8)==42 && comptime(twice(3.0))==6)
     assert(evaluate(1.5, 4.2, 0.375) == 3)
     42
 }

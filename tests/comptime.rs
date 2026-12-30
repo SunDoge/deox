@@ -278,10 +278,10 @@ fn scalar_limits_and_invalid_operations() {
 #[test]
 fn math_rejects_mismatched_widths_and_invalid_intervals() {
     for (expr, code) in [
-        ("math.min(1.0f32, 2.0f64)", "E0109"),
-        ("math.lerp(1, 2, 3)", "E0109"),
+        ("math.min(1.0f32, 2.0f64)", "E0103"),
+        ("math.lerp(1, 2, 3)", "E0402"),
         ("math.from_bits(0u8)", "E0109"),
-        ("math.clamp(4, 0)", "E0109"),
+        ("math.clamp(4, 0)", "E0103"),
         ("math.floor(42)", "E0109"),
         ("comptime(math.clamp(0.0, 2, 1))", "E0601"),
         ("comptime(math.clamp(0.0, 0, 0.0/0.0))", "E0601"),

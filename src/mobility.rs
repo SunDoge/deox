@@ -24,13 +24,7 @@ impl Types {
             return false;
         }
         match t {
-            Ty::Param(i) => env.is_none_or(|g| {
-                g.get(i).is_some_and(|g| {
-                    g.bounds
-                        .iter()
-                        .any(|b| matches!(b.0.as_str(), "Move" | "Copy"))
-                })
-            }),
+            Ty::Param(i) => env.is_none_or(|g| g.get(i).is_some_and(|g| g.implies("Move"))),
             Ty::Array(i, _) => self.move_inner(self.elem(i), seen, depth + 1, env),
             Ty::Struct(id) | Ty::App(id, _) => {
                 if self.fixed.contains(&id) {

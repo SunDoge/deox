@@ -17,11 +17,7 @@ fn compute(types: &Types, r: &Rvalue, locals: &[Option<Value>]) -> Option<Value>
         Rvalue::Add(a, b) => (Op::Add, *a, *b),
         Rvalue::Eq(a, b) => (Op::Eq, *a, *b),
         Rvalue::Builtin(Builtin::Math(op), args, _) => {
-            let mut values = [Value::Unit; 3];
-            for (slot, a) in values.iter_mut().zip(args) {
-                *slot = read(*a)?;
-            }
-            return op.eval(&values[..args.len()], types.layout());
+            return op.eval(read(args[0])?);
         }
         Rvalue::Builtin(Builtin::Cast(to), args, _) => {
             return read(args[0])?.cast(*to, types.layout());

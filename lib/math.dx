@@ -1,0 +1,25 @@
+// Ordinary comptime functions specialize for the operand type and also
+// accept runtime arguments. In min/max prefer the non-NaN operand, then a.
+pub comptime fn min<T:Number>(a:T, b:T) -> T {
+    if a>b || a!=a { b } else { a }
+}
+pub comptime fn max<T:Number>(a:T, b:T) -> T {
+    if a<b || a!=a { b } else { a }
+}
+pub comptime fn clamp<T:Number>(x:T, lo:T, hi:T) -> T {
+    assert(lo<=hi)
+    if x<lo { return lo }
+    if x>hi { return hi }
+    x
+}
+
+pub comptime fn is_nan<T:Float>(x:T) -> bool { x!=x }
+pub comptime fn is_finite<T:Float>(x:T) -> bool { x-x==0 }
+
+pub comptime fn lerp<T:Float>(a:T, b:T, t:T) -> T {
+    if t==0 { return a }
+    if t==1 { return b }
+    // Avoid overflow in b-a for endpoints with opposite signs.
+    if (a<0 && b>0) || (a>0 && b<0) { return (1-t)*a + t*b }
+    a+(b-a)*t
+}

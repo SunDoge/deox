@@ -61,8 +61,8 @@ impl Builtin {
             {
                 Ok(Ty::Usize)
             }
-            (Eval, [t]) if t.numeric() || matches!(t, Ty::Bool | Ty::Unit) => Ok(*t),
-            (Math(op), args) => op.result(args),
+            (Eval, [t]) if types.number(*t) || matches!(t, Ty::Bool | Ty::Unit) => Ok(*t),
+            (Math(op), args) => op.result(args, types),
             (Negate, [t]) if t.float() => Ok(*t),
             (Reborrow(m), [Ty::Ref(i, writable)]) if !m || *writable => Ok(Ty::Ref(*i, m)),
             (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),
@@ -80,10 +80,10 @@ impl Builtin {
             (Array, [first, ..]) if types.copy(*first) && args.iter().all(|a| a == first) => Ok(
                 Ty::Array(types.intern(*first), Length::Fixed(args.len() as u64)),
             ),
-            (Cast(t), [from]) if from.numeric() && t.numeric() => Ok(t),
+            (Cast(t), [from]) if types.number(*from) && types.number(t) => Ok(t),
             (Write, [Ty::I32, Ty::Slice(i, false)]) if types.elem(*i) == Ty::U8 => Ok(Ty::Usize),
             (Assert, [Ty::Bool]) => Ok(Ty::Unit),
-            (Arithmetic(op), [a, b]) if a == b && a.supports(op) => Ok(
+            (Arithmetic(op), [a, b]) if a == b && types.supports(*a, op) => Ok(
                 if matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Eq) {
                     Ty::Bool
                 } else {
