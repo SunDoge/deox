@@ -240,6 +240,9 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
     let mut out = 0;
     let mut depth = 0usize;
     let mut in_extern = false;
+    // Variants live under their enum. Only payload types can refer to
+    // module items, even when a variant has the same name as a trait.
+    let mut enum_parens: Option<usize> = None;
     while i < tokens.len() {
         let mut t = tokens[i];
         let scope = &scopes[t.span.file as usize];
@@ -291,6 +294,7 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
             i += 2;
         } else if !matches!(prev, "." | "::")
             && !(depth != 0 && !in_extern && prev == "fn")
+            && !(depth == 1 && enum_parens == Some(0))
             && at(i + 1) != ":"
             && let Some(sym) = scope.names.get(t.text)
         {
@@ -309,14 +313,27 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
                     .insert(t.span.start, sym.internal.clone());
             }
         }
+        if let Some(n) = &mut enum_parens {
+            match t.text {
+                "(" => *n += 1,
+                ")" => *n = n.saturating_sub(1),
+                _ => {}
+            }
+        }
         match t.text {
+            "enum" if depth == 0 => enum_parens = Some(0),
             "{" => {
                 if depth == 0 {
                     in_extern = matches!(prev, "extern" | "\"C\"");
                 }
                 depth += 1;
             }
-            "}" => depth = depth.saturating_sub(1),
+            "}" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    enum_parens = None;
+                }
+            }
             _ => {}
         }
         tokens[out] = t;

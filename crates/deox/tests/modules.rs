@@ -83,6 +83,19 @@ fn dependencies() {
     fs::create_dir_all(&root).unwrap();
     let path = root.join("entry.dx");
     let build = |src: &str| compile(src, path.to_str().unwrap(), false, &mut Timer::new(false));
+    fs::write(
+        root.join("actions.dx"),
+        "pub trait Read{} pub struct Write{pub n:i32} pub enum Action{Read,Write(Write)}",
+    )
+    .unwrap();
+    build(
+        r#"import app::actions;
+        fn main()->i32 {
+            let act=actions::Action::Write(actions::Write(42));
+            match act {actions::Action::Read=>0,actions::Action::Write(ref payload)=>payload.n}
+        }"#,
+    )
+    .unwrap();
     fs::write(root.join("lib.dx"), "pub trait Count{} pub struct X{}").unwrap();
     fs::create_dir_all(root.join("vendor")).unwrap();
     fs::write(
