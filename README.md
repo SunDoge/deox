@@ -1,8 +1,19 @@
 # Deox 0.1
 
-用稳定版 Rust 实现的 Deox 原生编译器，支持多文件源码包，当前推进至 M8。运行平台为 Linux x86-64。
+用稳定版 Rust 实现的 Deox 原生编译器，支持多文件源码包，当前推进至 M8。编译器运行在 Linux x86-64，支持交叉编译到 Linux、Windows 和 macOS。
 
 从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。另见[一等闭包示例](examples/closures.dx)。语法规则见 [表达式与控制流](spec/syntax.md)。
+
+## Zig CC 交叉编译
+
+```sh
+pixi run build
+pixi run target/debug/deox targets
+pixi run target/debug/deox build examples/owners.dx --target aarch64-linux-musl -O2 -o target/owners-arm64
+pixi run cross-check
+```
+
+`--target` 支持 Zig 和 Rust 目标名。省略时沿用主机快速构建路径。支持的 10 个目标、缓存和模拟运行方式见[交叉编译指南](spec/cross.md)。
 
 ## Rust 互操作
 
@@ -12,7 +23,7 @@ CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出�
 
 ## 开发与验收
 
-主机需有 Pixi 和Rust 稳定版工具链（本次使用 1.101.0）。Pixi 根据锁文件安装 LLVM 开发库、Clang 和 LLVM 工具 23.1.7。编译器从 PATH 调用 clang，在 Pixi 环境内可确保版本一致。
+主机需有 Pixi 和 Rust 稳定版工具链（本次使用 1.101.0）。Pixi 根据锁文件安装 LLVM 开发库、Clang、LLVM 工具 23.1.7 和 Zig 0.17.1。编译器从 PATH 调用 clang，在 Pixi 环境内可确保版本一致。
 
 ```sh
 pixi install --locked
@@ -137,7 +148,7 @@ fn main() -> i32 {
 
 ## LLVM 和 TPDE
 
-默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
+主机构建默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
 
 ```sh
 pixi run tpde

@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub struct Sources {
+    pub(crate) target: Option<crate::target::Target>,
     pub(crate) text: String,
     files: Vec<(usize, String)>,
     pub(crate) packages: Vec<usize>,
@@ -12,8 +13,13 @@ pub struct Sources {
     loaded: HashSet<PathBuf>,
 }
 impl Sources {
+    pub fn with_target(mut self, target: crate::target::Target) -> Self {
+        self.target = Some(target);
+        self
+    }
     pub fn load(path: &str, src: &str) -> Result<Self, String> {
         let mut sources = Self {
+            target: None,
             text: String::new(),
             files: vec![],
             packages: vec![],
@@ -27,6 +33,9 @@ impl Sources {
     /// including file boundaries and the distinction between mod and dep.
     pub fn fingerprint(&self) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
+        if let Some(target) = self.target {
+            h.update(target.zig.as_bytes());
+        }
         h.update(&self.files.len().to_le_bytes());
         for ((offset, path), owner) in self.files.iter().zip(&self.packages) {
             h.update(&offset.to_le_bytes());

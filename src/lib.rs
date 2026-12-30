@@ -16,6 +16,7 @@ mod mono;
 mod optimize;
 mod parse;
 pub mod syntax;
+pub mod target;
 mod traits;
 mod typed;
 pub mod verify;
@@ -180,6 +181,7 @@ fn compile_module(
             return Err(report(imp.span.error("E0401 orphan implementation")));
         }
     }
+    types.target = sources.target;
     types.trace = trace;
     types.lifetime = output == Output::Lifetime;
     ffi::validate(&types, &ast.functions).map_err(report)?;

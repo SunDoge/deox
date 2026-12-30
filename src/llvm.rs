@@ -9,18 +9,29 @@ use crate::{
 use std::fmt::Write;
 
 impl Ty {
+    fn extension(self, types: &Types) -> Option<&'static str> {
+        types.target.unwrap_or(crate::target::HOST).extension(self)
+    }
     fn c_return(self, types: &Types) -> String {
-        match self {
-            Ty::Unit => "void".into(),
-            Ty::Bool | Ty::U8 => format!("zeroext {}", self.ir(types)),
-            _ => self.ir(types),
+        if self == Ty::Unit {
+            return "void".into();
+        }
+        let ir = self.ir(types);
+        if let Some(ext) = self.extension(types) {
+            format!("{ext} {ir}")
+        } else {
+            ir
         }
     }
     fn c_param(self, types: &Types) -> String {
-        match self {
-            Ty::Bool | Ty::U8 => format!("{} zeroext", self.ir(types)),
-            Ty::Slice(..) => "ptr, i64".into(),
-            _ => self.ir(types),
+        if matches!(self, Ty::Slice(..)) {
+            return "ptr, i64".into();
+        }
+        let ir = self.ir(types);
+        if let Some(ext) = self.extension(types) {
+            format!("{ir} {ext}")
+        } else {
+            ir
         }
     }
     fn ir(self, types: &Types) -> String {
@@ -435,7 +446,7 @@ impl Writer<'_> {
             if hook {
                 params = "ptr %l1".into();
             }
-            let ret = if export {
+            let ret = if export || name == "main" {
                 m.sig.ret.c_return(self.types)
             } else if self.types.movable(m.sig.ret) {
                 m.sig.ret.ir(self.types)
@@ -513,7 +524,10 @@ impl Writer<'_> {
                     }
                     Rvalue::Trace(a) => {
                         let v = self.operand(m, a).1;
-                        self.line(format!("call void @trace(i32 {v})"));
+                        self.line(format!(
+                            "call void @trace({} {v})",
+                            Ty::I32.c_param(self.types)
+                        ));
                         "0".into()
                     }
                     Rvalue::Aggregate(id, ref fields) if !self.types.movable(Ty::Struct(id)) => {
@@ -679,6 +693,9 @@ pub fn emit(
         id: 0,
         types,
     };
+    if let Some(target) = types.target {
+        writeln!(w.out, "target triple = \"{}\"", target.llvm).unwrap();
+    }
     w.out.push_str("declare void @llvm.trap()\n");
     for name in ["add", "sub", "mul"] {
         writeln!(
@@ -697,7 +714,7 @@ pub fn emit(
     }
     w.memory_globals();
     if types.trace {
-        w.out.push_str("declare void @trace(i32)\n")
+        writeln!(w.out, "declare void @trace({})", Ty::I32.c_param(types)).unwrap()
     }
     for (id, r) in types.records.iter().enumerate() {
         if r.arity > 0 {

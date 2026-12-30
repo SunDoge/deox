@@ -168,9 +168,11 @@ impl Index {
             path: dir.join(format!("{}.dxi", hash.finalize().to_hex())),
         })
     }
+    pub fn digest(&self) -> Option<blake3::Hash> {
+        blake3::Hash::from_slice(&read_entry(&self.path)?).ok()
+    }
     pub fn restore(&self, opt: &str, obj: &Path) -> bool {
-        let Some(digest) = read_entry(&self.path).and_then(|d| blake3::Hash::from_slice(&d).ok())
-        else {
+        let Some(digest) = self.digest() else {
             return false;
         };
         entry(

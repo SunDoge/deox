@@ -1,6 +1,7 @@
 mod backend;
 mod cache;
 mod cli;
+mod cross;
 mod debug;
 mod link;
 mod toolchain;
@@ -24,6 +25,13 @@ impl Drop for Scratch {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = cli::Cli::parse().command;
     let (src, timings, trace) = match &command {
+        cli::Command::Targets => {
+            println!("{:<25} Rust", "Zig");
+            for t in deox::target::TARGETS {
+                println!("{:<25} {}", t.zig, t.rust);
+            }
+            return Ok(());
+        }
         cli::Command::Build(b) => (&b.file, b.timings, b.test_trace),
         cli::Command::Check(c) => (&c.file, c.timings, c.test_trace),
     };
@@ -48,6 +56,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let cli::Command::Build(b) = &command else {
         unreachable!()
+    };
+    let target = b
+        .target
+        .as_deref()
+        .filter(|&t| t != "native")
+        .map(deox::target::Target::parse)
+        .transpose()?;
+    if b.zig.is_some() && target.is_none() {
+        return Err("--zig requires an explicit non-native --target".into());
+    }
+    if target.is_some() && (b.backend == Some(Backend::Tpde) || b.sanitize.is_some()) {
+        return Err("Zig --target builds do not support TPDE or --sanitize".into());
+    }
+    let load = || {
+        deox::Sources::load(src, text).map(|s| {
+            if let Some(t) = target {
+                s.with_target(t)
+            } else {
+                s
+            }
+        })
     };
     let output = b.output.clone();
     let cache = &b.cache_dir;
@@ -76,9 +105,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let emit_code = |timer: &mut Timer| {
         if emit == Emit::Rust {
-            deox::Sources::load(src, text)?.rust_bindings(timer, trace)
+            load()?.rust_bindings(timer, trace)
         } else if emit == Emit::LlvmIr {
-            deox::Sources::load(src, text)?.llvm_ir(timer, trace)
+            load()?.llvm_ir(timer, trace)
         } else {
             compile_with(text, src, true, timer, trace)
         }
@@ -91,6 +120,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let dest = output.unwrap_or_else(|| {
         PathBuf::from(match emit {
             Emit::Staticlib => "libdeox.a",
+            Emit::Exe if target.is_some_and(|t| t.windows()) => "a.exe",
+            Emit::Obj if target.is_some_and(|t| t.windows()) => "deox.obj",
             Emit::Obj => "deox.o",
             _ => "a.out",
         })
@@ -108,17 +139,37 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if dest.canonicalize().is_ok_and(|d| inputs.contains(&d)) {
         return Err("output would overwrite link input".into());
     }
-    if library {
+    if let Some(target) = target
+        && (library || emit == Emit::Exe)
+    {
+        let zig = b
+            .zig
+            .clone()
+            .or_else(|| std::env::var_os("DEOX_ZIG").map(PathBuf::from))
+            .unwrap_or_else(|| "zig".into());
+        cross::Cross {
+            target,
+            zig,
+            emit,
+            opt,
+            cache: cache.as_deref(),
+            link: options,
+        }
+        .build(&load()?, &file, &mut timer)?;
+    } else if library {
         let ir = tmp.0.join("module.ll");
-        fs::write(
-            &ir,
-            deox::Sources::load(src, text)?.native_ir(&mut timer, trace, true)?,
-        )?;
+        let sources = load()?;
+        let code = if emit == Emit::Obj {
+            sources.llvm_ir(&mut timer, trace)?
+        } else {
+            sources.native_ir(&mut timer, trace, true)?
+        };
+        fs::write(&ir, code)?;
         backend::library(&ir, &file, opt, emit == Emit::Staticlib)?;
         timer.mark("library");
     } else if emit == Emit::Exe {
         let ir = tmp.0.join("module.ll");
-        let sources = deox::Sources::load(src, text)?;
+        let sources = load()?;
         if let Some(mode) = b.sanitize {
             let code = if mode.lifetime() {
                 sources.lifetime_ir(&mut timer, trace)?

@@ -13,6 +13,8 @@ pub struct Cli {
 pub enum Command {
     Build(Build),
     Check(Check),
+    /// List supported Zig and Rust targets
+    Targets,
 }
 
 /// Check types and report reference warnings
@@ -34,6 +36,12 @@ pub struct Check {
 /// Compile a program or emit a library, Rust bindings or IR
 #[derive(Args)]
 pub struct Build {
+    /// Zig or Rust target triple (see deox targets). Defaults to native
+    #[usage(long)]
+    pub target: Option<String>,
+    /// Path to Zig for --target builds (default DEOX_ZIG or zig on PATH)
+    #[usage(long)]
+    pub zig: Option<PathBuf>,
     pub file: String,
     /// Destination file
     #[usage(short = 'o', long)]

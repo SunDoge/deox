@@ -170,6 +170,7 @@ pub struct Closure {
 
 #[derive(Default, Debug)]
 pub struct Types {
+    pub target: Option<crate::target::Target>,
     pub closures: Vec<Closure>,
     pub closure_base: usize,
     pub callable_params: std::collections::HashMap<usize, Callable>,

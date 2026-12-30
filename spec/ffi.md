@@ -1,6 +1,6 @@
 # Rust 与 Deox 双向调用
 
-目前支持 Linux x86-64 主机的 C ABI。示例从仓库根目录运行，先用 `pixi run build` 构建编译器。
+支持主机和[交叉编译目标](cross.md)的 C ABI。示例从仓库根目录运行，先用 `pixi run build` 构建编译器。
 
 ## Rust 调用 Deox
 
@@ -8,7 +8,13 @@
 DEOX="$PWD/target/debug/deox" pixi run cargo run --manifest-path examples/ffi/Cargo.toml
 ```
 
-[math.dx](../examples/ffi/math.dx) 导出更新函数并声明 Rust 求和函数。[build.rs](../examples/ffi/build.rs) 把静态库和绑定写到 Cargo 的 OUT_DIR，再通知 Cargo 链接。开发自己的多文件项目时，为所有参与构建的 dx 文件增加 rerun-if-changed。当前示例使用宿主工具链，未配置交叉编译。
+[math.dx](../examples/ffi/math.dx) 导出更新函数并声明 Rust 求和函数。[build.rs](../examples/ffi/build.rs) 把静态库和绑定写到 Cargo 的 OUT_DIR，再通知 Cargo 链接。开发自己的多文件项目时，为所有参与构建的 dx 文件增加 rerun-if-changed。当 Cargo 的 TARGET 和 HOST 不同时，构建脚本会把 Rust 目标名传给 Deox。
+
+交叉编译 Rust 主程序还需要对应的 Rust 标准库和链接器。以下命令假设已安装 cargo-zigbuild 和 aarch64-unknown-linux-gnu 的 Rust 标准库。
+
+```sh
+DEOX="$PWD/target/debug/deox" pixi run cargo zigbuild --manifest-path examples/ffi/Cargo.toml --target aarch64-unknown-linux-gnu
+```
 
 ```deox
 #[repr(C)]
@@ -43,7 +49,7 @@ target/client
 echo $?  # 42
 ```
 
-`--link` 可重复指定，按命令行顺序把文件传给 Clang。使用 `--cache-dir` 时仍可复用 Deox 目标文件，显式链接外部文件时每次重新链接。Rust 的依赖若需要其他系统库，也要提供相应链接输入。
+`--link` 可重复指定，按命令行顺序把文件传给主机 Clang 或目标 Zig CC。使用 `--cache-dir` 时仍可复用 Deox 目标文件，显式链接外部文件时每次重新链接。Rust 的依赖若需要其他系统库，也要提供相应链接输入。
 
 ## 表示与契约
 

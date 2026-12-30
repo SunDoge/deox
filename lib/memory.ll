@@ -1,4 +1,4 @@
-; Native x86-64 storage routines. Buffer layout is shared by Vec and String.
+; 64-bit storage routines. Buffer layout is shared by Vec and String.
 %dx.buffer = type { ptr, i64, i64, i64 }
 declare ptr @calloc(i64, i64)
 declare ptr @realloc(ptr, i64)
