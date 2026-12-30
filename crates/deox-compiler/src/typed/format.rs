@@ -25,7 +25,14 @@ impl Checker<'_> {
             .defs
             .get(name)
             .ok_or_else(|| span.error(format!("E1302 missing helper {name}")))?;
-        self.call(Name(name.into(), def.span), args, vec![], span, false, None)
+        self.call(
+            Name(name.into(), def.span),
+            args,
+            Default::default(),
+            span,
+            false,
+            None,
+        )
     }
     fn fmt_local(&mut self, stmts: &mut Statements, value: ExprT, mutable: bool) -> ExprT {
         let id = Local(self.locals.len());

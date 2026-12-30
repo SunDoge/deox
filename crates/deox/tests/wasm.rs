@@ -12,10 +12,13 @@ fn usize_limits_follow_target_from_parsing_through_ctfe() {
     let timer = &mut Timer::new(false);
     for (value, error) in [
         ("4294967296usize", "E0003"),
+        ("length::<4294967296>()", "E0003"),
         ("comptime { 0xffff_ffffusize + 1 }", "E0601"),
         ("comptime { 1usize << 32 }", "E0601"),
     ] {
-        let src = format!("fn main() -> i32 {{ let x: usize = {value}; 42 }}");
+        let src = format!(
+            "fn length<comptime N:usize>() -> usize {{ N }} fn main() -> i32 {{ let x: usize = {value}; 42 }}"
+        );
         Sources::load("test.dx", &src)
             .unwrap()
             .check(timer, false, false)

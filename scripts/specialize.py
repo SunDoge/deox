@@ -33,9 +33,9 @@ def benchmark(before, after):
                             "fn main()->i32{\n" + calls + "42\n}\n")
             measure(path, [before, after])
         path = Path(tmp) / "values.dx"
-        calls = "".join(f"add({i}, twice({i % 4}));\n" for i in range(400))
+        calls = "".join(f"add::<comptime {{ twice({i % 4}) }}>({i});\n" for i in range(400))
         path.write_text("comptime fn twice(n:i32)->i32{n*2}\n"
-                        "fn add(x:i32,comptime k:i32)->i32{x+k}\n"
+                        "fn add<comptime K:i32>(x:i32)->i32{x+K}\n"
                         "fn main()->i32{\n" + calls + "42\n}\n")
         measure(path, [after])
         run([after, "check", str(path), "--timings"], check=True)

@@ -60,7 +60,7 @@ fn view(state: &State, output: &mut [u8], snapshot: &[u8]) -> usize {
     ui.finish()
 }
 
-if comptime build::debug {
+comptime if build::debug {
     #[export]
     fn deox_ui(action: u32, previous: &[u8], out: &mut [u8]) -> usize {
         let mut state = initial();

@@ -25,8 +25,13 @@ pub struct Sig {
 #[derive(Clone)]
 pub enum Site {
     Closure(Ty),
-    Direct(Def, Vec<Ty>, Vec<ExprT>),
+    Direct(Def, Vec<Ty>, Vec<(usize, ExprT)>),
     Method(String, String, Ty),
+}
+#[derive(Default)]
+struct Explicit {
+    args: Vec<Ty>,
+    constants: Vec<(usize, ExprT)>,
 }
 struct Signature {
     span: Span,
@@ -432,17 +437,6 @@ struct Checker<'a> {
     scopes: Vec<HashMap<String, (Local, bool)>>,
 }
 
-impl ExprT {
-    fn coerce_literal(&mut self, ty: Ty) {
-        if ty == Ty::Usize
-            && let Kind::Lit(Value::Int(n)) = self.kind
-            && n >= 0
-        {
-            self.kind = Kind::Lit(Value::Usize(n as u64));
-            self.info = ty;
-        }
-    }
-}
 // At type declaration time only scalar operators and parameters are available.
 // Restrict the expression before checking it against the incomplete module.
 pub(crate) fn predicate(
@@ -844,15 +838,89 @@ impl<'a> Checker<'a> {
             info,
         })
     }
+    // A comptime block and a computed generic argument use the same evaluation
+    // boundary. Their locals must not escape into the runtime stack or frame.
+    fn comptime_operand(
+        &mut self,
+        expr: Expr<Name, Name, Height>,
+        hint: Option<Ty>,
+    ) -> Result<ExprT> {
+        let mark = self.locals.len();
+        let loops = std::mem::take(&mut self.loops);
+        let nested = std::mem::replace(&mut self.in_lambda, true);
+        let value = self.expected(expr, false, hint);
+        self.in_lambda = nested;
+        self.loops = loops;
+        self.locals.truncate(mark);
+        value
+    }
+
+    fn explicit(&mut self, name: &Name, raw: Vec<GenericArg>) -> Result<Explicit> {
+        if raw.is_empty() {
+            return Ok(Explicit::default());
+        }
+        let mut constants = vec![];
+        let args = raw
+            .into_iter()
+            .enumerate()
+            .map(|(index, arg)| {
+                if let GenericArg::Known(t) = arg {
+                    return Ok(t);
+                }
+                let hint = self
+                    .defs
+                    .get(&name.0)
+                    .and_then(|s| s.generics.get(index))
+                    .and_then(|g| g.value);
+                let (expr, ty) = match (arg, hint) {
+                    (GenericArg::Computed(expr), Some(ty)) => (expr, ty),
+                    (arg, hint) => {
+                        let hint = hint.or_else(|| {
+                            let owner = name.0.strip_prefix("record.").unwrap_or(&name.0);
+                            let id = self.types.record(owner.split("::").next()?)?;
+                            *self.types.record_params[id].get(index)?
+                        });
+                        return arg.immediate(hint, self.types.layout(), name.1);
+                    }
+                };
+                let value = self.comptime_operand(*expr, Some(ty))?;
+                self.types.expect(
+                    value.info,
+                    ty,
+                    value.span,
+                    "E0604 wrong comptime argument type",
+                )?;
+                match value.kind {
+                    Kind::Lit(v) => return Ok(Ty::Const(v)),
+                    // A forwarded parameter is already known symbolically. Keep
+                    // it in dependent result types even without an inference hint.
+                    Kind::Builtin(Builtin::Param(i), _) if i < self.env.len() => {
+                        return Ok(Ty::Param(i));
+                    }
+                    _ => {}
+                }
+                constants.push((index, value));
+                // This slot may acquire an independent constraint from argument or
+                // result inference. Compare it to the evaluated value at the site.
+                Ok(Ty::Never)
+            })
+            .collect::<Result<_>>()?;
+        Ok(Explicit { args, constants })
+    }
+
     fn call(
         &mut self,
         n: Name,
         out: Vec<ExprT>,
-        explicit: Vec<Ty>,
+        explicit: Explicit,
         span: Span,
         trailing: bool,
         hint: Option<Ty>,
     ) -> Result<ExprT> {
+        let Explicit {
+            args: explicit,
+            constants,
+        } = explicit;
         let mut out = out;
         let mut n = n;
         let coroutine_op = n.0 == "await"
@@ -975,42 +1043,18 @@ impl<'a> Checker<'a> {
             {
                 return Err(n.1.error("E0507 qualify function with its module"));
             }
-            let count = signature
-                .generics
-                .iter()
-                .take_while(|g| g.position.is_none())
-                .count();
-            let mut constants = vec![];
-            let implicit = signature.generics[..count]
-                .iter()
-                .filter(|g| g.inferred())
-                .count();
+            // Anonymous impl parameters are appended after all named parameters.
+            let count = signature.generics.len();
+            let implicit = signature.generics.iter().filter(|g| g.inferred()).count();
             let mut vars = bindings(count - implicit, explicit, n.1)?;
-            if implicit > 0 {
-                for (i, g) in signature.generics[..count].iter().enumerate() {
-                    if g.inferred() {
-                        vars.insert(i, None);
-                    }
-                }
+            vars.resize(count, None);
+            for (i, _) in &constants {
+                vars[*i] = None;
             }
-            for (v, g) in vars.iter_mut().zip(&signature.generics) {
+            for (v, g) in vars.iter().zip(&signature.generics) {
                 if let Some(t) = v {
                     t.check_kind(g.value, self.env, n.1)?;
                 }
-            }
-            for g in &signature.generics[count..] {
-                let pos = g.position.unwrap() - constants.len();
-                if pos >= out.len() {
-                    return Err(n.1.error("E0103 missing comptime argument"));
-                }
-                let mut arg = out.remove(pos);
-                let ty = g.value.unwrap();
-                arg.coerce_literal(ty);
-                if ty != arg.info {
-                    return Err(arg.span.error("E0604 wrong comptime argument type"));
-                }
-                vars.push(None);
-                constants.push(arg);
             }
             if out.len() != signature.params.len() {
                 return Err(n.1.error("E0103 argument count"));
@@ -1032,17 +1076,6 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
-            for (slot, arg) in vars[count..].iter_mut().zip(&constants) {
-                let known = match arg.kind {
-                    Kind::Lit(v) => Ty::Const(v),
-                    Kind::Builtin(Builtin::Param(i), _) if i < self.env.len() => Ty::Param(i),
-                    _ => Ty::Never,
-                };
-                if slot.is_some_and(|v| v != known) {
-                    return Err(arg.span.error("E0604 conflicting comptime argument"));
-                }
-                *slot = Some(known);
-            }
             if vars.iter().any(Option::is_none)
                 && let Some(t) = hint
             {
@@ -1053,7 +1086,7 @@ impl<'a> Checker<'a> {
             }
             // An impl Fn(T) -> U argument also constrains T and U.
             if implicit > 0 {
-                for (i, g) in signature.generics[..count].iter().enumerate() {
+                for (i, g) in signature.generics.iter().enumerate() {
                     if let Some(spec) = self.types.callable_params.get(&g.name.1.start)
                         && let Some(actual) = vars[i].and_then(|t| self.callable(t))
                     {
@@ -1070,6 +1103,9 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            for (i, _) in &constants {
+                vars[*i].get_or_insert(Ty::Never);
+            }
             let args = finish(vars, n.1)?;
             self.solver
                 .bounds(self.types, self.env, &signature.generics, &args)
@@ -1083,10 +1119,10 @@ impl<'a> Checker<'a> {
                 return Err(n.1.error("E0803 unresolved closure factory result"));
             }
             let ret = self.types.subst(signature.ret, &args);
-            if !constants.is_empty() && unresolved(self.types, ret) && signature.ret != Ty::Never {
-                return Err(n
-                    .1
-                    .error("E0604 dependent result requires literal comptime argument"));
+            if !constants.is_empty() && unresolved(self.types, ret) {
+                return Err(n.1.error(
+                    "E0604 dependent result requires a known comptime argument or a result type",
+                ));
             }
             if let Some(injection) = signature.site {
                 out.push(self.calls.argument(injection, &mut self.sites, n.1));
@@ -1470,20 +1506,11 @@ impl<'a> Checker<'a> {
                 (Kind::Builtin(Builtin::Fields(t), vec![body]), Ty::Unit)
             }
             Kind::Builtin(Builtin::Eval, args) => {
-                let mark = self.locals.len();
-                let value = self.expected(args.into_iter().next().unwrap(), false, hint)?;
+                let value = self.comptime_operand(args.into_iter().next().unwrap(), hint)?;
                 let info = Builtin::Eval
                     .result(&[value.info], self.types)
                     .map_err(|s| e.span.error(format!("E0301 Eval: {s}")))?;
-                let result = Ok(Expr {
-                    kind: Kind::Builtin(Builtin::Eval, vec![value]),
-                    span: e.span,
-                    info,
-                });
-                // Evaluation has its own frame. These bindings must never
-                // become runtime stack slots or coroutine captures.
-                self.locals.truncate(mark);
-                return result;
+                (Kind::Builtin(Builtin::Eval, vec![value]), info)
             }
             Kind::Builtin(op, args) => return self.builtin(op, args, e.span),
             Kind::Lambda(..) => return Err(e.span.error("E0801 unexpected lambda body")),
@@ -1491,7 +1518,7 @@ impl<'a> Checker<'a> {
                 let loops = std::mem::take(&mut self.loops);
                 let nested = std::mem::replace(&mut self.in_lambda, true);
                 self.scopes.push(HashMap::new());
-                let (body, t) = self.block(body)?;
+                let (body, t) = self.block_hint(body, hint)?;
                 self.loops = loops;
                 self.in_lambda = nested;
                 (Kind::Inline(body), t)
@@ -1524,10 +1551,11 @@ impl<'a> Checker<'a> {
                 {
                     return Err(n.1.error("E0801 trailing closure requires #[trailing]"));
                 }
-                let out = self.arguments(&n, args, &explicit, hint)?;
+                let explicit = self.explicit(&n, explicit)?;
+                let out = self.arguments(&n, args, &explicit.args, hint)?;
                 return self.call(n, out, explicit, e.span, true, hint);
             }
-            Kind::Call(mut n, args, mut explicit) => {
+            Kind::Call(mut n, args, explicit) => {
                 if n.0 == "caller_site" && !self.defs.contains_key(&n.0) {
                     let error = || {
                         n.1.error(
@@ -1553,23 +1581,24 @@ impl<'a> Checker<'a> {
                     n.0 = format!("record.{}", self.types.records[id].name.0);
                 }
                 self.resolve_associated(&mut n)?;
+                let mut explicit = self.explicit(&n, explicit)?;
                 let owner =
                     n.0.strip_prefix("record.")
                         .unwrap_or(&n.0)
                         .split("::")
                         .next()
                         .unwrap();
-                if explicit.is_empty()
+                if explicit.args.is_empty()
                     && let Some(t) = hint
                     && t.head().is_some()
                     && t.head() == self.types.record(owner)
                 {
-                    explicit = self.types.args(t)
+                    explicit.args = self.types.args(t)
                 }
-                if !explicit.is_empty()
+                if !explicit.args.is_empty()
                     && let Some(id) = self.types.record(owner)
                 {
-                    for (arg, kind) in explicit.iter_mut().zip(&self.types.record_params[id]) {
+                    for (arg, kind) in explicit.args.iter().zip(&self.types.record_params[id]) {
                         arg.check_kind(*kind, self.env, n.1)?;
                     }
                 }
@@ -1577,10 +1606,10 @@ impl<'a> Checker<'a> {
                     n.0.as_str(),
                     "size_of" | "same_type" | "is_copy" | "is_movable" | "align_of" | "field_count"
                 ) {
-                    for arg in &mut explicit {
+                    for arg in &explicit.args {
                         arg.check_kind(None, self.env, n.1)?;
                     }
-                    let (op, info) = match (n.0.as_str(), explicit.as_slice()) {
+                    let (op, info) = match (n.0.as_str(), explicit.args.as_slice()) {
                         ("is_copy", [t]) => (Builtin::Property(Property::Copy, *t), Ty::Bool),
                         ("is_movable", [t]) => (Builtin::Property(Property::Move, *t), Ty::Bool),
                         ("align_of", [t]) => (Builtin::Property(Property::Align, *t), Ty::I32),
@@ -1611,7 +1640,7 @@ impl<'a> Checker<'a> {
                         .position(|f| f.0.0 == case)
                         .ok_or_else(|| n.1.error("E0501 unknown variant"))?;
                     let payload = record.fields[index].1;
-                    let mut vars = bindings(record.arity, explicit, n.1)?;
+                    let mut vars = bindings(record.arity, explicit.args, n.1)?;
                     if args.len() != usize::from(payload != Ty::Unit) {
                         return Err(n.1.error("E0501 wrong variant arity"));
                     }
@@ -1644,12 +1673,12 @@ impl<'a> Checker<'a> {
                     });
                 }
 
-                if !explicit.is_empty() && Builtin::named(&n.0, self.types).is_some() {
+                if !explicit.args.is_empty() && Builtin::named(&n.0, self.types).is_some() {
                     return Err(n.1.error("E0401 unexpected type arguments"));
                 }
                 if matches!(n.0.as_str(), ".len" | "len") && args.len() == 1 {
                     let mut out = if n.0 == ".len" {
-                        self.arguments(&n, args, &explicit, hint)?
+                        self.arguments(&n, args, &explicit.args, hint)?
                     } else {
                         vec![self.project(args.into_iter().next().unwrap(), true)?]
                     };
@@ -1668,11 +1697,11 @@ impl<'a> Checker<'a> {
                     }
                     return self.call(n, out, explicit, e.span, false, hint);
                 }
-                if let Some(op) = crate::ffi::Pointer::named(&n.0, &explicit, n.1)? {
+                if let Some(op) = crate::ffi::Pointer::named(&n.0, &explicit.args, n.1)? {
                     return self.builtin(Builtin::Pointer(op), args, e.span);
                 }
                 if let Some(op) = crate::math::Math::named(&n.0) {
-                    if !explicit.is_empty() {
+                    if !explicit.args.is_empty() {
                         return Err(n.1.error("E0401 unexpected type arguments"));
                     }
                     let values = args
@@ -1709,10 +1738,10 @@ impl<'a> Checker<'a> {
                     for a in args {
                         values.push(self.expr(a)?)
                     }
-                    for arg in &mut explicit {
+                    for arg in &explicit.args {
                         arg.check_kind(None, self.env, n.1)?;
                     }
-                    return self.types.heap_expr(op, explicit, values, e.span);
+                    return self.types.heap_expr(op, explicit.args, values, e.span);
                 }
                 let named = n.0.strip_prefix("record.");
                 if let Some(id) = self.types.record(named.unwrap_or(&n.0)) {
@@ -1728,7 +1757,7 @@ impl<'a> Checker<'a> {
                     }
                     let mut seen = vec![false; fields.len()];
                     let mut values = vec![];
-                    let mut vars = bindings(self.types.records[id].arity, explicit, n.1)?;
+                    let mut vars = bindings(self.types.records[id].arity, explicit.args, n.1)?;
                     let mut diverged = false;
                     for (index, arg) in args.into_iter().enumerate() {
                         let (i, arg) = if named.is_some() {
@@ -1776,7 +1805,7 @@ impl<'a> Checker<'a> {
                     };
                     (Kind::Trace(Box::new(a)), ty)
                 } else {
-                    let out = self.arguments(&n, args, &explicit, hint)?;
+                    let out = self.arguments(&n, args, &explicit.args, hint)?;
                     return self.call(n, out, explicit, e.span, false, hint);
                 }
             }
@@ -2087,7 +2116,7 @@ impl Checker<'_> {
                         .filter(|(_, g)| !g.inferred())
                         .zip(explicit)
                     {
-                        *slot = Some(*t)
+                        *slot = (*t != Ty::Never).then_some(*t)
                     }
                     if let Some(t) = hint
                         && !vars.is_empty()
@@ -2098,14 +2127,7 @@ impl Checker<'_> {
                         }
                     }
                 }
-                let pos = i - s
-                    .generics
-                    .iter()
-                    .filter(|g| g.position.is_some_and(|p| p < i))
-                    .count();
-                if let Some(g) = s.generics.iter().find(|g| g.position == Some(i)) {
-                    expected = g.value
-                } else if let Some(&t) = s.params.get(pos) {
+                if let Some(&t) = s.params.get(i) {
                     pattern = Some(t);
                     expected = self.known(t, &vars)
                 }

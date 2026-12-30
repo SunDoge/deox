@@ -42,7 +42,7 @@ pixi run target/debug/deox test lib/collections.dx --cache-dir target/test-cache
 - 测试是无参数、无泛型的同步函数，返回 `()`。测试文件可以没有 main。入口文件和通过 `app` 导入的本包模块参与测试，不运行外部包中的测试。
 - `deox test` 编译一个原生可执行文件，每个测试在独立子进程中运行。断言失败打印源码位置，进程异常退出也记为失败，其他测试继续运行。有失败或没有匹配项时命令返回非零状态。
 - `--list` 只列出测试。`--filter` 按 `路径::函数名` 子串筛选执行项，编译时仍检查整套测试。可用 `--link` 链接本地库。启用运行时检查时跳过缓存。测试程序使用 libc 的 atoi、puts 和 exit，请勿在测试构建中重复声明这些符号。
-- 普通 build 和 check 排除测试函数。测试专用的导入与辅助函数可以放在 `if comptime build::test { ... }` 中。`--profile release` 切换编译期配置，测试仍以原生 -O0 运行。见[完整示例](examples/unit_tests.dx)。
+- 普通 build 和 check 排除测试函数。测试专用的导入与辅助函数可以放在 `comptime if build::test { ... }` 中。`--profile release` 切换编译期配置，测试仍以原生 -O0 运行。见[完整示例](examples/unit_tests.dx)。
 
 ## Zig CC 交叉编译
 
@@ -199,7 +199,7 @@ fn main() -> i32 {
 }
 ```
 
-使用 `import std::core;` 后，通过 `core::unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build::debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
+使用 `import std::core;` 后，通过 `core::unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `comptime if build::debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
 
 模块、关联函数和枚举变体统一使用 `::`，字段和实例方法使用 `.`。例如 `mem::Vec::<i32>::new()` 和 `values.push(42)`。详见[路径和实例](spec/syntax.md)。
 
@@ -216,18 +216,18 @@ target/tokens
 
 ## 编译期求值
 
-[基础示例](examples/comptime.dx) 展示 `comptime fn`、`comptime(expr)`、`comptime if` 和编译期断言。`comptime { ... }` 允许局部绑定和循环，结果可以是 i32、usize、bool 或 ()。
+泛型负责类型抽象与约束。`comptime` 处理常见的宏任务，如编译期断言、分支裁剪和[按字段展开代码](spec/comptime.md#泛型和编译期展开)。`comptime fn` 允许函数在编译期执行，普通调用仍可传运行时参数。`comptime { ... }` 强制在编译期求值，`comptime if` 选择分支，`comptime for` 展开字段遍历。见[基础示例](examples/comptime.dx)。
 
-[混合特化示例](examples/specialize.dx) 演示数组长度推导、类型函数和字段反射。普通泛型与编译期值共用实例缓存。下面两次调用只生成一个 `adjust` 实例，运行时只传入 `x`。
+普通函数在尖括号里声明类型和常量参数，圆括号只接收运行时参数。[混合特化示例](examples/specialize.dx) 演示数组长度推导、类型函数和字段反射。下面两次调用中 `DELTA` 都是 2，只生成一个 `adjust` 实例，运行时只传入 `x`。
 
 ```deox
-fn adjust<T>(x: i32, comptime delta: i32) -> i32 {
-    comptime if is_copy::<T>() { x + delta } else { x }
+fn adjust<T, comptime DELTA: i32>(x: i32) -> i32 {
+    comptime if is_copy::<T>() { x + DELTA } else { x }
 }
 
 fn main() -> i32 {
-    assert(adjust::<i32>(0, 1 + 1) == 2);
-    adjust::<i32>(40, 2)
+    assert(adjust::<i32, comptime { 1 + 1 }>(0) == 2);
+    adjust::<i32, 2>(40)
 }
 ```
 

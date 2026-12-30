@@ -8,23 +8,23 @@ fn ir(src: &str, debug: bool) -> Result<String, String> {
 #[test]
 fn inactive_files_are_never_opened_and_branches_are_expressions() {
     let src = r#"
-    if comptime build::debug {import app::absent;}
+    comptime if build::debug {import app::absent;}
     comptime if build::release {fn value()->i32{42}} else {fn value()->i32{missing()}}
     fn main()->i32 {
-        if comptime build::debug {absent::missing()}
-        let x=if comptime build::release {value()} else {unknown()};
+        comptime if build::debug {absent::missing()}
+        let x=comptime if build::release {value()} else {unknown()};
         x
     }"#;
     assert!(ir(src, true).unwrap_err().contains("absent.dx"));
     let code = ir(src, false).unwrap();
     assert!(code.contains("ret i32 42"));
     assert!(!code.contains("br i1"));
-    assert!(ir("fn main()->i32 { if comptime build::debug {if comptime build::release {bad()} else {42}} else {bad()} }",true).is_ok());
+    assert!(ir("fn main()->i32 { comptime if build::debug {comptime if build::release {bad()} else {42}} else {bad()} }",true).is_ok());
 }
 
 #[test]
 fn missing_semicolon_points_past_both_profile_branches() {
-    let stmt = "    let n = if comptime build::debug { 42 } else { 0 }";
+    let stmt = "    let n = comptime if build::debug { 42 } else { 0 }";
     let src = format!("fn main()->i32 {{\n{stmt}\n    n\n}}");
     let expected = format!("test.dx:2:{}: E0002 expected ';'", stmt.len() + 1);
     for debug in [false, true] {
@@ -112,7 +112,7 @@ fn declarations_are_checked_and_dead_bodies_do_not_lower() {
 
 #[test]
 fn profile_is_part_of_the_source_cache_key() {
-    let src = "fn main()->i32{if comptime build::debug {41} else {42}}";
+    let src = "fn main()->i32{comptime if build::debug {41} else {42}}";
     let dir = std::env::temp_dir().join(format!("dx-profile-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let input = dir.join("state.dx");
@@ -219,7 +219,7 @@ size_t load_bytes(unsigned char *p,size_t n){return fread(p,1,n,stdin);}"#,
         Some(42)
     );
     fs::remove_dir_all(dir).unwrap();
-    let code=ir("#[persist] struct State{x:i32} fn main()->i32{let state=State(42); if comptime build::debug {state.save();};state.x}",false).unwrap();
+    let code=ir("#[persist] struct State{x:i32} fn main()->i32{let state=State(42); comptime if build::debug {state.save();};state.x}",false).unwrap();
     for name in ["@dx_", "@text.", "@malloc", "save", "restore"] {
         assert!(!code.contains(name), "{code}");
     }

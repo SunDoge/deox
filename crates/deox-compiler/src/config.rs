@@ -44,10 +44,7 @@ pub fn select(
         }
         let mut token = tokens[i];
         let text = |n: usize| tokens.get(n).map_or("", |t| t.text);
-        let conditional = matches!(
-            (text(i), text(i + 1)),
-            ("if", "comptime") | ("comptime", "if")
-        );
+        let conditional = text(i) == "comptime" && text(i + 1) == "if";
         let start = if conditional { i + 2 } else { i };
         if text(start) == "build"
             && text(start + 1) == "::"

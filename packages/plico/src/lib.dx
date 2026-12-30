@@ -23,7 +23,7 @@ impl WidgetKey for i64 {
     }
 }
 
-// Keep the identity policy here. Only the static part runs at comptime.
+// Keep the identity policy here. Only the static part runs at compile time.
 // A scope distinguishes different uses of a component and keyed list items.
 fn combine(parent: u64, child: u64) -> u64 {
     let word = (parent ^ child) * 0x9e37_79b1_85eb_ca87u64;
@@ -195,7 +195,7 @@ fn nested_layout_and_action_bytes() {
     assert(bytes[23] == 4 && bytes[26] == 1 && bytes[29] == 43 && bytes[30] == 0);
 }
 
-if comptime build::test {
+comptime if build::test {
     struct RowId { project: u32, row: u32 }
     impl WidgetKey for RowId {
         fn widget_key(&self) -> u64 {

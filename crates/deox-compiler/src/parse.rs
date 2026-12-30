@@ -42,6 +42,11 @@ pub fn parse(
     let mut depth = 0usize;
     for (idx, w) in tokens.windows(2).enumerate() {
         match w[0].text {
+            "if" if w[1].text == "comptime" => {
+                return Err(w[1].span.error(
+                    "E0601 use 'comptime if' for a compile-time branch or bind the comptime value before 'if'",
+                ));
+            }
             "{" => depth += 1,
             "}" => depth = depth.saturating_sub(1),
             _ => {}
@@ -268,7 +273,6 @@ pub fn parse(
                 name: Name("Self".into(), name.1),
                 bounds: vec![],
                 value: None,
-                position: None,
             });
             let mut methods = std::collections::BTreeMap::new();
             while !p.eat("}") {
@@ -549,10 +553,14 @@ impl<'a> Parser<'a> {
 
     fn name(&mut self) -> Result<Name> {
         let t = self.cur();
-        if t.text.rsplit('$').next() == Some("await") {
-            return Err(t
-                .span
-                .error("E0701 'await' is a postfix operator, use task.await"));
+        match t.text.rsplit('$').next() {
+            Some("comptime") => return Err(t.span.error("E0002 'comptime' is a reserved keyword")),
+            Some("await") => {
+                return Err(t
+                    .span
+                    .error("E0701 'await' is a postfix operator, use task.await"));
+            }
+            _ => {}
         }
         if !t
             .text
@@ -604,10 +612,13 @@ impl<'a> Parser<'a> {
                 let mut value = None;
                 if ct {
                     self.need(":")?;
-                    if !self.eat("type") {
-                        value = Some(scalar(self.cur())?);
-                        self.pos += 1;
+                    if self.at("type") {
+                        return Err(n.1.error(
+                            "E0604 declare a type parameter as T, without 'comptime' or ': type'",
+                        ));
                     }
+                    value = Some(scalar(self.cur())?);
+                    self.pos += 1;
                 } else if bounds && self.eat(":") {
                     constraints = self.bounds()?;
                 }
@@ -615,7 +626,6 @@ impl<'a> Parser<'a> {
                     name: n,
                     bounds: constraints,
                     value,
-                    position: None,
                 });
                 if self.eat(">") {
                     break;
@@ -632,40 +642,31 @@ impl<'a> Parser<'a> {
         }
         Ok(bounds)
     }
-    fn argument(&mut self, d: usize) -> Result<Ty> {
+    fn argument(&mut self, d: usize) -> Result<GenericArg> {
         let t = self.cur();
         let arg = if self.eat("true") || self.eat("false") {
             Ty::Const(Value::Bool(t.text == "true"))
         } else if self.at("-") || t.text.starts_with(|c: char| c.is_ascii_digit()) {
             let neg = self.eat("-");
             let tok = self.cur();
-            let err = || tok.span.error("E0003 invalid scalar constant or overflow");
             if !tok.text.starts_with(|c: char| c.is_ascii_digit()) {
-                return Err(err());
+                return Err(tok.span.error("E0003 expected numeric literal"));
             }
             self.pos += 1;
-            let value = if let Some(kind) = decimal(tok)? {
-                let v = match kind {
-                    Kind::Lit(v) => v,
-                    Kind::Builtin(Builtin::Decimal(d, _), _) => Value::F64(d),
-                    _ => unreachable!(),
-                };
-                if neg { v.negate().unwrap() } else { v }
-            } else {
-                let (v, ty) = number(tok)?;
-                let ty = ty.unwrap_or(Ty::I32);
-                if neg {
-                    if !ty.signed() {
-                        return Err(err());
-                    }
-                    Value::I64(i64::try_from(-(v as i128)).map_err(|_| err())?)
-                } else {
-                    Value::Wide(v)
+            match decimal(tok)? {
+                Some(Kind::Lit(v)) => Ty::Const(if neg { v.negate().unwrap() } else { v }),
+                Some(Kind::Builtin(Builtin::Decimal(d, f), _)) => {
+                    return Ok(GenericArg::Decimal(
+                        d | (neg as u64) << 63,
+                        f | (neg as u32) << 31,
+                    ));
                 }
-                .cast(ty, self.types.layout())
-                .ok_or_else(err)?
-            };
-            Ty::Const(value)
+                Some(_) => unreachable!(),
+                None => {
+                    let (n, suffix) = number(tok)?;
+                    return Ok(GenericArg::Integer(n, neg, suffix));
+                }
+            }
         } else if let Some(i) = self
             .generics
             .iter()
@@ -676,14 +677,16 @@ impl<'a> Parser<'a> {
         } else {
             self.nested_ty(d + 1)?
         };
-        Ok(arg)
+        Ok(GenericArg::Known(arg))
     }
-    fn arguments(&mut self, d: usize) -> Result<Vec<Ty>> {
+    fn angle_list<T>(
+        &mut self,
+        mut argument: impl FnMut(&mut Self, usize) -> Result<T>,
+    ) -> Result<Vec<T>> {
         self.need("<")?;
         let mut args = vec![];
         loop {
-            let arg = self.argument(d)?;
-            args.push(arg);
+            args.push(argument(self, args.len())?);
             if self.eat(">") {
                 return Ok(args);
             }
@@ -816,8 +819,12 @@ impl<'a> Parser<'a> {
             .position(|n| *n == self.cur().text && !n.is_empty())
         {
             self.pos += 1;
-            let mut args = if self.at("<") {
-                self.arguments(d)?
+            let args = if self.at("<") {
+                self.angle_list(|p, index| {
+                    let hint = p.types.record_params[i].get(index).copied().flatten();
+                    let span = p.cur().span;
+                    p.argument(d)?.immediate(hint, p.types.layout(), span)
+                })?
             } else {
                 vec![]
             };
@@ -825,7 +832,7 @@ impl<'a> Parser<'a> {
             if args.len() != kinds.len() {
                 return Err(tok.span.error("E0401 incorrect number of type arguments"));
             }
-            for (arg, kind) in args.iter_mut().zip(kinds) {
+            for (arg, kind) in args.iter().zip(kinds) {
                 arg.check_kind(*kind, &self.generics, tok.span)?;
             }
             Ok(self.types.app(i, args))
@@ -857,43 +864,11 @@ impl<'a> Parser<'a> {
         free_function: Option<Span>,
     ) -> Result<(Vec<(Name, Ty)>, Ty)> {
         let mut first = true;
-        let mut position = 0;
         let params = self.list(|p| {
-            let index = position;
-            position += 1;
-            if p.eat("comptime") {
-                let name = p.name()?;
-                if free_function.is_none() || p.generics.iter().any(|g| g.name.0 == name.0) {
-                    return Err(name
-                        .1
-                        .error("E0604 invalid or duplicate comptime parameter"));
-                }
-                p.need(":")?;
-                if p.eat("type") {
-                    if p.generics.iter().any(|g| g.position.is_some()) {
-                        return Err(name
-                            .1
-                            .error("E0604 declare type parameters before positional values"));
-                    }
-                    // Type parameters have the same call syntax and inference as <T>.
-                    position -= 1;
-                    p.generics.push(Generic {
-                        name,
-                        bounds: vec![],
-                        value: None,
-                        position: None,
-                    });
-                    return Ok(None);
-                }
-                let value = Some(scalar(p.cur())?);
-                p.pos += 1;
-                p.generics.push(Generic {
-                    name,
-                    bounds: vec![],
-                    value,
-                    position: Some(index),
-                });
-                return Ok(None);
+            if p.at("comptime") {
+                return Err(p.cur().span.error(
+                    "E0604 use the generic list for types and comptime values, e.g. <T, comptime N: usize>",
+                ));
             }
             let borrow = owner.is_some() && first && !hook && p.eat("&");
             let mutable = borrow && p.eat("mut");
@@ -904,22 +879,17 @@ impl<'a> Parser<'a> {
                     return Err(n.1.error("E0203 expected self"));
                 }
                 let t = id;
-                return Ok(Some((
+                return Ok((
                     n,
                     if borrow {
                         Ty::Ref(p.types.intern(t), mutable)
                     } else {
                         t
                     },
-                )));
+                ));
             }
             p.need(":")?;
             if (inherent || free_function.is_some()) && p.eat("impl") {
-                if p.generics.iter().any(|g| g.position.is_some()) {
-                    return Err(n
-                        .1
-                        .error("E0803 put impl parameters before comptime values"));
-                }
                 // Each argument-position impl Trait introduces a fresh,
                 // inferred type parameter. Closures also carry a signature.
                 let bounds = if p.at("Fn") || p.at("FnMut") {
@@ -934,18 +904,16 @@ impl<'a> Parser<'a> {
                     name: Name(format!("$impl{}", n.1.start), n.1),
                     bounds,
                     value: None,
-                    position: None,
                 });
-                return Ok(Some((n, ty)));
+                return Ok((n, ty));
             }
             if p.at("fn") {
                 return Err(n
                     .1
                     .error("E0801 use impl Fn or impl FnMut for a closure parameter"));
             }
-            Ok(Some((n, p.ty()?)))
+            Ok((n, p.ty()?))
         })?;
-        let params: Vec<_> = params.into_iter().flatten().collect();
         if owner.is_some() && params.is_empty() {
             return Err(self.cur().span.error("E0203 expected self"));
         }
@@ -1199,6 +1167,22 @@ impl<'a> Parser<'a> {
         self.expr_mode(min, d, ExprMode::Value)
     }
 
+    fn comptime_block(&mut self, d: usize) -> Result<Box<Ast>> {
+        let start = self.cur().span;
+        self.need("comptime")?;
+        let mut body = self.block(d + 1)?;
+        // Reuse the tail's allocation. A single expression has no block
+        // locals or statements for the evaluator to visit.
+        if body.stmts.is_empty()
+            && let Some(tail) = body.tail.take()
+        {
+            return Ok(tail);
+        }
+        let span = start.to(body.end);
+        let h = 1 + block_height(&body);
+        Ok(Box::new(node(Kind::Inline(body), span, h)))
+    }
+
     // An expression ending with a brace is not necessarily a block statement.
     // In particular a record, a closure value, and a call taking an ordinary
     // closure argument still require a separator.
@@ -1269,36 +1253,13 @@ impl<'a> Parser<'a> {
                 }],
             )
         } else if self.at("comptime") && self.tokens[self.pos + 1].text == "{" {
-            self.pos += 1;
-            let body = self.block(d + 1)?;
-            height += block_height(&body);
-            Kind::Builtin(
-                Builtin::Eval,
-                vec![Expr {
-                    span: t.span.to(body.end),
-                    info: height,
-                    kind: Kind::Inline(body),
-                }],
-            )
-        } else if self.eat("comptime") {
-            let is_if = self.at("if");
-            let mut e = self.expr_mode(11, d + 1, mode)?;
-            height += e.info;
-            if is_if {
-                if let Kind::If(c, _, _) = &mut e.kind {
-                    let placeholder = Expr {
-                        kind: Kind::Lit(Value::Bool(false)),
-                        span: c.span,
-                        info: 1,
-                    };
-                    let cond = std::mem::replace(c, Box::new(placeholder));
-                    c.info = cond.info + 1;
-                    c.kind = Kind::Builtin(Builtin::Eval, vec![*cond]);
-                }
-                e.kind
-            } else {
-                Kind::Builtin(Builtin::Eval, vec![e])
-            }
+            let block = self.comptime_block(d)?;
+            height += block.info;
+            Kind::Builtin(Builtin::Eval, vec![*block])
+        } else if self.at("comptime") && self.tokens[self.pos + 1].text != "if" {
+            return Err(t
+                .span
+                .error("E0601 expected 'comptime { ... }', 'comptime if' or 'comptime for'"));
         } else if self.at("try") && matches!(self.tokens[self.pos + 1].text, "{" | "::") {
             self.pos += 1;
             let hint = if self.eat("::") {
@@ -1411,8 +1372,15 @@ impl<'a> Parser<'a> {
             let (_, v) = self.pattern_test(d, false)?;
             height = v.info;
             v.kind
-        } else if self.eat("if") {
-            let cond = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
+        } else if self.at("if") || self.at("comptime") {
+            let constant = self.eat("comptime");
+            self.need("if")?;
+            let mut cond = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
+            if constant {
+                let span = cond.span;
+                let h = cond.info + 1;
+                cond = node(Kind::Builtin(Builtin::Eval, vec![cond]), span, h);
+            }
             let yes = self.block(d + 1)?;
             let no = if self.eat("else") {
                 self.block(d + 1)?
@@ -1503,7 +1471,15 @@ impl<'a> Parser<'a> {
             let mut explicit = vec![];
             if self.eat("::") {
                 if self.at("<") {
-                    explicit = self.arguments(0)?;
+                    explicit = self.angle_list(|p, _| {
+                        if p.at("comptime") {
+                            let expr = p.comptime_block(d)?;
+                            height = height.max(1 + expr.info);
+                            Ok(GenericArg::Computed(expr))
+                        } else {
+                            p.argument(0)
+                        }
+                    })?;
                     if self.eat("::") {
                         let member = self.name()?;
                         n.0 = format!("{}::{}", n.0, member.0);

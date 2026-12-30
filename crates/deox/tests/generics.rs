@@ -310,8 +310,8 @@ fn numeric_bounds_share_specialization_and_ctfe() {
         comptime fn half<T:Float>(x:T)->T{x*0.5}
         fn literal<T:Number>()->T{256}
         fn main()->i32{
-            assert(comptime(half(1f32))==0.5);
-            assert(comptime(math::clamp(42,0,12))==12);
+            assert(comptime { half(1f32) }==0.5);
+            assert(comptime { math::clamp(42,0,12) }==12);
             i32(twice(21u32))
         }"#;
     let compile = |text: &str| {

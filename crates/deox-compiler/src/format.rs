@@ -140,7 +140,7 @@ pub(crate) fn expand(
     forwards: &Forwards,
     n: Name,
     args: Vec<Ast>,
-    explicit: Vec<Ty>,
+    explicit: Vec<GenericArg>,
 ) -> Result<Kind<Name, Name, Height>> {
     let Some(sink) = forwards.named(&n.0) else {
         return Ok(Kind::Call(n, args, explicit));

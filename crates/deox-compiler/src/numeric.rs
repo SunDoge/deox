@@ -1,8 +1,49 @@
 //! Target-aware scalar rules shared by type checking, CTFE and MIR folding.
 use crate::{
-    syntax::{Generic, Op, Ty, Types, Value},
+    syntax::{Generic, GenericArg, Op, Result, Span, Ty, Types, Value},
     target::TargetLayout,
 };
+
+impl GenericArg {
+    pub(crate) fn immediate(
+        self,
+        hint: Option<Ty>,
+        layout: TargetLayout,
+        span: Span,
+    ) -> Result<Ty> {
+        let overflow = || span.error("E0003 invalid scalar constant or overflow");
+        let value = match self {
+            Self::Known(t) => return Ok(t),
+            Self::Integer(n, negative, suffix) => {
+                let ty = suffix.or(hint.filter(|t| t.numeric())).unwrap_or(Ty::I32);
+                if negative && ty.float() {
+                    Value::Wide(n).cast(ty, layout).and_then(Value::negate)
+                } else if negative && ty.signed() {
+                    let v = i64::try_from(-(n as i128)).map_err(|_| overflow())?;
+                    Value::I64(v).cast(ty, layout)
+                } else if negative {
+                    None
+                } else {
+                    Value::Wide(n).cast(ty, layout)
+                }
+                .ok_or_else(overflow)?
+            }
+            Self::Decimal(_, f) if hint == Some(Ty::F32) => {
+                if !f32::from_bits(f).is_finite() {
+                    return Err(span.error("E0003 f32 literal out of range"));
+                }
+                Value::F32(f)
+            }
+            Self::Decimal(d, _) => Value::F64(d),
+            Self::Computed(expr) => {
+                return Err(expr
+                    .span
+                    .error("E0604 comptime block requires a function comptime parameter"));
+            }
+        };
+        Ok(Ty::Const(value))
+    }
+}
 
 impl Ty {
     pub(crate) fn number_type(name: &str) -> Option<Self> {

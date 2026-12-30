@@ -5,17 +5,17 @@
 `build::debug` 和 `build::release` 是互斥的编译期布尔值。默认 `check` 和 `build -O0` 使用 debug，`-O2`、`-Os`、`-Oz` 使用 release。可通过 `--profile debug` 或 `--profile release` 独立选择配置。生成绑定和二进制时请使用同一配置。
 
 ```deox
-if comptime build::debug {
+comptime if build::debug {
     import app::inspector;
 }
 
 fn main() -> i32 {
-    if comptime build::debug { inspector::inspect() }
+    comptime if build::debug { inspector::inspect() }
     42
 }
 ```
 
-顶层和函数体均可使用上面的条件，也接受 `comptime if build::debug`。预选只识别直接的配置条件。未选中的代码仍需能分词、花括号配对，不读取其中的模块，也不解析或检查相应函数体。普通的 `comptime if` 仍遵循原有泛型规则。配置参与缓存键。
+顶层和函数体都使用 `comptime if build::debug`、`comptime if build::release` 或 `comptime if build::test`。预选只识别这些直接的配置条件。未选中的代码仍需能分词、花括号配对，不读取其中的模块，也不解析或检查相应函数体。其他 `comptime if` 在定义处检查两个分支，特化时只展开选中的分支。配置参与缓存键。
 
 ```sh
 pixi run target/debug/deox check examples/restart.dx --all

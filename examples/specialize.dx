@@ -11,9 +11,9 @@ fn first<T: Copy, comptime N: usize>(buffer: Buffer<T, N>) -> T {
     buffer.data[0]
 }
 
-fn adjust<T>(value: i32, comptime delta: i32) -> i32 {
+fn adjust<T, comptime DELTA: i32>(value: i32) -> i32 {
     comptime if is_copy::<T>() {
-        value + delta
+        value + DELTA
     } else {
         value
     }
@@ -29,6 +29,6 @@ fn main() -> i32 {
         assert(field.name.len() == 4);
         assert(field.size == 8);
     }
-    assert(adjust::<i32>(0, twice(1)) == 2);
-    adjust::<i32>(first(items), 2)
+    assert(adjust::<i32, comptime { twice(1) }>(0) == 2);
+    adjust::<i32, 2>(first(items))
 }

@@ -5,7 +5,7 @@ fn increments() {
     assert(step(41)==42);
 }
 
-if comptime build::test {
+comptime if build::test {
     import std::core;
     import std::collections as c;
 

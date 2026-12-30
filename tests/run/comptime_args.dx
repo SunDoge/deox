@@ -1,0 +1,47 @@
+comptime fn next(n: usize) -> usize { n + 1 }
+
+fn limits<comptime LOW: i64, comptime HIGH: u32>() -> bool {
+    LOW == -9223372036854775808 && HIGH == 0xffff_ffff
+}
+
+struct Layout { tag: u8, count: i32, wide: u64 }
+
+fn check_field<comptime INDEX: i32, comptime SIZE: i32>(expected: [i32; 3]) {
+    assert(expected[usize(INDEX)] == SIZE);
+}
+
+fn check_layout<T>(expected: [i32; 3]) {
+    comptime for field in fields(T) {
+        check_field::<comptime { field.index }, comptime { field.size }>(expected);
+    }
+}
+
+fn first<T: Copy, comptime N: usize>(xs: [T; N]) -> T {
+    xs[0]
+}
+
+fn forward<comptime N: usize>(xs: [i32; N]) -> i32 {
+    first::<i32, comptime { N }>(xs)
+}
+
+comptime fn adjust<comptime ADD: i32, T, comptime SUB: i32>(x: i32) -> i32 {
+    x + ADD - SUB + size_of::<T>()
+}
+
+#[trailing]
+fn apply<comptime N: i32>(f: impl Fn(i32) -> i32) -> i32 {
+    f(N)
+}
+
+fn main() -> i32 {
+    let answer = first([42, 0]);
+    check_layout::<Layout>([1, 4, 8]);
+    assert(limits::<-9223372036854775808, 0xffff_ffff>());
+    assert(first::<i32, 2>([42, 1]) == answer);
+    assert(first::<i32, comptime { 1 + 1 }>([42, 2]) == answer);
+    assert(first::<i32, comptime { next(1) }>([42, 3]) == answer);
+    assert(forward([42, 4]) == answer);
+    assert(adjust::<comptime { 2 * 3 }, i32, comptime { 3 + 1 }>(36) == answer);
+    assert(comptime { adjust::<comptime { 2 + 4 }, i32, 4>(36) } == answer);
+    apply::<comptime { 21 * 2 }>() [] |n| { n }
+}

@@ -167,7 +167,7 @@ fn scoped_components_dispatch_by_trait_and_restore_after_early_exit() {
         #[caller_site]
         comptime fn id()->u64 { caller_site() }
         fn main()->i32 {
-            assert(comptime(id())!=comptime(id()));
+            assert(comptime { id() }!=comptime { id() });
             let mut ctx=Context(7,0,0);
             propagate(&mut ctx);
             assert(ctx.active==7 && ctx.restored==2);

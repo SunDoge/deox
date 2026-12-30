@@ -431,6 +431,17 @@ pub struct Expr<L, D, T> {
 }
 
 #[derive(Clone)]
+pub enum GenericArg {
+    Known(Ty),
+    // Preserve the magnitude (including signed MIN) and both decimal
+    // precisions until the corresponding parameter type is known.
+    Integer(u64, bool, Option<Ty>),
+    Decimal(u64, u32),
+    // This stays in the caller's scope until the relevant instance is selected.
+    Computed(Box<Expr<Name, Name, Height>>),
+}
+
+#[derive(Clone)]
 pub enum Kind<L, D, T> {
     Try(Block<L, D, T>, Option<Ty>),
     // Whether the propagation target is the function instead of a local try.
@@ -444,7 +455,7 @@ pub enum Kind<L, D, T> {
     Trace(Box<Expr<L, D, T>>),
     Lit(Value),
     Read(L),
-    Call(D, Vec<Expr<L, D, T>>, Vec<Ty>),
+    Call(D, Vec<Expr<L, D, T>>, Vec<GenericArg>),
     Binary(Op, Box<Expr<L, D, T>>, Box<Expr<L, D, T>>),
     If(Box<Expr<L, D, T>>, Block<L, D, T>, Block<L, D, T>),
 }
@@ -531,15 +542,8 @@ impl Ty {
         matches!(self, Ty::Ptr(..) | Ty::CFunction(_))
     }
 
-    pub fn check_kind(&mut self, expected: Option<Ty>, env: &Generics, span: Span) -> Result<()> {
-        if let (Some(to), Ty::Const(Value::Int(n))) = (expected, *self)
-            && to.numeric()
-            && let Some(v) = Value::Int(n).cast(to, crate::target::HOST.layout())
-        {
-            // A nonnegative i32 always fits both supported usize widths.
-            *self = Ty::Const(v);
-        }
-        let actual = match *self {
+    pub fn check_kind(self, expected: Option<Ty>, env: &Generics, span: Span) -> Result<()> {
+        let actual = match self {
             Ty::Const(v) => Some(v.ty()),
             Ty::Param(i) => env.get(i).and_then(|g| g.value),
             _ => None,
@@ -587,8 +591,6 @@ pub struct Generic {
     pub name: Name,
     pub bounds: Vec<Name>,
     pub value: Option<Ty>,
-    // Position in the source call for a parameter written inside parentheses.
-    pub position: Option<usize>,
 }
 pub type Generics = Vec<Generic>;
 impl Generic {

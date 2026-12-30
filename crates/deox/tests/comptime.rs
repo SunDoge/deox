@@ -39,21 +39,21 @@ fn bounded_and_pure() {
     for (src, code) in [
         ("#[false] fn main()->i32{0}", "E0601"),
         ("#[42] fn main()->i32{0}", "E0601"),
-        ("fn main()->i32{let x=1;comptime(x)}", "E0601"),
+        ("fn main()->i32{let x=1;comptime { x }}", "E0601"),
         (
-            "extern fn abs(x:i32)->i32;fn main()->i32{comptime(abs(2))}",
+            "extern fn abs(x:i32)->i32;fn main()->i32{comptime { abs(2) }}",
             "E0601",
         ),
         (
-            "comptime fn f()->i32{f()}fn main()->i32{comptime(f())}",
+            "comptime fn f()->i32{f()}fn main()->i32{comptime { f() }}",
             "E0603",
         ),
         (
-            "comptime fn f(x:i32)->i32{f(x+1)} fn main()->i32{comptime(f(0))}",
+            "comptime fn f(x:i32)->i32{f(x+1)} fn main()->i32{comptime { f(0) }}",
             "E0603",
         ),
         (
-            "comptime fn f()->i32{while true{};0}fn main()->i32{comptime(f())}",
+            "comptime fn f()->i32{while true{};0}fn main()->i32{comptime { f() }}",
             "E0603",
         ),
         (
@@ -72,7 +72,7 @@ fn bounded_and_pure() {
 }
 #[test]
 fn selected_branch_only_and_layout() {
-    let s = "struct P{a:u8,b:usize} comptime fn recurse()->i32{recurse()} #[size_of::<P>()==16] fn main()->i32{comptime if true{42}else{comptime(recurse())}}";
+    let s = "struct P{a:u8,b:usize} comptime fn recurse()->i32{recurse()} #[size_of::<P>()==16] fn main()->i32{comptime if true{42}else{comptime { recurse() }}}";
     let result = ir(s).unwrap();
     assert!(result.contains("store i32 42"));
 }
@@ -165,8 +165,138 @@ fn inferred_lengths_and_type_functions() {
 }
 
 #[test]
+fn block_arguments_share_inferred_instances_and_check_lengths() {
+    let src = include_str!("../../../tests/run/comptime_args.dx");
+    let output = ir(src).unwrap();
+    assert_eq!(output.matches("define internal i32 @first.").count(), 1);
+    assert_eq!(
+        output.matches("define internal i8 @check_field.").count(),
+        3
+    );
+    assert!(!output.contains("call i64 @next"));
+    let bad = src.replace("1 + 1", "1 + 2");
+    let error = ir(&bad).unwrap_err();
+    assert!(
+        error.contains("E0604 comptime argument conflicts"),
+        "{error}"
+    );
+    let bad = src.replace("comptime { N }", "comptime { N + 1 }");
+    let error = ir(&bad).unwrap_err();
+    assert!(
+        error.contains("E0604 comptime argument conflicts"),
+        "{error}"
+    );
+}
+
+#[test]
+fn generic_literals_use_the_declared_width_and_preserve_suffixes() {
+    let source = r#"
+        struct Marker<comptime V: f32> { code: i32 }
+        fn Tagged(comptime V: f32) -> type { Marker<V> }
+        fn read<comptime V: f32>(tag: Marker<V>) -> i32 { tag.code }
+        fn main() -> i32 {
+            let tag: Tagged(-0.5) = Marker::<-0.5>(42);
+            read::<-0.5>(tag);
+            read::<-0.5f32>(Marker::<-0.5f32>(42))
+        }
+    "#;
+    let output = ir(source).unwrap();
+    assert_eq!(output.matches("define internal i32 @read.").count(), 1);
+    for (ty, value, error) in [
+        ("f32", "1e39", "E0003"),
+        ("f32", "1.0f64", "E0604"),
+        ("i64", "1i32", "E0604"),
+        ("i64", "9223372036854775808", "E0003"),
+        ("u8", "256", "E0003"),
+        ("u8", "-1", "E0003"),
+    ] {
+        let src = format!("fn f<comptime V: {ty}>() {{}} fn main()->i32{{ f::<{value}>(); 42 }}");
+        let msg = ir(&src).unwrap_err();
+        assert!(msg.contains(error), "{src}: {msg}");
+    }
+}
+
+#[test]
+fn dependent_results_preserve_forwarded_parameters_and_check_inferred_values() {
+    let src = r#"
+        struct Tag<comptime N: usize> { n: usize }
+        fn make<comptime N: usize>() -> Tag<N> { Tag::<N>(N) }
+        fn forward<comptime N: usize>() -> usize {
+            let tag = make::<comptime { N }>();
+            tag.n
+        }
+        fn main() -> i32 {
+            let tag: Tag<2> = make::<comptime { 1 + 1 }>();
+            assert(tag.n == 2);
+            i32(forward::<42>())
+        }
+    "#;
+    ir(src).unwrap();
+    let bad = src.replace("Tag<2>", "Tag<3>");
+    let err = ir(&bad).unwrap_err();
+    assert!(err.contains("E0604 comptime argument conflicts"), "{err}");
+}
+
+#[test]
+fn comptime_arguments_are_evaluated_only_for_selected_calls() {
+    let src = r#"
+        comptime fn never<T>() -> i32 { never::<T>() }
+        fn choice<comptime TAKE: bool, comptime N: i32>() -> i32 {
+            comptime if TAKE { N } else { choice::<true, comptime { never::<i32>() }>() }
+        }
+        fn main() -> i32 { choice::<true, comptime { let n = 21; n * 2 }>() }
+    "#;
+    let output = ir(src).unwrap();
+    assert!(!output.contains("@never"));
+    let bad = src.replace("true, comptime { let", "false, comptime { let");
+    assert!(ir(&bad).unwrap_err().contains("E0603"));
+}
+
+#[test]
+fn comptime_syntax_has_one_form_per_operation() {
+    for (src, message) in [
+        ("fn f(comptime n:i32) {}", "generic list"),
+        ("comptime fn f(x:i32, comptime n:i32) {}", "generic list"),
+        ("fn f(comptime T:type, x:T) {}", "generic list"),
+        (
+            "fn f<comptime T:type>(x:T) {}",
+            "declare a type parameter as T",
+        ),
+        (
+            "struct S<comptime T:type>{ x:T }",
+            "declare a type parameter as T",
+        ),
+        ("fn f(){ comptime(1); }", "expected 'comptime {"),
+        ("fn f(){ comptime 1; }", "expected 'comptime {"),
+        ("fn f(){ if comptime true {} }", "use 'comptime if'"),
+        ("fn f(){ if comptime { true } {} }", "use 'comptime if'"),
+        ("if comptime build::debug { fn f(){} }", "use 'comptime if'"),
+        ("fn comptime(x:i32) {}", "reserved keyword"),
+        ("fn f() { let comptime = 42; }", "reserved keyword"),
+        ("struct S { comptime:i32 }", "reserved keyword"),
+        ("fn f<T>() {} fn g(){ f::<comptime { 1 }>(); }", "E0604"),
+    ] {
+        let error = ir(&format!("{src} fn main()->i32{{42}}")).unwrap_err();
+        assert!(error.contains(message), "{src}: {error}");
+    }
+    ir(r#"
+        comptime fn even(x: i32) -> bool { x % 2 == 0 }
+        fn read(p: *const i32) -> i32 { *p }
+        fn pick(ok: bool) -> i32 {
+            let enabled = comptime { even(2) };
+            if enabled && ok { 42 } else { 0 }
+        }
+        fn main() -> i32 { pick(true) }
+    "#)
+    .unwrap();
+    let err =
+        ir("fn f(x:bool) { comptime if true && x {} } fn main()->i32{f(true);42}").unwrap_err();
+    assert!(err.contains("E0601 runtime variable"), "{err}");
+}
+
+#[test]
 fn prune_before_request_and_bound_expansion() {
-    let src = "fn step(comptime n:i32,x:i32)->i32{comptime if n==0{x}else{step(n-1,x+1)}} fn main()->i32{step(2,40)}";
+    let src = "fn step<comptime n:i32>(x:i32)->i32{comptime if n==0{x}else{step::<comptime { n-1 }>(x+1)}} fn main()->i32{step::<2>(40)}";
     let output = ir(src).unwrap();
     assert_eq!(output.matches("define internal i32 @step.").count(), 3);
     assert!(!output.contains("br i1"));
@@ -204,7 +334,7 @@ fn blocks_and_reflection() {
 fn invalid_comptime_inputs_are_diagnostics() {
     for (src, code) in [
         (
-            "fn f(comptime n:i32)->i32{n} fn main()->i32{let v=1;f(v)}",
+            "fn f<comptime n:i32>()->i32{n} fn main()->i32{let v=1;f::<comptime { v }>()}",
             "E0601",
         ),
         ("fn f<T>()->i32{0}fn main()->i32{f::<3>()}", "E0604"),
@@ -222,11 +352,11 @@ fn invalid_comptime_inputs_are_diagnostics() {
         ),
         ("fn main()->i32{comptime {assert(false);42}}", "E0601"),
         ("fn main()->i32{let mut x=0;comptime {x=42;};x}", "E0601"),
-        ("fn main()->i32{comptime(i32(usize(0)-1))}", "E0601"),
+        ("fn main()->i32{comptime { i32(usize(0)-1) }}", "E0601"),
         ("fn main()->i32{comptime for f in fields(i32){};0}", "E0604"),
         ("fn main()->i32{size_of::<3>()}", "E0604"),
         (
-            "fn f(comptime n:i32)->i32{n}fn main()->i32{f(false)}",
+            "fn f<comptime n:i32>()->i32{n}fn main()->i32{f::<comptime { false }>()}",
             "E0604",
         ),
     ] {
@@ -239,10 +369,10 @@ fn invalid_comptime_inputs_are_diagnostics() {
 fn type_parameters_and_blocks_leave_no_runtime_slots() {
     let output = ir(r#"
         #[comptime {let limit=3;n<=limit}]
-        fn inc(comptime T:type,comptime n:i32,x:T)->i32{
+        fn inc<T,comptime n:i32>(x:T)->i32{
             comptime {let k=size_of::<T>();k+n}
         }
-        fn main()->i32{inc(1,2)+inc::<i32>(1,3)}
+        fn main()->i32{inc::<i32,comptime { 1 }>(2)+inc::<i32,1>(3)}
     "#)
     .unwrap();
     assert_eq!(output.matches("define internal i32 @inc.").count(), 1);
@@ -260,13 +390,13 @@ fn type_parameters_and_blocks_leave_no_runtime_slots() {
 #[test]
 fn scalar_limits_and_invalid_operations() {
     for (expr, error) in [
-        ("comptime(i64(9223372036854775808.0))", "E0601"),
-        ("comptime(i64(0.0 / 0.0))", "E0601"),
-        ("comptime(u32(-1))", "E0601"),
-        ("comptime(u32(1.0 / 0.0))", "E0601"),
-        ("comptime(i64(0xffff_ffff_ffff_ffffu64))", "E0601"),
-        ("comptime(-9223372036854775808i64 / -1)", "E0601"),
-        ("comptime(10u32 >> 32)", "E0601"),
+        ("comptime { i64(9223372036854775808.0) }", "E0601"),
+        ("comptime { i64(0.0 / 0.0) }", "E0601"),
+        ("comptime { u32(-1) }", "E0601"),
+        ("comptime { u32(1.0 / 0.0) }", "E0601"),
+        ("comptime { i64(0xffff_ffff_ffff_ffffu64) }", "E0601"),
+        ("comptime { -9223372036854775808i64 / -1 }", "E0601"),
+        ("comptime { 10u32 >> 32 }", "E0601"),
         ("1.0f32 & 1.0f32", "E0109"),
         ("1.0 << 1", "E0109"),
         ("~1.0", "E0109"),
@@ -289,8 +419,8 @@ fn math_rejects_mismatched_widths_and_invalid_intervals() {
         ("math::from_bits(0u8)", "E0109"),
         ("math::clamp(4, 0)", "E0103"),
         ("math::floor(42)", "E0109"),
-        ("comptime(math::clamp(0.0, 2, 1))", "E0601"),
-        ("comptime(math::clamp(0.0, 0, 0.0/0.0))", "E0601"),
+        ("comptime { math::clamp(0.0, 2, 1) }", "E0601"),
+        ("comptime { math::clamp(0.0, 0, 0.0/0.0) }", "E0601"),
     ] {
         let msg = ir(&format!(
             "import std::math; fn main()->i32{{let n={expr};42}}"

@@ -213,9 +213,14 @@ impl Eval<'_> {
                     .iter()
                     .map(|t| self.types.subst(*t, self.bindings))
                     .collect::<Vec<_>>();
-                let start = bindings.len() - ct.len();
-                for (slot, arg) in bindings[start..].iter_mut().zip(ct) {
-                    *slot = Ty::Const(self.constant(arg)?);
+                for (index, arg) in ct {
+                    let value = Ty::Const(self.constant(arg)?);
+                    if bindings[*index] != Ty::Never && bindings[*index] != value {
+                        return Err(arg
+                            .span
+                            .error("E0604 comptime argument conflicts with the inferred value"));
+                    }
+                    bindings[*index] = value;
                 }
                 (*def, bindings)
             }

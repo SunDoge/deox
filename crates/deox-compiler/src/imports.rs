@@ -32,7 +32,7 @@ pub struct Import {
 }
 
 fn ident(s: &str) -> bool {
-    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+    s != "comptime" && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
 }
 
 pub fn scan(

@@ -15,7 +15,7 @@ struct State {
 
 fn main() -> i32 {
     let mut state = State(42, mem::string("Deox"), 7, true, 1.25, -0.0, -9223372036854775808, 0xffff_ffff, 9u64);
-    if comptime build::debug {
+    comptime if build::debug {
         let data = state.save();
         let mut next = State(0, mem::string(""), 0, false, 0.0, 1.0, 0, 0, 0u64);
         assert(next.restore(data.as_slice()));

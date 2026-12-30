@@ -54,7 +54,6 @@ impl Parser<'_> {
                 name,
                 bounds: vec![],
                 value,
-                position: None,
             });
             Ok(())
         })?;
@@ -95,14 +94,20 @@ impl Parser<'_> {
     pub(super) fn type_call(&mut self, d: usize) -> Result<Ty> {
         let token = self.cur();
         self.pos += 1;
-        let mut args = self.list(|p| p.argument(d))?;
+        let args = self.list(|p| p.argument(d))?;
         let f = self.type_fns.get_mut(token.text).unwrap();
         if f.params.len() != args.len() {
             return Err(token.span.error("E0604 type function argument count"));
         }
-        for (arg, param) in args.iter_mut().zip(&f.params) {
-            arg.check_kind(param.value, &self.generics, token.span)?;
-        }
+        let args = args
+            .into_iter()
+            .zip(&f.params)
+            .map(|(arg, param)| {
+                let ty = arg.immediate(param.value, self.types.layout(), token.span)?;
+                ty.check_kind(param.value, &self.generics, token.span)?;
+                Ok(ty)
+            })
+            .collect::<Result<Vec<_>>>()?;
         if let Some(t) = f.instances.get(&args) {
             return Ok(*t);
         }
