@@ -6,7 +6,7 @@ fn intrinsic(types: &mut Types, name: Name, params: Vec<(Name, Ty)>, ret: Ty) ->
     types.externals.insert(name.0.clone());
     let end = name.1;
     Function {
-        callback: None,
+        trailing: false,
         name,
         params,
         ret,
@@ -41,7 +41,7 @@ pub fn expand(types: &mut Types, functions: &mut Vec<Function>, bodies: Vec<usiz
     for i in bodies {
         let body = &mut functions[i];
         let name = body.name.clone();
-        if body.callback.is_some()
+        if body.trailing
             || name.0 == "main"
             || body.constant
             || !body.generics.is_empty()

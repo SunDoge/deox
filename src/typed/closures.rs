@@ -91,7 +91,7 @@ impl Checker<'_> {
         let got = self
             .callable(t)
             .ok_or_else(|| span.error("E0803 expected a closure"))?;
-        if got.params != want.params || got.ret != want.ret || got.mutable != want.mutable {
+        if got.params != want.params || got.ret != want.ret || got.mutable && !want.mutable {
             return Err(span.error("E0803 incompatible closure signature or mutability"));
         }
         Ok(())
@@ -285,7 +285,6 @@ impl Checker<'_> {
             .set((def, spec))
             .map_err(|_| span.error("E0803 duplicate closure definition"))?;
         generated.push(Typed {
-            trailing: false,
             attrs: vec![],
             constant: false,
             sites: inner.sites,

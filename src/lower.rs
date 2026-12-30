@@ -10,7 +10,6 @@ pub fn lower(f: Typed, types: &Types) -> Mir {
         types,
         owned: vec![],
         loops: vec![],
-        returns: vec![],
         tries: vec![],
     };
     if types.externals.contains(&cx.m.sig.name) {
@@ -38,7 +37,6 @@ struct Builder<'a> {
     types: &'a Types,
     owned: Vec<Local>,
     loops: Vec<Loop>,
-    returns: Vec<(Local, Bb, usize)>,
     tries: Vec<(Local, Bb, usize)>,
 }
 
@@ -120,12 +118,6 @@ impl Builder<'_> {
                     self.end_scope(b, mark)
                 }
                 Stmt::Return(e) => {
-                    if let Some(&(target, join, depth)) = self.returns.last() {
-                        let end = self.lower_into(e, target, b)?;
-                        self.clean(end, depth);
-                        self.finish(end, Term::Goto(join));
-                        return None;
-                    }
                     let end = self.lower_into(e, Local(0), b)?;
                     self.clean(end, 0);
                     self.finish(end, Term::Return);
@@ -376,12 +368,7 @@ impl Builder<'_> {
                 let no = self.new_bb();
                 self.finish(b, Term::Branch(Operand::Copy(test), yes, no));
 
-                let boundary = if *function {
-                    self.returns.last()
-                } else {
-                    self.tries.last()
-                }
-                .copied();
+                let boundary = if *function { None } else { self.tries.last() }.copied();
                 let (target, depth) = boundary.map_or((Local(0), 0), |(l, _, d)| (l, d));
                 let mut fields = vec![(0, Operand::Const(Value::Int(failure as i32)))];
                 if self.types.records[id].fields[failure].0.0 == "Err" {
@@ -516,39 +503,15 @@ impl Builder<'_> {
                     _ => Rvalue::Builtin(Builtin::Arithmetic(*op), vec![a, c], e.span),
                 }
             }
-            Kind::Inline(values, body) => {
+            Kind::Inline(body) => {
                 let depth = self.owned.len();
-                // Evaluate all arguments before binding any parameter. An
-                // argument can itself call the very same callback.
-                let mut inputs = vec![];
-                for (l, arg) in values {
-                    let (op, next) = self.operand(arg, b)?;
-                    inputs.push((*l, op));
-                    b = next;
-                }
-                for (l, op) in inputs {
-                    self.assign(b, l, Rvalue::Use(op));
-                    self.own(l);
-                }
-                let join = self.new_bb();
-                self.returns.push((dst, join, depth));
-                if let Some(end) = self.block(body, Some(dst), b) {
-                    self.clean(end, depth);
-                    self.finish(end, Term::Goto(join));
-                }
-                self.returns.pop();
-                self.owned.truncate(depth);
-                return Some(join);
+                let end = self.block(body, Some(dst), b)?;
+                self.end_scope(end, depth);
+                return Some(end);
             }
-            // Uninstantiated templates only go through move analysis. Their
-            // callback is an opaque call until specialization.
-            Kind::Lambda(..) => Rvalue::Use(Operand::Const(Value::Unit)),
-            Kind::Invoke(args) | Kind::Call(_, args, _) => {
-                let id = if let Kind::Call(id, ..) = e.kind {
-                    id
-                } else {
-                    Def(0)
-                };
+            Kind::Lambda(..) => unreachable!("unresolved lambda"),
+            Kind::Call(id, args, _) => {
+                let id = *id;
                 let mut ops = vec![];
                 for a in args {
                     let (op, next) = self.operand(a, b)?;

@@ -21,7 +21,7 @@ fn main()->i32{
     assert((&mut v).try_push(R(4))==false)
     (&mut v).truncate(usize(2))
     let popped=(&mut v).pop()
-    let short=try_box_init_in(limited_allocator(usize(1))) { create(5) }
+    let short=try_box_init_in(limited_allocator(usize(1))) [] || { create(5) }
     assert(match short {None=>true,Some(_)=>false})
     let p=box_in(allocator(),create(6))
     let q=p

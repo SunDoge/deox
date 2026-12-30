@@ -1,18 +1,8 @@
 //! Instantiate typed bodies. No lookup by source names or body type checking here.
 use crate::{syntax::*, typed::*};
 use std::collections::{HashMap, VecDeque};
-// A callback retains the lexical instance that owns its captures and call
-// sites. Expand its original body at each invocation, never clone a tree
-// that already contains recursively expanded callbacks.
-struct Lambda<'a> {
-    params: Vec<Local>,
-    body: Body,
-    owner: &'a Instance<'a>,
-}
 #[derive(Clone)]
-struct Instance<'a> {
-    offset: usize,
-    callback: Option<&'a Lambda<'a>>,
+struct Instance {
     def: Def,
     args: Vec<Ty>,
     depth: usize,
@@ -27,8 +17,7 @@ struct Collector<'a> {
     limit: Option<Span>,
     bad_move: Option<Span>,
     functions: HashMap<(usize, Vec<Ty>), Def>,
-    queue: VecDeque<Instance<'static>>,
-    locals: Vec<Ty>,
+    queue: VecDeque<Instance>,
     expansions: usize,
     ct: crate::comptime::State,
 }
@@ -44,12 +33,11 @@ pub fn collect(templates: &[Typed], types: &mut Types, timings: bool) -> Result<
         bad_move: None,
         functions: HashMap::new(),
         queue: VecDeque::new(),
-        locals: vec![],
         expansions: 0,
         ct: Default::default(),
     };
     for (i, t) in templates.iter().enumerate() {
-        if !t.generic && !t.trailing {
+        if !t.generic {
             cx.request(Def(i), vec![], 0)?;
         }
     }
@@ -85,7 +73,6 @@ pub fn collect(templates: &[Typed], types: &mut Types, timings: bool) -> Result<
         {
             *t = cx.concrete(*t, &instance.args)
         }
-        cx.locals = std::mem::take(&mut f.locals);
         for attr in &template.attrs {
             if cx
                 .ct
@@ -96,7 +83,6 @@ pub fn collect(templates: &[Typed], types: &mut Types, timings: bool) -> Result<
             }
         }
         cx.block(&mut f.body, &template.sites, &instance)?;
-        f.locals = std::mem::take(&mut cx.locals);
         if let Some(span) = cx.bad_move {
             return Err(span.error("E0402 record argument requires Move"));
         }
@@ -146,13 +132,7 @@ impl Collector<'_> {
         let id = Def(self.functions.len());
         let args = args.clone();
         self.functions.insert(key, id);
-        self.queue.push_back(Instance {
-            def,
-            args,
-            depth,
-            offset: 0,
-            callback: None,
-        });
+        self.queue.push_back(Instance { def, args, depth });
         Ok(id)
     }
     fn concrete(&mut self, t: Ty, args: &[Ty]) -> Ty {
@@ -227,9 +207,6 @@ impl Collector<'_> {
     }
     fn block(&mut self, b: &mut Body, sites: &[Site], inst: &Instance) -> Result<()> {
         for s in &mut b.stmts {
-            if let Stmt::Let(l, ..) | Stmt::Set(l, _) = s {
-                l.0 += inst.offset
-            }
             match s {
                 Stmt::While(c, body) => {
                     self.expr(c, sites, inst)?;
@@ -273,9 +250,6 @@ impl Collector<'_> {
             Kind::Match(value, arms) => {
                 self.expr(value, sites, inst)?;
                 for arm in arms {
-                    if let Some(l) = &mut arm.binding {
-                        l.0 += inst.offset;
-                    }
                     self.block(&mut arm.body, sites, inst)?
                 }
             }
@@ -283,60 +257,23 @@ impl Collector<'_> {
                 let (def, bindings) =
                     self.ct
                         .resolve(self.types, self.templates, sites, &inst.args, *id, e.span)?;
-                if self.templates[def.0].trailing {
-                    let Some(Expr {
-                        kind: Kind::Lambda(mut params, body),
-                        ..
-                    }) = args.pop()
-                    else {
-                        return Err(e.span.error("E0801 missing lambda"));
+                // Fn can satisfy an FnMut parameter. The concrete call
+                // then needs only a shared borrow of the environment.
+                if matches!(sites[id.0], Site::Closure(_))
+                    && matches!(self.templates[def.0].sig.params[0], Ty::Ref(_, false))
+                    && let Ty::Ref(elem, true) = args[0].info
+                    && let Kind::Builtin(op, _) = &mut args[0].kind
+                {
+                    *op = match op {
+                        Builtin::Borrow(_) => Builtin::Borrow(false),
+                        Builtin::Reborrow(_) => Builtin::Reborrow(false),
+                        _ => unreachable!("closure receiver requires a borrow"),
                     };
-                    for l in &mut params {
-                        l.0 += inst.offset
-                    }
-                    for a in args.iter_mut() {
-                        self.expr(a, sites, inst)?
-                    }
-
-                    let host = &self.templates[def.0];
-                    self.expansions += 1;
-                    if inst.depth >= 32
-                        || self.expansions > 4096
-                        || self.locals.len() + host.locals.len() > 65536
-                    {
-                        return Err(e.span.error("E0802 trailing expansion limit"));
-                    }
-                    // The caller supplies the result slot. In particular, init
-                    // must not allocate an unused stack copy of a large T.
-                    let offset = self.locals.len() - 1;
-                    for &ty in &host.locals[1..] {
-                        let t = self.concrete(ty, &bindings);
-                        self.locals.push(t);
-                    }
-                    let nested = Instance {
-                        def,
-                        args: bindings,
-                        depth: inst.depth + 1,
-                        offset,
-                        callback: Some(&Lambda {
-                            params,
-                            body,
-                            owner: inst,
-                        }),
-                    };
-                    let mut host_body = host.body.clone();
-                    self.block(&mut host_body, &host.sites, &nested)?;
-                    let values = std::mem::take(args)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, a)| (Local(offset + i + 1), a))
-                        .collect();
-                    e.kind = Kind::Inline(values, host_body);
-                } else {
-                    *id = self.request(def, bindings, inst.depth + 1)?;
-                    for a in args {
-                        self.expr(a, sites, inst)?
-                    }
+                    args[0].info = Ty::Ref(elem, false);
+                }
+                *id = self.request(def, bindings, inst.depth + 1)?;
+                for a in args {
+                    self.expr(a, sites, inst)?
                 }
             }
             Kind::Builtin(Builtin::Fields(t), args) => {
@@ -346,7 +283,7 @@ impl Collector<'_> {
                 if self.expansions > 4096 {
                     return Err(e.span.error("E0603 field expansion limit"));
                 }
-                let Kind::Inline(_, body) = &args[0].kind else {
+                let Kind::Inline(body) = &args[0].kind else {
                     unreachable!()
                 };
                 let mut stmts = Vec::with_capacity(count);
@@ -356,19 +293,16 @@ impl Collector<'_> {
                     let mut block = body.clone();
                     self.block(&mut block, sites, &iteration)?;
                     stmts.push(Stmt::Discard(Expr {
-                        kind: Kind::Inline(vec![], block),
+                        kind: Kind::Inline(block),
                         span: e.span,
                         info: Ty::Unit,
                     }));
                 }
-                e.kind = Kind::Inline(
-                    vec![],
-                    Block {
-                        stmts,
-                        tail: None,
-                        end: e.span,
-                    },
-                );
+                e.kind = Kind::Inline(Block {
+                    stmts,
+                    tail: None,
+                    end: e.span,
+                });
             }
             Kind::Builtin(Builtin::FieldName(t, slot), _) => {
                 let t = self.types.subst(*t, &inst.args);
@@ -423,30 +357,7 @@ impl Collector<'_> {
                     self.block(n, sites, inst)?
                 }
             }
-            Kind::Read(l) => l.0 += inst.offset,
-            Kind::Invoke(args) => {
-                for arg in args.iter_mut() {
-                    self.expr(arg, sites, inst)?;
-                }
-                let lambda = inst
-                    .callback
-                    .as_ref()
-                    .ok_or_else(|| e.span.error("E0801 missing callback"))?;
-                self.expansions += 1;
-                if self.expansions > 4096 {
-                    return Err(e.span.error("E0802 trailing expansion limit"));
-                }
-                let values = lambda
-                    .params
-                    .iter()
-                    .copied()
-                    .zip(std::mem::take(args))
-                    .collect();
-                let mut body = lambda.body.clone();
-                let owner = lambda.owner;
-                self.block(&mut body, &self.templates[owner.def.0].sites, owner)?;
-                e.kind = Kind::Inline(values, body);
-            }
+            Kind::Read(_) => (),
             Kind::Inline(..) | Kind::Lambda(..) => unreachable!(),
             Kind::Lit(_) => (),
         }

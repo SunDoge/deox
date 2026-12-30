@@ -159,15 +159,15 @@ fn receivers_and_explicit_trailing() {
     impl R {
         fn bump(&mut self){self.x+=1}
         #[trailing]
-        fn visit(&self,f:fn(i32)){f(self.x)}
+        fn visit(&self,f:impl Fn(i32)){f(self.x)}
     }
     fn main()->i32{
         let mut v=Vec::<Box<R>>.new_in(allocator())
-        v.push(Box::<R>.init_in(allocator()){ R {x:40} })
+        v.push(Box::<R>.init_in(allocator()) [] || { R {x:40} })
         let r=v[0].get_mut()
         r.bump()
         r.bump()
-        r.visit {x -> assert(x==42)}
+        r.visit() [] |x| { assert(x==42)}
         let mut s=String.new()
         s.push_str("abc")
         assert(s.len()==3)
@@ -350,4 +350,28 @@ fn closure_diagnostics() {
             deox::compile(src, "closures.dx", false, &mut deox::Timer::new(false)).unwrap_err();
         assert!(err.contains(code), "{src}\n{err}");
     }
+}
+
+#[test]
+fn trailing_capture_lifetime_and_array_arguments() {
+    native(
+        "trailing-captures",
+        r#"
+        mod memory;
+        struct Owner { n:i32 }
+        impl Drop for Owner {fn drop(self){trace(self.n)}}
+        #[trailing]
+        fn apply(f:impl Fn([i32;2])->i32)->i32 { f([40,2]) }
+        fn main()->i32 {
+            let r=Owner(7)
+            let failed=try_box_init_in(limited_allocator(1)) [move r] || {
+                trace(99)
+                r.n
+            }
+            trace(8)
+            apply() [] |a:[i32;2]| {a[0]+a[1]}
+        }
+    "#,
+        "7\n8\n",
+    );
 }

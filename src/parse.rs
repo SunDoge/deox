@@ -128,7 +128,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             let span = p.cur().span;
             p.need("fn")?;
             let name = p.name()?;
-            let (params, ret) = p.signature(None, false, None, None)?;
+            let (params, ret) = p.signature(None, false, false, None)?;
             p.need(";")?;
             if name.0 == "main" {
                 return Err(span.error("E0504 cannot import main"));
@@ -136,7 +136,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             p.types.imports.insert(name.0.clone());
             p.types.externals.insert(name.0.clone());
             functions.push(Function {
-                callback: None,
+                trailing: false,
                 constant: false,
                 attrs: vec![],
                 name,
@@ -195,7 +195,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             while !p.eat("}") {
                 p.need("fn")?;
                 let method = p.name()?;
-                let (params, ret) = p.signature(Some(Ty::Param(0)), false, None, None)?;
+                let (params, ret) = p.signature(Some(Ty::Param(0)), false, false, None)?;
                 let proto = Prototype {
                     params: params.into_iter().map(|a| a.1).collect(),
                     ret,
@@ -315,7 +315,8 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
                 name => {
                     while !p.at("}") {
                         let mut f = p.function(Some(owner), false, name.is_none())?;
-                        if f.callback.is_some() && name.is_some() {
+                        p.generics.truncate(imp.generics.len());
+                        if f.trailing && name.is_some() {
                             return Err(f.name.1.error("E0801 trailing callback on trait method"));
                         }
                         if imp
@@ -700,7 +701,7 @@ impl<'a> Parser<'a> {
         &mut self,
         owner: Option<Ty>,
         hook: bool,
-        mut trailing: Option<&mut Option<Callback>>,
+        inherent: bool,
         free_function: Option<Span>,
     ) -> Result<(Vec<(Name, Ty)>, Ty)> {
         let mut first = true;
@@ -761,7 +762,7 @@ impl<'a> Parser<'a> {
                 )));
             }
             p.need(":")?;
-            if free_function.is_some() && p.eat("impl") {
+            if (inherent || free_function.is_some()) && p.eat("impl") {
                 if p.generics.iter().any(|g| g.position.is_some()) {
                     return Err(n
                         .1
@@ -778,31 +779,14 @@ impl<'a> Parser<'a> {
                 });
                 return Ok(Some((n, ty)));
             }
-            if p.eat("fn") {
-                let slot = trailing
-                    .as_deref_mut()
-                    .ok_or_else(|| n.1.error("E0801 add #[trailing] to enable a callback"))?;
-                let args = p.list(|p| p.ty())?;
-                let ret = if p.eat("->") { p.ty()? } else { Ty::Unit };
-                if !p.at(")") {
-                    return Err(n.1.error("E0801 callback must be last"));
-                }
-                *slot = Some(Callback {
-                    name: n,
-                    params: args,
-                    ret,
-                });
-                return Ok(None);
+            if p.at("fn") {
+                return Err(n
+                    .1
+                    .error("E0801 use impl Fn or impl FnMut for a closure parameter"));
             }
             Ok(Some((n, p.ty()?)))
         })?;
         let params: Vec<_> = params.into_iter().flatten().collect();
-        if trailing.is_some_and(|slot| slot.is_none()) {
-            return Err(self
-                .cur()
-                .span
-                .error("E0801 expected final callback parameter"));
-        }
         if owner.is_some() && params.is_empty() {
             return Err(self.cur().span.error("E0203 expected self"));
         }
@@ -862,14 +846,23 @@ impl<'a> Parser<'a> {
                 .tokens
                 .get(self.pos + 1)
                 .is_some_and(|t| !matches!(t.text, "self" | "&"));
-        let mut callback = None;
         let (params, ret) = self.signature(
             if associated { None } else { owner },
             hook,
-            trailing.then_some(&mut callback),
+            inherent,
             owner.is_none().then_some(name.1),
         )?;
-        if ret == Ty::Never && (constant || trailing) {
+        if trailing
+            && !params.last().is_some_and(|(n, _)| {
+                self.types.callable_params.contains_key(&n.1.start)
+                    && !self.generics.iter().any(|g| g.name.1.start > n.1.start)
+            })
+        {
+            return Err(name
+                .1
+                .error("E0801 #[trailing] requires a final impl Fn or impl FnMut parameter"));
+        }
+        if ret == Ty::Never && constant {
             return Err(name.1.error("E0803 invalid closure factory"));
         }
         let resume = self.pos;
@@ -912,7 +905,7 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(Function {
-            callback,
+            trailing,
             attrs,
             constant,
             generics: self.generics.clone(),
@@ -1006,42 +999,6 @@ impl<'a> Parser<'a> {
         self.expr_mode(min, d, false)
     }
 
-    fn lambda(&mut self, d: usize) -> Result<Ast> {
-        let start = self.cur().span;
-        self.need("{")?;
-        let saved = self.pos;
-        let mut params = vec![];
-        if !self.eat("->") {
-            while self
-                .cur()
-                .text
-                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-            {
-                let token = self.cur();
-                if !matches!(self.tokens[self.pos + 1].text, "," | "->") {
-                    break;
-                }
-                params.push(self.name()?);
-                if self.eat("->") {
-                    break;
-                }
-                self.need(",")?;
-                if self.at("->") {
-                    return Err(token.span.error("E0801 expected lambda parameter"));
-                }
-            }
-            if !params.is_empty() && self.tokens[self.pos - 1].text != "->" {
-                return Err(self.tokens[saved].span.error("E0801 expected ->"));
-            }
-        }
-        let body = self.block_contents(d + 1)?;
-        Ok(Expr {
-            info: 1 + block_height(&body),
-            span: start.to(body.end),
-            kind: Kind::Lambda(params, body),
-        })
-    }
-
     // Unparenthesized conditions leave their opening brace for the control block.
     fn expr_mode(&mut self, min: u8, d: usize, before_block: bool) -> Result<Ast> {
         let t = self.cur();
@@ -1076,7 +1033,7 @@ impl<'a> Parser<'a> {
                 vec![Expr {
                     span: t.span.to(body.end),
                     info: height,
-                    kind: Kind::Inline(vec![], body),
+                    kind: Kind::Inline(body),
                 }],
             )
         } else if self.eat("comptime") {
@@ -1337,7 +1294,7 @@ impl<'a> Parser<'a> {
                 let args = self.list(|p| p.expr(0, d + 1))?;
                 height += args.iter().map(|a| a.info).max().unwrap_or(0);
                 Kind::Call(n, args, explicit)
-            } else if dot || self.at("{") && !before_block && !self.cur().newline {
+            } else if dot {
                 Kind::Call(n, vec![], explicit)
             } else {
                 Kind::Read(n)
@@ -1380,26 +1337,34 @@ impl<'a> Parser<'a> {
                 };
                 continue;
             }
-            if !before_block
-                && self.at("{")
+            if self.at("[")
                 && let Kind::Call(callee, args, _) = &mut left.kind
+                && self.closure_start()
             {
-                if callee.0.starts_with("record.")
-                    || args
-                        .last()
-                        .is_some_and(|e| matches!(e.kind, Kind::Lambda(..)))
+                if callee.0.starts_with("$trailing.")
+                    || callee.0.starts_with("record.")
+                    || callee.0 == "$invoke"
                 {
-                    return Err(self.cur().span.error("E0801 unexpected trailing block"));
+                    return Err(self.cur().span.error("E0801 unexpected trailing closure"));
                 }
-                let lambda = self.lambda(d)?;
-                height = height.max(1 + lambda.info);
+                let start = self.cur().span;
+                self.pos += 1;
+                let closure = self.closure(start, d)?;
+                height = height.max(1 + closure.info);
                 if height > 128 {
                     return Err(t.span.error("E0002 expression too deep"));
                 }
-                left.span = left.span.to(lambda.span);
+                left.span = left.span.to(self.tokens[self.pos - 1].span);
                 left.info = height;
-                args.push(lambda);
+                callee.0.insert_str(0, "$trailing.");
+                args.push(closure);
                 continue;
+            }
+            if !before_block && self.at("{") && matches!(left.kind, Kind::Call(..)) {
+                return Err(self
+                    .cur()
+                    .span
+                    .error("E0801 expected explicit capture list and pipes, e.g. [] || { ... }"));
             }
             if self.eat("[") {
                 let mut args = vec![left, self.expr(0, d + 1)?];
@@ -1438,13 +1403,8 @@ impl<'a> Parser<'a> {
             if self.eat(".") {
                 let mut field = self.name()?;
                 height += 1;
-                let kind = if (self.at("(") || self.at("{") && !before_block) && !self.cur().newline
-                {
-                    let mut args = if self.at("(") {
-                        self.list(|p| p.expr(0, d + 1))?
-                    } else {
-                        vec![]
-                    };
+                let kind = if self.at("(") && !self.cur().newline {
+                    let mut args = self.list(|p| p.expr(0, d + 1))?;
                     height = height.max(1 + args.iter().map(|a| a.info).max().unwrap_or(0));
                     args.insert(0, left);
                     field.0.insert(0, '.');

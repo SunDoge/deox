@@ -37,7 +37,24 @@ impl Parser<'_> {
                 _ => return false,
             }
         }
-        token(i + 1) == "|" && !self.tokens[i + 1].newline
+        if token(i + 1) != "|" || self.tokens[i + 1].newline {
+            return false;
+        }
+        // An indexed call followed by boolean or bitwise OR is not a
+        // trailing argument. Require a parameter list and a body opener.
+        i += 2;
+        let mut brackets = 0usize;
+        while token(i) != "|" {
+            match token(i) {
+                "[" => brackets += 1,
+                "]" if brackets > 0 => brackets -= 1,
+                ";" if brackets > 0 => (),
+                "" | "{" | "}" | ";" | "=" | "]" => return false,
+                _ => (),
+            }
+            i += 1;
+        }
+        token(i) == "|" && matches!(token(i + 1), "{" | "->")
     }
 
     pub(super) fn closure(&mut self, span: Span, depth: usize) -> Result<Ast> {

@@ -28,7 +28,7 @@ impl Allocation {
 }
 impl<T> Box<T> {
     #[trailing]
-    fn init_in(a:Allocator,build:fn()->T)->Box<T> { box_in(a,build()) }
+    fn init_in(a:Allocator,build:impl Fn()->T)->Box<T> { box_in(a,build()) }
     fn get(&self)->&T { mem_ref(self) }
     fn get_mut(&mut self)->&mut T { mem_ref_mut(self) }
 }
@@ -90,8 +90,8 @@ fn try_string_in(a:Allocator,bytes:&[u8])->Option<String>{
 
 // The block executes after the destination is available, including for !Move.
 #[trailing]
-fn init<T>(build:fn()->T)->T {build()}
+fn init<T>(build:impl Fn()->T)->T {build()}
 #[trailing]
-fn box_init_in<T>(a:Allocator,build:fn()->T)->Box<T>{box_in(a,build())}
+fn box_init_in<T>(a:Allocator,build:impl Fn()->T)->Box<T>{box_in(a,build())}
 #[trailing]
-fn try_box_init_in<T>(a:Allocator,build:fn()->T)->Option<Box<T>>{try_box_in(a,build())}
+fn try_box_init_in<T>(a:Allocator,build:impl Fn()->T)->Option<Box<T>>{try_box_in(a,build())}

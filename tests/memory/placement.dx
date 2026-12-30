@@ -8,8 +8,8 @@ fn make(n:i32)->Entry { Entry(n) }
 fn pair()->Pair { Pair(make(20),make(22)) }
 
 fn main()->i32 {
-    let local=init { pair() }
-    let heap=box_init_in(allocator()) { pair() }
+    let local=init() [] || { pair() }
+    let heap=box_init_in(allocator()) [] || { pair() }
     let view=(&heap).get()
     let moved=heap
     let other=(&moved).get()

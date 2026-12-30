@@ -7,7 +7,7 @@ fn make(value:i32)->Record { Record(value) }
 fn main()->i32 {
     let a=limited_allocator(usize(128))
     let mut items=vec_in::<Box<Record>>(a)
-    let owner=box_init_in(a) { make(40) }
+    let owner=box_init_in(a) [] || { make(40) }
     (&mut items).push(owner)
     let view=(&items).as_slice()
     let first=(&view[0]).get()

@@ -247,16 +247,15 @@ fn trailing_ownership_and_async() {
         "{PRE}{}",
         r#"
 #[trailing]
-fn once(f:fn()->i32)->i32 { f() }
+fn once(f:impl Fn()->i32)->i32 { f() }
 #[trailing]
-fn run(x:R,f:fn(&R)->i32)->i32 { return f(&x) }
+fn run(x:R,f:impl Fn(&R)->i32)->i32 { return f(&x) }
 async fn task()->i32 {
     let value=R(1)
-    once {
-        yield_now()
-        take(value)
-        run(R(2)){ r -> r.id + 40 }
-    }
+    let work=[move value] || {value.id}
+    yield_now()
+    let n=once(work)
+    run(R(2)) [n] |r| {r.id + n + 39}
 }
 fn main()->i32 {
     let mut a=task()
@@ -271,10 +270,10 @@ fn main()->i32 {
         "{PRE}{}",
         r#"
 #[trailing]
-fn twice(f:fn()->())->(){f();f()}
-fn main()->i32 {let r=R(1);twice {take(r)};42}"#
+fn twice(f:impl Fn()){f();f()}
+fn main()->i32 {let r=R(1);twice() [move r] || {take(r)};42}"#
     );
-    assert!(ir(&bad).unwrap_err().contains("E0201"));
+    assert!(ir(&bad).unwrap_err().contains("E0803"));
 }
 
 #[test]

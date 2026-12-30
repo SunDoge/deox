@@ -138,14 +138,14 @@ fn trailing_calls() {
         "nested-trailing",
         r#"
 #[trailing]
-fn pair(f:fn(i32,i32)->i32)->i32 { f(40, f(1,1)) }
+fn pair(f:impl Fn(i32,i32)->i32)->i32 { f(40, f(1,1)) }
 #[trailing]
-fn once(f:fn()->i32)->i32 { f() }
+fn once(f:impl Fn()->i32)->i32 { f() }
 #[trailing]
-fn forward(f:fn()->i32)->i32 { once { f() } }
+fn forward(f:impl Fn()->i32)->i32 { once() [move f] || { f() } }
 fn main()->i32 {
     let x=10
-    forward { pair { x, y -> x+y } }
+    forward() [] || { pair() [] |x,y| { x+y } }
 }"#,
     );
     run(
@@ -154,22 +154,22 @@ fn main()->i32 {
 struct X{n:i32}
 impl X {
     #[trailing]
-    fn map(&self, f:fn(i32)->i32)->i32{f(self.n)}
+    fn map(&self, f:impl Fn(i32)->i32)->i32{f(self.n)}
 }
 fn yes()->bool{true}
 fn main()->i32{
     let x=X{n:40}
     while yes() {break}
-    if yes() { (&x).map { v -> v+2 } } else { 0 }
+    if yes() { (&x).map() [] |v| { v+2 } } else { 0 }
 }"#,
     );
     run(
         "infer-trailing",
         r#"
 #[trailing]
-fn convert<T,U>(value:T,f:fn(T)->U)->U{f(value)}
+fn convert<T,U>(value:T,f:impl Fn(T)->U)->U{f(value)}
 fn main()->i32{
-    if (convert(5) { x -> x==5 }) {42} else {0}
+    if convert(5) [] |x| { x==5 } {42} else {0}
 }"#,
     );
 }
@@ -177,13 +177,13 @@ fn main()->i32{
 fn require_trailing_attribute() {
     for src in [
         "fn plain()->i32{1} fn main()->i32{plain() {42}}",
-        "fn plain(f:fn()->i32)->i32{f()} fn main()->i32{plain {42}}",
+        "fn plain(f:impl Fn()->i32)->i32{f()} fn main()->i32{plain() [] || {42}}",
         "#[trailing] fn bad()->i32{1} fn main()->i32{bad()}",
-        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(1)} fn main()->i32{f()}",
-        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(1)} fn main()->i32{f {42}}",
-        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(1)} fn main()->i32{f {v -> true}}",
-        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(true)} fn main()->i32{42}",
-        "#[trailing] fn f(cb:fn()->i32)->i32{cb()} fn main()->i32{f {return 42}}",
+        "#[trailing] fn f(cb:impl Fn(i32)->i32)->i32{cb(1)} fn main()->i32{f() [] || {42}}",
+        "#[trailing] fn f(cb:impl Fn(i32)->i32)->i32{cb(1)} fn main()->i32{f() [] |v| {true}}",
+        "#[trailing] fn f(cb:impl Fn(i32)->i32)->i32{cb(true)} fn main()->i32{42}",
+        "#[trailing] fn f(cb:fn()->i32)->i32{cb()} fn main()->i32{f() {42}}",
+        "#[trailing] fn f(cb:impl Fn()->i32)->i32{cb()} fn main()->i32{f() {42}}",
     ] {
         let err = ir(src).unwrap_err();
         assert!(err.contains("E08"), "{src}: {err}");
@@ -216,13 +216,13 @@ fn main()->i32{
         r#"
 mod core;
 #[trailing]
-fn apply(cb:fn()->Result<i32,i32>)->Result<bool,i32>{
+fn apply(cb:impl Fn()->Result<i32,i32>)->Result<bool,i32>{
     let n=cb()?
     Result::Ok::<bool,i32>(n==42)
 }
 fn main()->i32{
     let value=try {
-        let b=apply { try {Result::Err::<i32,i32>(42)?} }?
+        let b=apply() [] || { try {Result::Err::<i32,i32>(42)?} }?
         if b {1} else {0}
     }
     match value {Err(e)=>e, Ok(_)=>0}
@@ -271,4 +271,33 @@ fn try_type_errors() {
         let e = ir(&format!("mod core;fn main()->i32{{{body};42}}")).unwrap_err();
         assert!(e.contains("E0901"), "{body}: {e}");
     }
+}
+
+#[test]
+fn trailing_is_an_ordinary_closure_argument() {
+    let src = r#"
+#[trailing]
+fn save(f:impl Fn(i32)->i32)->impl Fn(i32)->i32 { f }
+#[trailing]
+fn run(f:impl FnMut()->i32)->i32 { f() }
+fn flags()->[bool;2]{[false,true]}
+fn main()->i32{
+    let offset=2
+    let add=save() [offset] |n| {n+offset}
+    let i:usize=0
+    assert(flags()[i] || true)
+    run() [move add] || {add(40)}
+}"#;
+    let ordinary = src
+        .replace(
+            "save() [offset] |n| {n+offset}",
+            "save([offset] |n| {n+offset})",
+        )
+        .replace(
+            "run() [move add] || {add(40)}",
+            "run([move add] || {add(40)})",
+        );
+    assert_eq!(ir(src).unwrap(), ir(&ordinary).unwrap());
+    run("saved-trailing", src);
+    run("saved-normal", &ordinary);
 }

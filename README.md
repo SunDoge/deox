@@ -188,24 +188,27 @@ echo $?
 
 ## 尾随 lambda
 
-用 `#[trailing]` 在函数或固有方法的声明处显式开启。最后一个参数写成 `fn(参数类型...) -> 返回类型`。未标记的函数不能接收尾随代码块。
+在普通函数或固有方法上标记 `#[trailing]` 后，最后一个 `impl Fn` 或 `impl FnMut` 参数可以写在调用括号外。两种写法使用同一套闭包类型、捕获规则和静态分发机制。
 
 ```rust
 #[trailing]
-fn map<T, U>(value: T, transform: fn(T) -> U) -> U {
+fn map<T, U>(value: T, transform: impl Fn(T) -> U) -> U {
     transform(value)
 }
 
 fn main() -> i32 {
     let offset = 2
-    map(40) { x -> x + offset }
+    let a = map(40, [offset] |x| { x + offset })
+    let b = map(40) [offset] |x| { x + offset }
+    assert(a == b)
+    b
 }
 ```
 
-- 左花括号与调用写在同一行。多个参数写成 `{ x, y -> x + y }`。零参数可写成 `{ 42 }`。没有普通实参时可以省略空括号，例如 `once { 42 }`。
-- 输入类型从回调签名和普通实参推断。最后一个表达式给出结果，可用于推断返回类型。lambda 内不支持显式 return 或跳到外层循环。
-- 在 if、while 条件或 match 被匹配的表达式中，用括号包住整个调用，例如 `if (map(1) { x -> x == 1 }) { 42 } else { 0 }`。
-- 调用在编译时展开，直接访问外层绑定。可修改可变绑定，移动资源仍受 Move 检查。回调不能存储或返回，也不能作为独立函数指针使用。暂不支持在异步函数、comptime 函数或 trait 方法声明上开启此属性。异步函数体内可以调用已标记的同步函数。
+- 捕获列表与调用的右括号写在同一行。无捕获时保留 `[]`，无参数时保留 `||`，没有其他实参时也保留 `()`，例如 `once() [] || { 42 }`。
+- 调用可直接出现在条件中，例如 `if map(1) [] |x| { x == 1 } { 42 } else { 0 }`。
+- 从旧语法迁移时，将回调类型 `fn(T) -> U` 改为 `impl Fn(T) -> U`，需要修改捕获状态时使用 `impl FnMut`。将 `{ x -> ... }` 改为带捕获列表的 `[] |x| { ... }`，并显式列出外部变量。
+- 闭包可以按值传递和返回。闭包体是独立的同步函数，`return` 只退出闭包。协程挂起操作写在外层 async 函数里。内联由优化器决定。
 
 [完整示例](examples/trailing.dx) 演示了循环调用、修改捕获变量和泛型推断。
 
@@ -224,7 +227,7 @@ match value { Ok(sum) => sum, Err(code) => code }
 
 - `?` 只求值一次。成功时取出负载，失败时清理当前作用域并将 Err 或 None 交给最近的 try 块。成功执行到块末尾时，自动将最后的表达式包装成 Ok 或 Some。return、break 和 continue 仍指向原来的函数或循环。
 - 第一个 `?` 确定使用 Result 还是 Option。同一层的 Result 必须有相同的错误类型。无 `?` 时可从函数返回类型确定，或写成 `try::<Option<i32>> { 42 }`。
-- 没有外层 try 块时，`?` 可从返回兼容类型的函数提前返回。尾随 lambda 里需要自己的 try 块。协程可以在块内暂停和恢复。
+- 没有外层 try 块时，`?` 可从返回兼容类型的函数提前返回。闭包可在返回类型明确时使用 `?`，也可以使用自己的 try 块。协程可以在块内暂停和恢复。
 - 允许转移可移动资源的所有权。暂不支持带自定义析构钩子的外层枚举、自动错误转换或自定义 Try 实现。
 
 ## 分配器和容器
@@ -236,7 +239,7 @@ fn main() -> i32 {
     let a = limited_allocator(usize(128))
     let mut values = vec_in::<i32>(a)
     (&mut values).push(40)
-    let extra = box_init_in(a) { 2 }
+    let extra = box_init_in(a) [] || { 2 }
     let mut label = string_in(a)
     (&mut label).push_str("Deox")
     *(&values).get(usize(0)) + *(&extra).get()

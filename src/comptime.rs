@@ -309,17 +309,7 @@ impl Eval<'_> {
                     }
                 })
             }
-            Kind::Inline(params, body) => {
-                let mut values = vec![];
-                for (l, a) in params {
-                    values.push((l.0, self.expr(a, frame)?));
-                }
-                frame.extend(values);
-                match self.block(body, frame) {
-                    Err(Exit::Return(v)) => Ok(v),
-                    other => other,
-                }
-            }
+            Kind::Inline(body) => self.block(body, frame),
             Kind::If(c, y, n) => {
                 let test = self.expr(c, frame)?;
                 self.block(if test == Value::Bool(true) { y } else { n }, frame)

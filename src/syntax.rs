@@ -261,14 +261,8 @@ impl Types {
         self.records.iter().position(|r| r.name.0 == name)
     }
 }
-#[derive(Clone)]
-pub struct Callback {
-    pub name: Name,
-    pub params: Vec<Ty>,
-    pub ret: Ty,
-}
 pub struct Function {
-    pub callback: Option<Callback>,
+    pub trailing: bool,
     pub attrs: Vec<Expr<Name, Name, Height>>,
     pub constant: bool,
     pub generics: Generics,
@@ -311,8 +305,7 @@ pub enum Kind<L, D, T> {
     // Whether the propagation target is the function instead of a local try.
     Question(Box<Expr<L, D, T>>, bool),
     Lambda(Vec<L>, Block<L, D, T>),
-    Invoke(Vec<Expr<L, D, T>>),
-    Inline(Vec<(L, Expr<L, D, T>)>, Block<L, D, T>),
+    Inline(Block<L, D, T>),
     Match(Box<Expr<L, D, T>>, Vec<Arm<L, D, T>>),
     Builtin(Builtin, Vec<Expr<L, D, T>>),
     Field(Box<Expr<L, D, T>>, String, usize),

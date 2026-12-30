@@ -26,14 +26,14 @@ struct Entry { n: i32 }
 fn make(n: i32) -> Entry { Entry(n) }
 
 fn read(a: Allocator) -> i32 {
-    let x = init { make(20) }
-    let y = box_init_in(a) { make(22) }
+    let x = init() [] || { make(20) }
+    let y = box_init_in(a) [] || { make(22) }
     x.n + (&y).get().n
 }
 ```
 
-- init 直接使用调用处的结果槽。boxed(value) 使用默认分配器。box_in(a, value) 或 box_init_in(a) { ... } 先分配，随后在目标槽初始化。初始化表达式可以是构造器或返回不可移动值的函数。已命名的不可移动对象不能移入 Box。
-- try_box_in(a, value) 和 try_box_init_in(a) { ... } 返回 Option<Box<T>>。分配失败时跳过初始化器。初始化成功才把原始分配的所有权交给 Box。中途通过 ?、return 或取消退出时，清理已初始化的资源并释放原始分配，不调用未完成对象的析构器。
+- init 直接使用调用处的结果槽。boxed(value) 使用默认分配器。box_in(a, value) 或 box_init_in(a) [] || { ... } 先分配，随后在目标槽初始化。初始化表达式可以是构造器或返回不可移动值的函数。已命名的不可移动对象不能移入 Box。
+- try_box_in(a, value) 和 try_box_init_in(a) [] || { ... } 返回 Option<Box<T>>。捕获列表在调用前求值。分配失败时跳过闭包体，闭包拥有的捕获仍正常析构。初始化成功才把原始分配的所有权交给 Box。中途通过 ?、return 或取消退出时，清理已初始化的资源并释放原始分配，不调用未完成对象的析构器。
 - Box<T> 可以移动。(&b).get() 和 (&mut b).get_mut() 分别返回 &T、&mut T。析构时先销毁对象再释放存储。可以用 Vec<Box<T>> 存放不可移动的 T。[协程示例](../tests/memory/task.dx) 在两次轮询之间移动 Box 并扩容队列。
 
 ## Vec 与 String

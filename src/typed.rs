@@ -27,7 +27,7 @@ pub enum Site {
     Method(String, String, Ty),
 }
 struct Signature {
-    callback: Option<Callback>,
+    trailing: bool,
     id: Def,
     params: Vec<Ty>,
     ret: Ty,
@@ -49,7 +49,6 @@ fn finish(vars: Vec<Option<Ty>>, span: Span) -> Result<Vec<Ty>> {
 }
 #[derive(Clone)]
 pub struct Typed {
-    pub trailing: bool,
     pub attrs: Vec<ExprT>,
     pub constant: bool,
 
@@ -68,7 +67,6 @@ impl Typed {
     // expressions, constraints and assertions on the shared template.
     pub fn instantiate(&self) -> Self {
         Self {
-            trailing: self.trailing,
             attrs: vec![],
             constant: self.constant,
             sites: vec![],
@@ -146,22 +144,11 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
         {
             return Err(f.name.1.error("E0107 duplicate constructor or trace"));
         }
-        if let Some(cb) = &f.callback
-            && (Builtin::named(&cb.name.0).is_some()
-                || types.record(&cb.name.0).is_some()
-                || matches!(cb.name.0.as_str(), "size_of" | "same_type")
-                || types.trace && cb.name.0 == "trace")
-        {
-            return Err(cb
-                .name
-                .1
-                .error("E0801 callback name conflicts with a built-in or constructor"));
-        }
         if defs
             .insert(
                 f.name.0.clone(),
                 Signature {
-                    callback: f.callback.clone(),
+                    trailing: f.trailing,
                     id: Def(i),
                     params: f.params.iter().map(|p| p.1).collect(),
                     ret: f.ret,
@@ -208,7 +195,6 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
         let hook = sig.name.starts_with("drop.");
         let mut c = Checker::new(types, solver, &defs, &f.generics, f.ret);
         c.generated = Some(&generated);
-        c.callback = f.callback.as_ref();
         c.asynchronous = types.coroutines.contains_key(&sig.name);
         c.hook = hook;
         let mut attrs = vec![];
@@ -244,7 +230,6 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
             )?;
         }
         let function = Typed {
-            trailing: f.callback.is_some(),
             attrs,
             constant: f.constant,
 
@@ -326,7 +311,6 @@ struct Checker<'a> {
     captures: HashMap<String, (ExprT, Capture)>,
     fields: Vec<(Name, Ty)>,
     tries: Vec<Option<Ty>>,
-    callback: Option<&'a Callback>,
     in_lambda: bool,
     asynchronous: bool,
     types: &'a Types,
@@ -393,7 +377,6 @@ impl<'a> Checker<'a> {
             captures: HashMap::new(),
             fields: vec![],
             tries: vec![],
-            callback: None,
             in_lambda: false,
             asynchronous: false,
             sites: vec![],
@@ -417,9 +400,6 @@ impl<'a> Checker<'a> {
         }
         if self.fields.iter().any(|(label, _)| label.0 == n.0) {
             return Err(n.1.error("E0604 shadowed field iterator"));
-        }
-        if self.callback.is_some_and(|cb| cb.name.0 == n.0) {
-            return Err(n.1.error("E0801 binding shadows callback"));
         }
         let id = Local(self.locals.len());
         if self
@@ -702,24 +682,11 @@ impl<'a> Checker<'a> {
         out: Vec<ExprT>,
         explicit: Vec<Ty>,
         span: Span,
-        lambda: Option<Expr<Name, Name, Height>>,
+        trailing: bool,
         hint: Option<Ty>,
     ) -> Result<ExprT> {
         let mut out = out;
         let mut n = n;
-        if let Some(cb) = self.callback.filter(|cb| cb.name.0 == n.0) {
-            if lambda.is_some() || !explicit.is_empty() || out.len() != cb.params.len() {
-                return Err(n.1.error("E0801 callback argument count"));
-            }
-            for (a, t) in out.iter().zip(&cb.params) {
-                expect(a.info, *t, a.span, "E0801 callback argument")?;
-            }
-            return Ok(Expr {
-                kind: Kind::Invoke(out),
-                span,
-                info: cb.ret,
-            });
-        }
         if !self.types.coroutines.is_empty() {
             if matches!(n.0.as_str(), "await" | "yield_now") && !self.asynchronous {
                 return Err(n.1.error("E0701 suspension outside async fn"));
@@ -815,13 +782,8 @@ impl<'a> Checker<'a> {
             }
         }
         let signature = self.defs.get(key);
-        let callback = signature.and_then(|s| s.callback.as_ref());
-        if lambda.is_some() != callback.is_some() {
-            return Err(n.1.error(if lambda.is_some() {
-                "E0801 function requires #[trailing] to accept a lambda"
-            } else {
-                "E0801 missing trailing lambda"
-            }));
+        if trailing && !signature.is_some_and(|s| s.trailing) {
+            return Err(n.1.error("E0801 trailing closure requires #[trailing]"));
         }
         let (site, mut info) = if let Some(resolved) = slot {
             resolved
@@ -877,46 +839,6 @@ impl<'a> Checker<'a> {
                 if !self.types.infer(*t, a.info, &mut vars) {
                     return Err(a.span.error("E0103 argument type"));
                 }
-            }
-            if let (Some(cb), Some(raw)) = (callback, lambda) {
-                let Kind::Lambda(names, body) = raw.kind else {
-                    unreachable!()
-                };
-                if names.len() != cb.params.len() {
-                    return Err(raw.span.error("E0801 lambda parameter count"));
-                }
-                let known = vars
-                    .iter()
-                    .map(|v| v.unwrap_or(Ty::Never))
-                    .collect::<Vec<_>>();
-                self.scopes.push(HashMap::new());
-                let mut params = vec![];
-                for (name, &t) in names.into_iter().zip(&cb.params) {
-                    let ty = self.types.subst(t, &known);
-                    if unresolved(self.types, ty) {
-                        return Err(name.1.error(
-                            "E0801 specify lambda input types with explicit type arguments",
-                        ));
-                    }
-                    params.push(self.bind(name, false, ty)?);
-                }
-                let loops = std::mem::take(&mut self.loops);
-                let outer_tries = std::mem::take(&mut self.tries);
-                let nested = std::mem::replace(&mut self.in_lambda, true);
-                let cb_hint = self.types.subst(cb.ret, &known);
-                let (body, ty) =
-                    self.block_hint(body, (!unresolved(self.types, cb_hint)).then_some(cb_hint))?;
-                self.loops = loops;
-                self.in_lambda = nested;
-                self.tries = outer_tries;
-                if !self.types.infer(cb.ret, ty, &mut vars) {
-                    return Err(raw.span.error("E0801 lambda result type"));
-                }
-                out.push(Expr {
-                    kind: Kind::Lambda(params, body),
-                    span: raw.span,
-                    info: Ty::Unit,
-                });
             }
             for (slot, arg) in vars[count..].iter_mut().zip(&constants) {
                 let known = match arg.kind {
@@ -1253,7 +1175,7 @@ impl<'a> Checker<'a> {
                     return Err(label.1.error("E0604 conflicting field iterator"));
                 }
                 self.fields.push((label, t));
-                arg.kind = Kind::Inline(vec![], body);
+                arg.kind = Kind::Inline(body);
                 let body = self.expr(arg)?;
                 self.fields.pop();
                 expect(body.info, Ty::Unit, e.span, "E0604 field loop body")?;
@@ -1268,17 +1190,16 @@ impl<'a> Checker<'a> {
                 return result;
             }
             Kind::Builtin(op, args) => return self.builtin(op, args, e.span),
-            Kind::Lambda(..) => return Err(e.span.error("E0801 expected a #[trailing] function")),
-            Kind::Inline(_, body) => {
+            Kind::Lambda(..) => return Err(e.span.error("E0801 unexpected lambda body")),
+            Kind::Inline(body) => {
                 let loops = std::mem::take(&mut self.loops);
                 let nested = std::mem::replace(&mut self.in_lambda, true);
                 self.scopes.push(HashMap::new());
                 let (body, t) = self.block(body)?;
                 self.loops = loops;
                 self.in_lambda = nested;
-                (Kind::Inline(vec![], body), t)
+                (Kind::Inline(body), t)
             }
-            Kind::Invoke(..) => unreachable!(),
             Kind::Call(n, mut args, explicit) if n.0 == "$invoke" || self.callable_name(&n) => {
                 if !explicit.is_empty() {
                     return Err(n.1.error("E0803 unexpected closure type arguments"));
@@ -1294,7 +1215,17 @@ impl<'a> Checker<'a> {
                 };
                 return self.invoke_closure(recv, args, e.span);
             }
-            Kind::Call(mut n, mut args, mut explicit) => {
+            Kind::Call(mut n, args, explicit) if n.0.starts_with("$trailing.") => {
+                n.0.drain(.."$trailing.".len());
+                if self.callable_name(&n)
+                    || !n.0.starts_with('.') && !self.defs.get(&n.0).is_some_and(|s| s.trailing)
+                {
+                    return Err(n.1.error("E0801 trailing closure requires #[trailing]"));
+                }
+                let out = self.arguments(&n, args, &explicit, hint)?;
+                return self.call(n, out, explicit, e.span, true, hint);
+            }
+            Kind::Call(mut n, args, mut explicit) => {
                 if n.0.starts_with("$case.") || n.0 == "record.$record" {
                     let id = hint
                         .and_then(Ty::head)
@@ -1486,16 +1417,8 @@ impl<'a> Checker<'a> {
                     };
                     (Kind::Trace(Box::new(a)), ty)
                 } else {
-                    let lambda = if args
-                        .last()
-                        .is_some_and(|a| matches!(a.kind, Kind::Lambda(..)))
-                    {
-                        args.pop()
-                    } else {
-                        None
-                    };
                     let out = self.arguments(&n, args, &explicit, hint)?;
-                    return self.call(n, out, explicit, e.span, lambda, hint);
+                    return self.call(n, out, explicit, e.span, false, hint);
                 }
             }
             Kind::Field(base, name, _) => {
@@ -1722,11 +1645,7 @@ impl Checker<'_> {
                 out.push(recv);
                 continue;
             }
-            let mut expected = self
-                .callback
-                .filter(|c| c.name.0 == n.0)
-                .and_then(|c| c.params.get(i))
-                .copied();
+            let mut expected = None;
             let mut pattern = None;
             if let Some(s) = sig {
                 if i == 0 {
