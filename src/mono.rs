@@ -386,7 +386,8 @@ impl Collector<'_> {
                 }
             }
             Kind::Read(_) => (),
-            Kind::Inline(..) | Kind::Lambda(..) => unreachable!(),
+            Kind::Inline(body) => self.block(body, sites, inst)?,
+            Kind::Lambda(..) => unreachable!(),
             Kind::Lit(_) => (),
         }
         Ok(())

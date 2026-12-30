@@ -6,6 +6,7 @@ mod coroutine;
 mod demand;
 mod ffi;
 mod flow;
+mod format;
 mod imports;
 mod lex;
 mod llvm;

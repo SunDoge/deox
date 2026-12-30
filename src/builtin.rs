@@ -4,6 +4,7 @@ impl Builtin {
         Some(match name {
             ".len" | "len" => Self::Len,
             "assert" => Self::Assert,
+            "std$io$raw_write" => Self::Write,
             _ => Self::Cast(Ty::number_type(name)?),
         })
     }
@@ -73,10 +74,14 @@ impl Builtin {
             (Store, [Ty::Ref(i, true), v]) if types.elem(*i) == *v && types.movable(*v) => {
                 Ok(Ty::Unit)
             }
+            (Repeat(n), [t]) if types.copy(*t) => {
+                Ok(Ty::Array(types.intern(*t), Length::Fixed(n.into())))
+            }
             (Array, [first, ..]) if types.copy(*first) && args.iter().all(|a| a == first) => Ok(
                 Ty::Array(types.intern(*first), Length::Fixed(args.len() as u64)),
             ),
             (Cast(t), [from]) if from.numeric() && t.numeric() => Ok(t),
+            (Write, [Ty::I32, Ty::Slice(i, false)]) if types.elem(*i) == Ty::U8 => Ok(Ty::Usize),
             (Assert, [Ty::Bool]) => Ok(Ty::Unit),
             (Arithmetic(op), [a, b]) if a == b && a.supports(op) => Ok(
                 if matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Eq) {

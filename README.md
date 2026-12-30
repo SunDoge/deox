@@ -108,7 +108,7 @@ fn main() -> i32 {
 
 - UTF-8 文件，ASCII 标识符和 // 行注释。入口为唯一的 fn main() -> i32。
 - 函数可前向调用和递归。参数和返回类型必写。let 从初值推断类型，let mut 允许重新赋值。
-- i32 非负十进制字面量、true、false、括号、调用、回绕加法 +、同类型相等 ==、带 else 的 if 表达式和带值的 return。
+- i32、i64、u8、u32、u64、usize、f32、f64、bool，支持数值运算、显式转换、同类型相等 ==、带 else 的 if 表达式和带值的 return。
 - 分号或换行分隔语句。右花括号前无分号的尾表达式提供块值。详见[语义规则](spec/README.md)和[设计决定](spec/decisions.md)。
 
 src/lex.rs 和 parse.rs 解析源码，typed.rs 完成名称解析和类型检查。lower.rs 把带类型的表达式降为非 SSA MIR，verify.rs 校验控制流和初始化，llvm.rs 生成文本 IR，backend.rs 调用后端并链接。当前主要后端为 LLVM。
@@ -156,6 +156,17 @@ target/hash
 实现表及正负缓存按单次编译隔离。依赖源码在同一次编译中合并。泛型体检查、约束查询、缓存命中、实例化和 IR 字节数分别统计。
 
 ## 模块和标准库
+
+[GUI 基础 API](spec/gui.md) 包含浮点数学、格式化和分级日志。用 `pixi run target/debug/deox build examples/println.dx -o target/hello` 构建[完整示例](examples/println.dx)，运行 `target/hello` 查看输出。
+
+```deox
+import std.io;
+
+fn main() -> i32 {
+    io.println("Count: {}  FPS: {:.2}", 42, 59.875f32)
+    0
+}
+```
 
 使用 `import std.core` 后，通过 `core.unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build.debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
 

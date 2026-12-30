@@ -8,6 +8,7 @@ for example in owners modern async closures collections; do
     "$dx" build "examples/$example.dx" --target wasm32-wasi -O2 -o "$dir/$example.wasm"
 done
 "$dx" build examples/restart.dx --target wasm32-wasi --profile debug -O2 -o "$dir/restart.wasm"
+"$dx" build tests/wasm/output.dx --target wasm32-wasi -O2 -o "$dir/output.wasm"
 python tests/wasm/wasi.py "$dir"/*.wasm
 # Require the direct backend here so fallback cannot mask a broken worker.
 for name in web wasi; do

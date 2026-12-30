@@ -24,3 +24,33 @@ fn position(t: f32) -> f32 {
 ```
 
 参考[数学测试](../tests/run/math.dx)、[调试状态快照](demand.md)和[跨语言 Viewport 示例](../examples/ffi/math.dx)。
+
+## 终端输出、日志和文本构造
+
+```deox
+import std.io;
+import std.fmt;
+import std.log;
+import std.memory as mem;
+
+fn main() -> i32 {
+    let mut title = fmt.format_in(mem.allocator(), "Count: {}", 42)
+    fmt.write(&mut title, "  FPS: {:.2}", 59.875f32)
+    io.println("{}", title)
+    log.debug("bytes: {}", title.len())
+    0
+}
+```
+
+- `io.print`、`io.println` 写 stdout，`io.eprint`、`io.eprintln` 写 stderr。带 ln 的函数追加换行，单独调用 `io.println()` 输出空行。
+- `log.debug`、`log.info`、`log.warn`、`log.error` 带级别前缀和换行，写 stderr。release 会移除 debug 调用及其参数求值，业务副作用应放在调用外。
+- `fmt.format("…", ...)` 返回拥有所有权的 UTF-8 `mem.String`。`fmt.format_in(a, "…", ...)` 接收显式分配器。`fmt.write(&mut s, "…", ...)` 追加到已有字符串。如果追加中的后续字段可能借用了旧缓冲区，先用同一分配器暂存，避免扩容导致输入失效。UTF-8 校验或分配失败沿用 String 的陷阱行为。
+- 模板须为字面量。动态内容写 `io.println("{}", input)`。每个占位符按顺序取一个参数，从左向右各求值一次。借用 String 不会移走所有权。使用 `{{` 和 `}}` 表示花括号，百分号与内嵌零字节按原样输出。模板错误报 E1301，参数类型不匹配报 E1302。
+
+| 格式 | 行为 |
+| --- | --- |
+| `{}` | 整数十进制、bool、浮点、`&[u8]`、String 或相应共享引用。f32、f64 默认分别保留最多 7、15 位有效数字，去尾零，极小或极大值切换到科学计数法。 |
+| `{:.N}` | 浮点定点格式，N 取 0 至 18。对实际二进制值做一次最近偶数舍入，保留负零。 |
+| `{:x}`、`{:X}`、`{:b}`、`{:o}` | 小写或大写十六进制、二进制、八进制。负数用负号加绝对值。 |
+
+模板在编译期拆成普通调用。整数和十进制算法见 [render.dx](../lib/render.dx)，短行合并、长行分块和短写重试见 [io.dx](../lib/io.dx)。直接打印使用栈缓冲，单个字面量跳过缓冲。写入失败时停止该段输出，当前 API 不返回错误，也不保证多个线程输出整行原子性。WASI 使用标准输出，浏览器和 Node 的绑定允许提供 `dx_web_write(fd, bytes)` 接收各段字节。浏览器默认回退到 console，要求精确字节流时请提供回调。

@@ -26,14 +26,20 @@ for (const opt of ['0', '2', 's', 'z']) {
 
     const src = readFileSync(`bridge${opt}.wasm`);
     const module = await WebAssembly.compile(src);
-    assert.deepEqual(WebAssembly.Module.imports(module).map(x => x.name), ['change']);
+    assert.deepEqual(WebAssembly.Module.imports(module).map(x => x.name).sort(), ['change', 'dx_web_write']);
+    const writes = [];
     const { exports: api, memory, instance } = await loadBridge(module, {
+        dx_web_write(fd, bytes) {
+            writes.push([fd, new TextDecoder().decode(bytes)]);
+        },
         change(items, count) {
             items[1] += items[0];
             count.value += 1;
             return max;
         }
     });
+    api.label(59.875);
+    assert.deepEqual(writes, [[1,"FPS: 59.88 中文\n"], [2,"[INFO] ticks 42\n"]]);
     const record = {flag:false, large:0n, count:8, pair:[2,40]};
     api.mutate(record);
     assert.equal(record.flag,true);

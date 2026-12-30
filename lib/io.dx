@@ -1,0 +1,31 @@
+// Buffer short pieces into one write. Keep the data in the caller's slot so
+// a debug build never needs to pass a large array by value.
+struct Stream { fd: i32, used: usize }
+
+fn start(fd:i32) -> Stream { Stream(fd,0) }
+fn finish(out:&mut Stream, data:&mut [u8;512]) {
+    if out.used > 0 {
+        send(out.fd, &data[0..out.used])
+        out.used = 0
+    }
+}
+fn put(out:&mut Stream, data:&mut [u8;512], bytes:&[u8]) {
+    if bytes.len() > 512usize - out.used {
+        finish(&mut *out, &mut *data)
+        if bytes.len() > 512 {
+            send(out.fd,bytes)
+            return
+        }
+    }
+    for i in 0usize..bytes.len() { data[out.used + i] = bytes[i] }
+    out.used += bytes.len()
+}
+
+fn send(fd:i32, data:&[u8]) {
+    let mut at=0usize
+    while at<data.len() {
+        let wrote=raw_write(fd,&data[at..data.len()])
+        if wrote==0 || wrote>data.len()-at {return}
+        at+=wrote
+    }
+}

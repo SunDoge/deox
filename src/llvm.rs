@@ -310,6 +310,36 @@ impl Writer<'_> {
             self.access(m, args[0])
         };
         match op {
+            Write => {
+                let (ty, v) = self.access(m, args[1]);
+                let data = self.instruction(format!("extractvalue {ty} {v}, 0"));
+                let len = self.instruction(format!("extractvalue {ty} {v}, 1"));
+                let target = self.types.target.unwrap_or(crate::target::HOST);
+                if target.windows() {
+                    self.declarations
+                        .insert("declare i32 @_write(i32, ptr, i32)".into());
+                    let small = self.instruction(format!("icmp ult i64 {len}, 2147483647"));
+                    let capped =
+                        self.instruction(format!("select i1 {small}, i64 {len}, i64 2147483647"));
+                    let count = self.instruction(format!("trunc i64 {capped} to i32"));
+                    let n = self.instruction(format!(
+                        "call i32 @_write(i32 {x}, ptr {data}, i32 {count})"
+                    ));
+                    self.instruction(format!("sext i32 {n} to i64"))
+                } else {
+                    let name = if target.web() {
+                        self.declarations.insert(r#"declare i32 @dx_web_write(i32, ptr, i32) "wasm-import-module"="env" "wasm-import-name"="dx_web_write""#.into());
+                        "dx_web_write"
+                    } else {
+                        self.declarations
+                            .insert(format!("declare {word} @write(i32, ptr, {word})"));
+                        "write"
+                    };
+                    self.instruction(format!(
+                        "call {word} @{name}(i32 {x}, ptr {data}, {word} {len})"
+                    ))
+                }
+            }
             Assert => {
                 if self.sources.is_some_and(|s| !s.tests.is_empty()) {
                     let site = self.site(self.current);
@@ -516,6 +546,10 @@ impl Writer<'_> {
                     };
                 }
                 let value = match *r {
+                    Rvalue::Builtin(Builtin::Repeat(n), ref args, _) => {
+                        self.repeat(m, *i, args[0], n);
+                        continue;
+                    }
                     Rvalue::Builtin(op, ref args, _) => self.builtin(m, op, args, m.locals[*i]),
                     Rvalue::Address(op, ref path, _, _) => {
                         let base = op.local().unwrap().0;

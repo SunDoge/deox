@@ -1,3 +1,6 @@
+import std.io;
+import std.log;
+import std.fmt;
 import std.math;
 import std.memory as mem;
 
@@ -42,3 +45,8 @@ struct Metrics { x: f32, time: i64, scale: f64, color: u32 }
 #[export] fn round_double(x:f64)->f64 { math.round(x) }
 #[export] fn round_single(x:f32)->f32 { math.round(x) }
 #[export] fn snap(x:f32)->f32 { math.clamp(math.lerp(0, 2, x), 0, 2) }
+#[export] fn label(x:f64) {
+    let text=fmt.format("FPS: {:.2}",x)
+    io.println("{} 中文", text)
+    log.info("ticks {}",42)
+}

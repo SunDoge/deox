@@ -88,6 +88,7 @@ pub fn parse(
         expanding: vec![],
         generics: vec![],
         types: Types {
+            debug,
             visibility,
             target,
             record_params,
@@ -1204,16 +1205,28 @@ impl<'a> Parser<'a> {
             closure.kind
         } else if self.eat("[") {
             let mut args = vec![];
+            let mut array = Builtin::Array;
             while !self.eat("]") {
                 let a = self.expr(0, d + 1)?;
                 height = height.max(1 + a.info);
                 args.push(a);
+                if args.len() == 1 && self.eat(";") {
+                    let count = self.cur();
+                    let (n, suffix) = number(count)?;
+                    if n > u32::MAX as u64 || !matches!(suffix, None | Some(Ty::Usize)) {
+                        return Err(count.span.error("E0301 invalid array length"));
+                    }
+                    self.pos += 1;
+                    self.need("]")?;
+                    array = Builtin::Repeat(n as u32);
+                    break;
+                }
                 if !self.eat(",") {
                     self.need("]")?;
                     break;
                 }
             }
-            Kind::Builtin(Builtin::Array, args)
+            Kind::Builtin(array, args)
         } else if self.at("if") && self.tokens[self.pos + 1].text == "let" {
             self.pos += 2;
             let (_, v) = self.pattern_test(d, false)?;
@@ -1352,7 +1365,7 @@ impl<'a> Parser<'a> {
                 }
                 let args = self.list(|p| p.expr(0, d + 1))?;
                 height += args.iter().map(|a| a.info).max().unwrap_or(0);
-                Kind::Call(n, args, explicit)
+                crate::format::expand(&mut self.types, n, args, explicit)?
             } else if dot {
                 Kind::Call(n, vec![], explicit)
             } else {

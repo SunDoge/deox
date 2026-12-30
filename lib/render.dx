@@ -1,0 +1,155 @@
+// Private shared conversion routines. The caller supplies the scratch space.
+import std.math;
+fn boolean(value:bool) -> &[u8] {
+    if value { "true" } else { "false" }
+}
+fn integer(buf:&mut [u8;384], value:u64, radix:u64, upper:bool) -> &[u8] {
+    let mut n = value
+    let mut pos = 384usize
+    let digits = if upper { "0123456789ABCDEF" } else { "0123456789abcdef" }
+    while true {
+        pos -= 1
+        buf[pos] = digits[usize(n % radix)]
+        n /= radix
+        if n == 0 { break }
+    }
+    &buf[pos..384]
+}
+fn signed(buf:&mut [u8;384], value:i64, radix:u64, upper:bool) -> &[u8] {
+    if value >= 0 { return integer(&mut *buf,u64(value),radix,upper) }
+    let size=integer(&mut *buf,u64(~value)+1,radix,upper).len()
+    let start=383usize-size
+    buf[start]=45
+    &buf[start..384]
+}
+
+// Convert m * 2^e into a decimal integer times 10^-scale. Base 10^9
+// limbs allow 13 powers of 5 or 30 powers of 2 per multiply in u64.
+// A finite f64 needs at most 53 binary significand bits and 1074 powers
+// of 5, i.e. at most 767 decimal digits, including all rounding digits.
+fn expand(digits:&mut [u8;768], m:u64, e:i32) -> i32 {
+    let mut limbs=[0u64;86]
+    limbs[0]=m%1000000000
+    limbs[1]=m/1000000000
+    let mut count=if limbs[1]==0 {1usize} else {2usize}
+    let mut power=e
+    while power!=0 {
+        let mut factor=1u64
+        if power>0 {
+            let step=math.min(30,power)
+            factor=1u64 << u64(step)
+            power-=step
+        } else {
+            if power<=-13 {
+                factor=1220703125
+                power+=13
+            } else {
+                while power<0 { factor*=5; power+=1 }
+            }
+        }
+        let mut carry=0u64
+        for i in 0usize..count {
+            let v=limbs[i]*factor+carry
+            limbs[i]=v%1000000000
+            carry=v/1000000000
+        }
+        while carry!=0 {
+            limbs[count]=carry%1000000000
+            carry/=1000000000
+            count+=1
+        }
+    }
+    let mut n=0usize
+    for i in 0usize..count {
+        let mut part=limbs[i]
+        let end=n+9
+        while n<end {
+            digits[n]=u8(part%10)
+            n+=1
+            part/=10
+            if i+1==count && part==0 {break}
+        }
+    }
+    i32(n)
+}
+
+// Digits are least significant first. Round once, ties to even.
+fn rounded(d:&mut [u8;768], n:i32, cut:i32) -> i32 {
+    if cut<=0 || cut>n {return n}
+    let k=usize(cut)
+    let mut up=d[k-1]>5
+    if d[k-1]==5 {
+        up=d[k]%2==1
+        for i in 0usize..k-1 {
+            if d[i]!=0 {up=true;break}
+        }
+    }
+    if up {
+        let mut i=k
+        while d[i]==9 {d[i]=0;i+=1}
+        d[i]+=1
+        return math.max(n,i32(i)+1)
+    }
+    n
+}
+
+// A fixed precision is a number of fractional digits. The default uses
+// 7 (f32) or 15 (f64) significant digits and trims insignificant zeros.
+fn decimal(buf:&mut [u8;384], value:f64, places:i32, single:bool) -> &[u8] {
+    if math.is_nan(value) {return "NaN"}
+    let bits=math.to_bits(value)
+    let negative=bits>>63!=0
+    if !math.is_finite(value) {
+        if negative {return "-inf"}
+        return "inf"
+    }
+    let exponent=i32((bits>>52) & 2047)
+    let mut m=bits & 0x000f_ffff_ffff_ffff
+    let mut e=math.max(1,exponent)-1075
+    if exponent!=0 {m|=1u64<<52}
+    if m==0 {e=0}
+    while e<0 && (m&1)==0 {m>>=1;e+=1}
+    let scale=math.max(0,-e)
+    let mut d=[0u8;768]
+    let count=expand(&mut d,m,e)
+    let precision=if single {7} else {15}
+    let mut cut=if places>=0 {scale-places} else {math.max(0,count-precision)}
+    let len=rounded(&mut d,count,cut)
+    let point=len-scale
+    let mut first=math.max(0,point-1)
+    let mut last= -places
+    let mut dot= -1
+    let scientific=places<0 && (point>precision || point<=-4)
+    if places<0 {
+        while cut<len-1 && d[usize(cut)]==0 {cut+=1}
+        if scientific {
+            first=point-1
+            last=cut-scale
+            dot=first-1
+        } else {
+            last=math.min(0,cut-scale)
+        }
+    }
+    let mut pos=0usize
+    if negative {buf[0]=45;pos=1}
+    let mut power=first
+    while power>=last {
+        if power==dot {buf[pos]=46;pos+=1}
+        let i=power+scale
+        let digit=if i>=0 && i>=cut && i<len {d[usize(i)]} else {0u8}
+        buf[pos]=48+digit
+        pos+=1
+        power-=1
+    }
+    if scientific {
+        buf[pos]=101
+        pos+=1
+        if first<0 {buf[pos]=45;pos+=1}
+        let exp=math.abs(first)
+        if exp>=100 {buf[pos]=48+u8(exp/100);pos+=1}
+        if exp>=10 {buf[pos]=48+u8(exp/10%10);pos+=1}
+        buf[pos]=48+u8(exp%10)
+        pos+=1
+    }
+    &buf[0..pos]
+}

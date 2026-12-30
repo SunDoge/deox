@@ -1,4 +1,5 @@
 mod closures;
+mod format;
 mod loops;
 use crate::{syntax::*, traits::Solver};
 use std::collections::HashMap;
@@ -129,7 +130,19 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
         validate(types, i, &mut marks, 0)?
     }
     let mut defs = HashMap::new();
+    let output = types.record("std$io$Stream").is_some();
+    let target = types.target.unwrap_or(crate::target::HOST);
+    let write = if target.web() {
+        "dx_web_write"
+    } else if target.windows() {
+        "_write"
+    } else {
+        "write"
+    };
     for (i, f) in items.iter().enumerate() {
+        if output && f.name.0 == write {
+            return Err(f.name.1.error("E1302 reserved std.io runtime symbol"));
+        }
         if types.lifetime && matches!(f.name.0.as_str(), "dx_borrow" | "dx_expire" | "dx_access") {
             return Err(f.name.1.error("E0107 reserved lifetime runtime symbol"));
         }
@@ -1185,6 +1198,7 @@ impl<'a> Checker<'a> {
                 }
                 return integer(v, suffix.or(hint), e.span);
             }
+            Kind::Builtin(Builtin::Format(sink), args) => return self.format(sink, args, e.span),
             Kind::Builtin(Builtin::For(inclusive), args) => {
                 return self.for_loop(args, inclusive, e.span);
             }
@@ -1212,7 +1226,9 @@ impl<'a> Checker<'a> {
                 };
                 (Kind::Binary(Op::Xor, Box::new(x), Box::new(y)), t)
             }
-            Kind::Builtin(Builtin::Array, args) if matches!(hint, Some(Ty::Array(..))) => {
+            Kind::Builtin(op @ (Builtin::Array | Builtin::Repeat(_)), args)
+                if matches!(hint, Some(Ty::Array(..))) =>
+            {
                 let Some(Ty::Array(i, _)) = hint else {
                     unreachable!()
                 };
@@ -1224,7 +1240,7 @@ impl<'a> Checker<'a> {
                         kind: Kind::Builtin(Builtin::Hint(self.types.elem(i)), vec![a]),
                     })
                     .collect();
-                return self.builtin(Builtin::Array, args, e.span);
+                return self.builtin(op, args, e.span);
             }
             Kind::Read(n) if self.capture(&n).is_some() => {
                 return self.read_capture(&n, projection);

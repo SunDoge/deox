@@ -8,6 +8,7 @@ const { exports: api } = await instantiate(source, {
 const length: number = api.greet('世界');
 api.scale(new Int32Array([length]), 2);
 const { exports: extra } = await bridge(source, {
+    dx_web_write(fd, bytes) { console.log(fd, new TextDecoder().decode(bytes)); },
     change(items, count) {
         count.value += items.length;
         return 42n;

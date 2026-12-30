@@ -1,0 +1,8 @@
+// Compiler-generated calls use the same allocation and UTF-8 checks as String.
+import std.memory as mem;
+
+fn start() -> mem.String { mem.String.new() }
+fn start_in(a: mem.Allocator) -> mem.String { mem.String.new_in(a) }
+fn put(out: &mut mem.String, text: &[u8]) { out.push_str(text) }
+fn stage(out:&mut mem.String) -> mem.String { mem.String.new_in(out.allocator()) }
+fn finish(out:&mut mem.String, value:mem.String) { out.push_str(value.as_bytes()) }

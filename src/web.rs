@@ -120,6 +120,9 @@ pub fn bindings(
     ] {
         if typescript {
             writeln!(out, "export interface {label} {{").unwrap();
+            if import && types.record("std$io$Stream").is_some() {
+                out.push_str("  dx_web_write?(fd: number, bytes: Uint8Array): void;\n");
+            }
         }
         for m in module.iter().filter(|m| names.contains(&m.sig.name)) {
             let f = &m.sig;

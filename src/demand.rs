@@ -62,11 +62,44 @@ pub fn deferred(tokens: &[Token<'_>]) -> HashMap<usize, usize> {
         if !seen.insert(name) {
             continue;
         }
+        if let Some((sink, _, _)) = crate::format::named(name) {
+            work.extend([
+                "std$render$integer",
+                "std$render$signed",
+                "std$render$decimal",
+                "std$render$boolean",
+            ]);
+            match sink {
+                crate::format::Sink::Stream(_) => {
+                    work.extend(["std$io$start", "std$io$put", "std$io$finish"])
+                }
+                _ => work.extend([
+                    "std$fmt$start",
+                    "std$fmt$start_in",
+                    "std$fmt$put",
+                    "std$fmt$stage",
+                    "std$fmt$finish",
+                ]),
+            }
+        }
         if let Some(starts) = candidates.get(name) {
             for start in starts {
                 let end = skip.remove(start).unwrap();
-                for pair in tokens[start + 1..end].windows(2) {
+                for (index, pair) in tokens[start + 1..end].windows(2).enumerate() {
                     if matches!(pair[1].text, "(" | "::") {
+                        if matches!(
+                            crate::format::named(pair[0].text),
+                            Some((crate::format::Sink::Stream(_), _, _))
+                        ) {
+                            let at = start + index + 3;
+                            if tokens[at].text == ")"
+                                || (tokens[at].text.starts_with('"')
+                                    && tokens.get(at + 1).is_some_and(|t| t.text == ")"))
+                            {
+                                work.push("std$io$send");
+                                continue;
+                            }
+                        }
                         work.push(pair[0].text);
                     }
                 }

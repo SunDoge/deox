@@ -145,12 +145,21 @@ pub fn scan(
             name.into(),
             Symbol {
                 internal: format!("{prefix}{name}"),
-                public: true,
+                public: name != "raw_write",
                 function: true,
             },
         );
     };
     match prefix {
+        "std$io$" => ["print", "println", "eprint", "eprintln", "raw_write"]
+            .into_iter()
+            .for_each(builtin),
+        "std$log$" => ["debug", "info", "warn", "error"]
+            .into_iter()
+            .for_each(builtin),
+        "std$fmt$" => ["format", "format_in", "write"]
+            .into_iter()
+            .for_each(builtin),
         "std$memory$" => ["boxed", "box_in", "try_box_in"]
             .into_iter()
             .for_each(builtin),

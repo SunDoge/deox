@@ -267,3 +267,55 @@ rev.end{label}:"
             .push_str("  call void @free(ptr %data)\n  ret void\n}\n");
     }
 }
+
+impl Writer<'_> {
+    // Fill the final array slot directly. The element was evaluated once by MIR.
+    pub(super) fn repeat(&mut self, m: &Mir, dst: usize, arg: Operand, n: u32) {
+        if n == 0 {
+            return;
+        }
+        let ptr = self.slot(dst);
+        if matches!(
+            arg,
+            Operand::Const(
+                Value::Int(0)
+                    | Value::U32(0)
+                    | Value::I64(0)
+                    | Value::Byte(0)
+                    | Value::Usize(0)
+                    | Value::Wide(0)
+                    | Value::F32(0)
+                    | Value::F64(0)
+                    | Value::Bool(false)
+                    | Value::Unit
+            )
+        ) {
+            let t = m.locals[dst].ir(self.types);
+            let word = self.types.layout().word;
+            self.declarations.insert(format!(
+                "declare void @llvm.memset.p0.{word}(ptr, i8, {word}, i1 immarg)"
+            ));
+            self.line(format!("call void @llvm.memset.p0.{word}(ptr {ptr}, i8 0, {word} ptrtoint (ptr getelementptr ({t}, ptr null, {word} 1) to {word}), i1 false)"));
+            return;
+        }
+        let (t, x) = self.operand(m, arg);
+        let word = self.types.layout().word;
+        let id = self.id;
+        self.id += 1;
+        writeln!(
+            self.out,
+            "  br label %fill.start{id}
+fill.start{id}:
+  br label %fill{id}
+fill{id}:
+  %index{id} = phi {word} [0, %fill.start{id}], [%next{id}, %fill{id}]
+  %item{id} = getelementptr {t}, ptr {ptr}, {word} %index{id}
+  store {t} {x}, ptr %item{id}
+  %next{id} = add {word} %index{id}, 1
+  %done.fill{id} = icmp eq {word} %next{id}, {n}
+  br i1 %done.fill{id}, label %filled{id}, label %fill{id}
+filled{id}:"
+        )
+        .unwrap();
+    }
+}

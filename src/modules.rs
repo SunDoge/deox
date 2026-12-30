@@ -201,7 +201,25 @@ impl Sources {
         let (name, tail) = parts.split_first().unwrap();
         if name == "std" {
             let key = parts.join(".");
+            // Formatting expands into ordinary calls to these private helpers.
+            if matches!(key.as_str(), "std.io" | "std.log" | "std.fmt") {
+                self.add(
+                    Path::new("std.render"),
+                    include_str!("../lib/render.dx"),
+                    usize::MAX,
+                )?;
+                if key == "std.log" {
+                    self.add(
+                        Path::new("std.io"),
+                        include_str!("../lib/io.dx"),
+                        usize::MAX,
+                    )?;
+                }
+            }
             let src = match key.as_str() {
+                "std.io" => include_str!("../lib/io.dx"),
+                "std.log" => "",
+                "std.fmt" => include_str!("../lib/fmt.dx"),
                 "std.collections" => include_str!("../lib/collections.dx"),
                 "std.memory" => include_str!("../lib/memory.dx"),
                 "std.math" => "",
