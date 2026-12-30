@@ -32,3 +32,5 @@ target/debug/deox check examples/specialize.dx --strict
 target/debug/deox build examples/specialize.dx --emit=llvm-ir | opt -passes=verify -disable-output
 target/debug/deox check examples/modern.dx --borrow --strict
 target/debug/deox build examples/modern.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox check examples/closures.dx --borrow --strict
+target/debug/deox build examples/closures.dx --emit=llvm-ir | opt -passes=verify -disable-output

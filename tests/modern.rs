@@ -237,3 +237,117 @@ fn invalid_integer_operations_trap() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn closure_factories_and_specialization() {
+    let example = include_str!("../examples/closures.dx");
+    native("closures", example, "");
+    let ir = deox::compile(example, "closures.dx", false, &mut deox::Timer::new(false)).unwrap();
+    assert!(ir.contains("call i32 @closure.") && !ir.contains("malloc"));
+    native(
+        "closure-generics",
+        r#"
+        fn transform<T,U>(x:T,f:impl Fn(T)->U)->U { f(x) }
+        fn pass(f:impl Fn()->i32)->impl Fn()->i32 {f}
+        fn wrapper(x:i32)->impl Fn()->i32{make(x)}
+        fn twice(f:impl Fn(i32)->i32, n:i32)->i32 {f(f(n))}
+        fn forward(g:impl Fn(i32)->i32)->i32 { twice(g,20) }
+        fn main()->i32 {
+            let z=[] || { 3 }
+            let plus=[] |x:i32, y:i32| -> i32 { return x+y }
+            assert(plus(z(),4)==7)
+            assert(make(1u8)()==1u8)
+            assert(pass(wrapper(42))()==42)
+            assert(transform(42,[] |x| {x==42}))
+            assert(transform::<i32,u8>(42,[] |x| {u8(x)})==42u8)
+            assert(forward([] |x| {x+11})==42)
+            let a=offset(2)
+            let b=[move a] |n:i32| {a(n)}
+            b(40)
+        }
+        fn make<T:Copy>(n:T)->impl Fn()->T{[n] || {n}}
+        fn offset(n:i32)->impl Fn(i32)->i32{return [n] |x| {n+x}}
+    "#,
+        "",
+    );
+}
+
+#[test]
+fn closure_borrows_and_drop() {
+    native(
+        "closure-borrow",
+        r#"
+        fn sum(f:impl FnMut(i32)->i32)->i32{f(11)+f(10)}
+        fn main()->i32 {
+            let n=3
+            let mut acc=0
+            let mut g=[&n,&mut acc] |i:i32| {acc+=i;acc+n}
+            assert(g(2)==5)
+            let result=sum(g)
+            assert(acc==23)
+            result
+        }
+    "#,
+        "",
+    );
+    native(
+        "closure-drop",
+        r#"
+        mod memory;
+        struct R{n:i32}
+        impl Drop for R{fn drop(self){trace(self.n)}}
+        fn make(r:R)->impl Fn()->i32{[move r] || {r.n}}
+        fn singleton<T:Move>(x:T)->Vec<T>{
+            let mut v=Vec::<T>.new()
+            v.push(x)
+            v
+        }
+        fn main()->i32{
+            let mut v=singleton(make(R(20)))
+            v.push(make(R(22)))
+            assert(v[0]()==20)
+            v[0]()+v[1]()
+        }
+    "#,
+        "22\n20\n",
+    );
+}
+
+#[test]
+fn closure_diagnostics() {
+    for (src, code) in [
+        ("fn main()->i32{let x=42;let f=[] || {x};f()}", "E0102"),
+        ("fn main()->i32{let x=42;let f=[x,x] || {x};f()}", "E0803"),
+        ("fn main()->i32{let x=42;let f=[x] || {x=1;x};f()}", "E0803"),
+        ("fn main()->i32{let x=42;let f=[&mut x] || {x};0}", "E0301"),
+        ("fn main()->i32{let x=42;let f=[mut x] || {x};f()}", "E0301"),
+        ("fn main()->i32{let f=[] |n| {n};f(1)}", "E0803"),
+        ("fn main()->i32{let f=[] || {42};f(1)}", "E0803"),
+        ("fn main()->i32{let f=[] |x:i32| {x};f(false)}", "E0803"),
+        ("fn main()->i32{let f=[] || {42};let g=f;f()}", "E0201"),
+        (
+            "fn bad()->impl Fn()->i32{let n=42;[&n] || {n}} fn main()->i32{0}",
+            "E0803",
+        ),
+        (
+            "fn run(f:impl Fn()->i32)->i32{f()} fn main()->i32{run([] || {true})}",
+            "E0803",
+        ),
+        (
+            "struct R{n:i32} fn main()->i32{let r=R(1);let f=[r] || {r.n};f()}",
+            "E0803",
+        ),
+        (
+            "struct R{n:i32} fn main()->i32{let r=R(1);let f=[move r] || {r.n};r.n}",
+            "E0201",
+        ),
+        (
+            "struct R{n:i32} fn main()->i32{let r=R(1);let f=[move r] || {r};0}",
+            "E0803",
+        ),
+    ] {
+        let err =
+            deox::compile(src, "closures.dx", false, &mut deox::Timer::new(false)).unwrap_err();
+        assert!(err.contains(code), "{src}\n{err}");
+    }
+}

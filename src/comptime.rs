@@ -166,6 +166,20 @@ impl Eval<'_> {
     }
     fn resolve(&mut self, id: Def, s: Span) -> Result<(Def, Vec<Ty>)> {
         Ok(match &self.sites[id.0] {
+            Site::Closure(receiver) => {
+                let t = self.types.subst(*receiver, self.bindings);
+                let c = t
+                    .head()
+                    .and_then(|i| self.types.closure(i))
+                    .ok_or_else(|| s.error("E0803 expected closure"))?;
+                let (def, _) = c
+                    .target
+                    .get()
+                    .ok_or_else(|| s.error("E0803 unresolved closure"))?;
+                let mut args = self.types.args(t);
+                args.truncate(c.generics);
+                (Def(*def), args)
+            }
             Site::Direct(def, vars, ct) => {
                 let mut bindings = vars
                     .iter()

@@ -1,3 +1,4 @@
+mod closure;
 mod expressions;
 mod type_fn;
 use crate::{
@@ -56,6 +57,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
         }
     }
     let mut p = Parser {
+        factory: None,
         tokens,
         pos: 0,
         names,
@@ -113,7 +115,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
                 return Err(p.cur().span.error("E0504 expected export fn"));
             }
             let f = p.function(None, false, false)?;
-            if !f.generics.is_empty() || f.name.0 == "main" {
+            if !f.generics.is_empty() || f.ret == Ty::Never || f.name.0 == "main" {
                 return Err(f
                     .name
                     .1
@@ -126,7 +128,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             let span = p.cur().span;
             p.need("fn")?;
             let name = p.name()?;
-            let (params, ret) = p.signature(None, false, None, false)?;
+            let (params, ret) = p.signature(None, false, None, None)?;
             p.need(";")?;
             if name.0 == "main" {
                 return Err(span.error("E0504 cannot import main"));
@@ -193,7 +195,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             while !p.eat("}") {
                 p.need("fn")?;
                 let method = p.name()?;
-                let (params, ret) = p.signature(Some(Ty::Param(0)), false, None, false)?;
+                let (params, ret) = p.signature(Some(Ty::Param(0)), false, None, None)?;
                 let proto = Prototype {
                     params: params.into_iter().map(|a| a.1).collect(),
                     ret,
@@ -354,6 +356,25 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
         }
     }
     let mut types = p.types;
+    types.closure_base = types.records.len();
+    for c in &types.closures {
+        let arity = c.generics + c.captures.len();
+        let fields = c
+            .captures
+            .iter()
+            .enumerate()
+            .map(|(i, (n, _))| (Name(format!("$capture{i}"), n.1), Ty::Param(c.generics + i)))
+            .collect();
+        types.record_params.push(vec![None; arity]);
+        types.records.push(Record {
+            enumeration: false,
+            arity,
+            fields,
+            copy: false,
+            hook: None,
+            name: Name(format!("$closure.{}", types.records.len()), c.span),
+        });
+    }
     crate::coroutine::expand(&mut types, &mut functions, async_bodies)?;
     for ((name, head), imp) in &types.implementations {
         if let Ty::Struct(id) = *head
@@ -385,6 +406,7 @@ fn scalar(t: Token) -> Result<Ty> {
     }
 }
 struct Parser<'a> {
+    factory: Option<usize>,
     type_fns: std::collections::HashMap<String, type_fn::TypeFn>,
     ct: crate::comptime::State,
     generics: Generics,
@@ -679,7 +701,7 @@ impl<'a> Parser<'a> {
         owner: Option<Ty>,
         hook: bool,
         mut trailing: Option<&mut Option<Callback>>,
-        allow_ct: bool,
+        free_function: Option<Span>,
     ) -> Result<(Vec<(Name, Ty)>, Ty)> {
         let mut first = true;
         let mut position = 0;
@@ -688,7 +710,7 @@ impl<'a> Parser<'a> {
             position += 1;
             if p.eat("comptime") {
                 let name = p.name()?;
-                if !allow_ct || p.generics.iter().any(|g| g.name.0 == name.0) {
+                if free_function.is_none() || p.generics.iter().any(|g| g.name.0 == name.0) {
                     return Err(name
                         .1
                         .error("E0604 invalid or duplicate comptime parameter"));
@@ -739,6 +761,23 @@ impl<'a> Parser<'a> {
                 )));
             }
             p.need(":")?;
+            if free_function.is_some() && p.eat("impl") {
+                if p.generics.iter().any(|g| g.position.is_some()) {
+                    return Err(n
+                        .1
+                        .error("E0803 put closure parameters before comptime values"));
+                }
+                let spec = p.callable()?;
+                p.types.callable_params.insert(n.1.start, spec);
+                let ty = Ty::Param(p.generics.len());
+                p.generics.push(Generic {
+                    name: Name(format!("$fn{}", n.1.start), n.1),
+                    bounds: vec![],
+                    value: None,
+                    position: None,
+                });
+                return Ok(Some((n, ty)));
+            }
             if p.eat("fn") {
                 let slot = trailing
                     .as_deref_mut()
@@ -767,7 +806,19 @@ impl<'a> Parser<'a> {
         if owner.is_some() && params.is_empty() {
             return Err(self.cur().span.error("E0203 expected self"));
         }
-        let ret = if self.eat("->") { self.ty()? } else { Ty::Unit };
+        let ret = if self.eat("->") {
+            if let Some(span) = free_function
+                && self.eat("impl")
+            {
+                let spec = self.callable()?;
+                self.types.callable_returns.insert(span.start, spec);
+                Ty::Never
+            } else {
+                self.ty()?
+            }
+        } else {
+            Ty::Unit
+        };
         Ok((params, ret))
     }
     fn function(&mut self, owner: Option<Ty>, hook: bool, inherent: bool) -> Result<Function> {
@@ -816,8 +867,11 @@ impl<'a> Parser<'a> {
             if associated { None } else { owner },
             hook,
             trailing.then_some(&mut callback),
-            owner.is_none(),
+            owner.is_none().then_some(name.1),
         )?;
+        if ret == Ty::Never && (constant || trailing) {
+            return Err(name.1.error("E0803 invalid closure factory"));
+        }
         let resume = self.pos;
         for (start, end) in saved {
             self.pos = start;
@@ -833,7 +887,30 @@ impl<'a> Parser<'a> {
                 .1
                 .error("E0801 expected ordinary function or inherent method"));
         }
-        let body = self.block(0)?;
+        self.factory = (ret == Ty::Never).then_some(name.1.start);
+        let mut body = self.block(0)?;
+        self.factory = None;
+        if let Some(spec) = self.types.callable_returns.get(&name.1.start) {
+            if body.tail.is_none()
+                && matches!(body.stmts.last(), Some(Stmt::Return(_)))
+                && let Some(Stmt::Return(e)) = body.stmts.pop()
+            {
+                body.tail = Some(Box::new(e));
+            }
+            if let Some(Expr {
+                kind: Kind::Builtin(Builtin::Closure(id), _),
+                ..
+            }) = body.tail.as_deref()
+            {
+                let c = &mut self.types.closures[id - self.names.len()];
+                for (t, &hint) in c.params.iter_mut().zip(&spec.params) {
+                    if *t == Ty::Never {
+                        *t = hint;
+                    }
+                }
+                c.result.get_or_insert(spec.ret);
+            }
+        }
         Ok(Function {
             callback,
             attrs,
@@ -1108,6 +1185,11 @@ impl<'a> Parser<'a> {
             } else {
                 Kind::Builtin(Builtin::Load, vec![base])
             }
+        } else if self.at("[") && self.closure_start() {
+            self.pos += 1;
+            let closure = self.closure(t.span, d)?;
+            height = closure.info;
+            closure.kind
         } else if self.eat("[") {
             let mut args = vec![];
             while !self.eat("]") {
@@ -1245,6 +1327,13 @@ impl<'a> Parser<'a> {
                 }
                 Kind::Call(Name(format!("record.{}", n.0), n.1), args, explicit)
             } else if self.at("(") && !self.cur().newline {
+                if let Some(factory) = self.factory {
+                    self.types
+                        .factory_calls
+                        .entry(factory)
+                        .or_default()
+                        .push(n.0.clone());
+                }
                 let args = self.list(|p| p.expr(0, d + 1))?;
                 height += args.iter().map(|a| a.info).max().unwrap_or(0);
                 Kind::Call(n, args, explicit)
@@ -1265,6 +1354,20 @@ impl<'a> Parser<'a> {
         let mut eq = false;
 
         while !self.cur().newline {
+            if self.at("(") {
+                let mut args = self.list(|p| p.expr(0, d + 1))?;
+                height = 1 + height.max(args.iter().map(|e| e.info).max().unwrap_or(0));
+                if height > 128 {
+                    return Err(t.span.error("E0002 expression too deep"));
+                }
+                args.insert(0, left);
+                left = node(
+                    Kind::Call(Name("$invoke".into(), t.span), args, vec![]),
+                    t.span.to(self.tokens[self.pos - 1].span),
+                    height,
+                );
+                continue;
+            }
             if self.eat("?") {
                 height += 1;
                 if height > 128 {

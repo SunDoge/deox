@@ -1,3 +1,4 @@
+mod closures;
 mod loops;
 use crate::{syntax::*, traits::Solver};
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ pub struct Sig {
 
 #[derive(Clone)]
 pub enum Site {
+    Closure(Ty),
     Direct(Def, Vec<Ty>, Vec<ExprT>),
     Method(String, String, Ty),
 }
@@ -121,7 +123,7 @@ fn validate(types: &Types, i: usize, marks: &mut [u8], depth: usize) -> Result<(
     marks[i] = 2;
     Ok(())
 }
-pub fn check(items: Vec<Function>, types: &Types, solver: &Solver) -> Result<Vec<Typed>> {
+pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result<Vec<Typed>> {
     types.validate_impls(&items)?;
     let mut marks = vec![0; types.records.len()];
     for i in 0..marks.len() {
@@ -184,63 +186,87 @@ pub fn check(items: Vec<Function>, types: &Types, solver: &Solver) -> Result<Vec
         }
         .error("E0108 missing main"));
     }
-    items
-        .into_iter()
-        .map(|f| {
-            *types.env.borrow_mut() = f.generics.clone();
-            let generic = !f.generics.is_empty();
-            if generic {
-                solver.bodies.set(solver.bodies.get() + 1)
+    let generated = std::cell::RefCell::new(Vec::new());
+    // Resolve opaque result types before checking their users, without
+    // changing definition indices referenced by implementations and hooks.
+    if !types.callable_returns.is_empty() {
+        closures::order_factories(types, &mut items);
+    }
+    let mut templates = Vec::with_capacity(items.len());
+    for f in items {
+        let factory = types.callable_returns.get(&f.name.1.start);
+        *types.env.borrow_mut() = f.generics.clone();
+        let generic = !f.generics.is_empty();
+        if generic {
+            solver.bodies.set(solver.bodies.get() + 1)
+        }
+        let mut sig = Sig {
+            name: f.name.0,
+            params: f.params.iter().map(|p| p.1).collect(),
+            ret: f.ret,
+        };
+        let hook = sig.name.starts_with("drop.");
+        let mut c = Checker::new(types, solver, &defs, &f.generics, f.ret);
+        c.generated = Some(&generated);
+        c.callback = f.callback.as_ref();
+        c.asynchronous = types.coroutines.contains_key(&sig.name);
+        c.hook = hook;
+        let mut attrs = vec![];
+        for attr in f.attrs {
+            let mark = c.locals.len();
+            let a = c.expr(attr)?;
+            c.locals.truncate(mark);
+            expect(a.info, Ty::Bool, a.span, "E0601 attribute")?;
+            attrs.push(a)
+        }
+        for (n, t) in f.params {
+            let mutable = matches!(t,Ty::Param(k) if types.callable_params.get(&f.generics[k].name.1.start).is_some_and(|s|s.mutable));
+            c.bind(n, mutable, t)?;
+        }
+        let (body, ty) = c.block_hint(f.body, factory.is_none().then_some(f.ret))?;
+        if let Some(spec) = factory {
+            c.check_callable(ty, spec, body.end)?;
+            if c.borrowed_closure(ty) {
+                return Err(body.end.error("E0803 return an owned closure"));
             }
-            let sig = Sig {
-                name: f.name.0,
-                params: f.params.iter().map(|p| p.1).collect(),
-                ret: f.ret,
-            };
-            let hook = sig.name.starts_with("drop.");
-            let mut c = Checker::new(types, solver, &defs, &f.generics, f.ret);
-            c.callback = f.callback.as_ref();
-            c.asynchronous = types.coroutines.contains_key(&sig.name);
-            c.hook = hook;
-            let mut attrs = vec![];
-            for attr in f.attrs {
-                let mark = c.locals.len();
-                let a = c.expr(attr)?;
-                c.locals.truncate(mark);
-                expect(a.info, Ty::Bool, a.span, "E0601 attribute")?;
-                attrs.push(a)
-            }
-            for (n, t) in f.params {
-                c.bind(n, false, t)?;
-            }
-            let (body, ty) = c.block_hint(f.body, Some(f.ret))?;
-            if !types.externals.contains(&sig.name) && ty == Ty::Unit && f.ret != Ty::Unit {
-                return Err(body.end.error("E0106 missing result"));
-            }
-            if !types.externals.contains(&sig.name) {
-                expect(
-                    ty,
-                    f.ret,
-                    body.tail.as_ref().map_or(body.end, |e| e.span),
-                    "E0109 wrong return type",
-                )?;
-            }
-            Ok(Typed {
-                trailing: f.callback.is_some(),
-                attrs,
-                constant: f.constant,
+            c.locals[0] = ty;
+            sig.ret = ty;
+        }
+        if !types.externals.contains(&sig.name) && ty == Ty::Unit && f.ret != Ty::Unit {
+            return Err(body.end.error("E0106 missing result"));
+        }
+        if factory.is_none() && !types.externals.contains(&sig.name) {
+            expect(
+                ty,
+                f.ret,
+                body.tail.as_ref().map_or(body.end, |e| e.span),
+                "E0109 wrong return type",
+            )?;
+        }
+        let function = Typed {
+            trailing: f.callback.is_some(),
+            attrs,
+            constant: f.constant,
 
-                env: f.generics.clone(),
-                generic,
-                sites: c.sites,
-                span: f.name.1,
-                hook,
-                sig,
-                locals: c.locals,
-                body,
-            })
-        })
-        .collect()
+            env: f.generics.clone(),
+            generic,
+            sites: c.sites,
+            span: f.name.1,
+            hook,
+            sig,
+            locals: c.locals,
+            body,
+        };
+        if factory.is_some() {
+            defs.get_mut(&function.sig.name).unwrap().ret = ty;
+        }
+        templates.push(function);
+    }
+    if !types.callable_returns.is_empty() {
+        templates.sort_unstable_by_key(|t| defs[&t.sig.name].id.0);
+    }
+    templates.extend(generated.into_inner());
+    Ok(templates)
 }
 
 impl Types {
@@ -296,6 +322,8 @@ fn expect(got: Ty, want: Ty, s: Span, msg: &str) -> Result<()> {
 }
 
 struct Checker<'a> {
+    generated: Option<&'a std::cell::RefCell<Vec<Typed>>>,
+    captures: HashMap<String, (ExprT, Capture)>,
     fields: Vec<(Name, Ty)>,
     tries: Vec<Option<Ty>>,
     callback: Option<&'a Callback>,
@@ -361,6 +389,8 @@ impl<'a> Checker<'a> {
         ret: Ty,
     ) -> Self {
         Self {
+            generated: None,
+            captures: HashMap::new(),
             fields: vec![],
             tries: vec![],
             callback: None,
@@ -443,6 +473,24 @@ impl<'a> Checker<'a> {
                     exited |= e.info == Ty::Never;
                     Stmt::Let(self.bind(n, m, e.info)?, m, e)
                 }
+                Stmt::Set(n, e) if self.capture(&n).is_some() => {
+                    let ptr = self.capture_pointer(&n, true)?;
+                    let Ty::Ref(i, _) = ptr.info else {
+                        unreachable!()
+                    };
+                    let ty = self.types.elem(i);
+                    if !self.types.movable(ty) {
+                        return Err(n.1.error("E0702 immovable capture"));
+                    }
+                    let value = self.expected(e, false, Some(ty))?;
+                    expect(value.info, ty, n.1, "E0109 assignment")?;
+                    exited |= value.info == Ty::Never;
+                    Stmt::Discard(Expr {
+                        kind: Kind::Builtin(Builtin::Store, vec![ptr, value]),
+                        info: Ty::Unit,
+                        span: n.1,
+                    })
+                }
                 Stmt::Set(n, e) => {
                     let (l, m) = self.lookup(&n)?;
                     if !self.types.movable(self.locals[l.0]) {
@@ -503,7 +551,15 @@ impl<'a> Checker<'a> {
     }
     fn writable(&self, v: &ExprT) -> bool {
         let mut root = v;
-        while let Kind::Field(inner, ..) = &root.kind {
+        while let Kind::Field(inner, name, _) = &root.kind {
+            if matches!(inner.kind, Kind::Read(Local(1)))
+                && self
+                    .captures
+                    .get(name)
+                    .is_some_and(|(_, mode)| matches!(mode, Capture::Copy | Capture::Move))
+            {
+                return false;
+            }
             root = inner
         }
         if let Ty::Ref(_, m) = root.info
@@ -526,6 +582,12 @@ impl<'a> Checker<'a> {
         args: Vec<Expr<Name, Name, Height>>,
         span: Span,
     ) -> Result<ExprT> {
+        if let Builtin::Borrow(m) = op
+            && let Kind::Read(n) = &args[0].kind
+            && self.capture(n).is_some()
+        {
+            return self.capture_pointer(n, m);
+        }
         let mut values: Vec<ExprT> = vec![];
         for (i, a) in args.into_iter().enumerate() {
             let hint = match (i, op) {
@@ -771,7 +833,18 @@ impl<'a> Checker<'a> {
                 .take_while(|g| g.position.is_none())
                 .count();
             let mut constants = vec![];
-            let mut vars = bindings(count, explicit, n.1)?;
+            let implicit = signature.generics[..count]
+                .iter()
+                .filter(|g| g.name.0.starts_with("$fn"))
+                .count();
+            let mut vars = bindings(count - implicit, explicit, n.1)?;
+            if implicit > 0 {
+                for (i, g) in signature.generics[..count].iter().enumerate() {
+                    if g.name.0.starts_with("$fn") {
+                        vars.insert(i, None);
+                    }
+                }
+            }
             for (v, g) in vars.iter_mut().zip(&signature.generics) {
                 if let Some(t) = v {
                     t.check_kind(g.value, self.env, n.1)?;
@@ -864,10 +937,37 @@ impl<'a> Checker<'a> {
                     vars = trial
                 }
             }
+            // An impl Fn(T) -> U argument also constrains T and U.
+            if implicit > 0 {
+                for (i, g) in signature.generics[..count].iter().enumerate() {
+                    if let Some(spec) = self.types.callable_params.get(&g.name.1.start)
+                        && let Some(actual) = vars[i].and_then(|t| self.callable(t))
+                    {
+                        for (pattern, got) in spec
+                            .params
+                            .iter()
+                            .zip(actual.params)
+                            .chain([(&spec.ret, actual.ret)])
+                        {
+                            if !self.types.infer(*pattern, got, &mut vars) {
+                                return Err(n.1.error("E0803 incompatible closure signature"));
+                            }
+                        }
+                    }
+                }
+            }
             let args = finish(vars, n.1)?;
             self.solver
                 .bounds(self.types, self.env, &signature.generics, &args)
                 .map_err(|s| n.1.error(format!("E0402 {s}")))?;
+            for (g, &t) in signature.generics.iter().zip(&args) {
+                if let Some(spec) = self.types.callable_params.get(&g.name.1.start) {
+                    self.check_callable(t, &spec.substitute(self.types, &args), n.1)?;
+                }
+            }
+            if signature.ret == Ty::Never {
+                return Err(n.1.error("E0803 unresolved closure factory result"));
+            }
             let ret = self.types.subst(signature.ret, &args);
             if !constants.is_empty() && unresolved(self.types, ret) && signature.ret != Ty::Never {
                 return Err(n
@@ -1073,6 +1173,9 @@ impl<'a> Checker<'a> {
                 return integer(n as u64, hint, e.span);
             }
             Kind::Lit(v) => (Kind::Lit(v), v.ty()),
+            Kind::Builtin(Builtin::Closure(id), mut args) => {
+                return self.make_closure(id, args.pop().unwrap(), e.span, None);
+            }
             Kind::Builtin(Builtin::Number(v, suffix), _) => {
                 return integer(v, suffix.or(hint), e.span);
             }
@@ -1114,6 +1217,9 @@ impl<'a> Checker<'a> {
                     })
                     .collect();
                 return self.builtin(Builtin::Array, args, e.span);
+            }
+            Kind::Read(n) if self.capture(&n).is_some() => {
+                return self.read_capture(&n, projection);
             }
             Kind::Read(n) => {
                 if let Some((i, g)) = self
@@ -1173,6 +1279,21 @@ impl<'a> Checker<'a> {
                 (Kind::Inline(vec![], body), t)
             }
             Kind::Invoke(..) => unreachable!(),
+            Kind::Call(n, mut args, explicit) if n.0 == "$invoke" || self.callable_name(&n) => {
+                if !explicit.is_empty() {
+                    return Err(n.1.error("E0803 unexpected closure type arguments"));
+                }
+                let recv = if n.0 == "$invoke" {
+                    args.remove(0)
+                } else {
+                    Expr {
+                        span: n.1,
+                        kind: Kind::Read(n),
+                        info: 1,
+                    }
+                };
+                return self.invoke_closure(recv, args, e.span);
+            }
             Kind::Call(mut n, mut args, mut explicit) => {
                 if n.0.starts_with("$case.") || n.0 == "record.$record" {
                     let id = hint
@@ -1610,7 +1731,12 @@ impl Checker<'_> {
             if let Some(s) = sig {
                 if i == 0 {
                     vars.resize(s.generics.len(), None);
-                    for (slot, t) in vars.iter_mut().zip(explicit) {
+                    for ((slot, _), t) in vars
+                        .iter_mut()
+                        .zip(&s.generics)
+                        .filter(|(_, g)| !g.name.0.starts_with("$fn"))
+                        .zip(explicit)
+                    {
                         *slot = Some(*t)
                     }
                     if let Some(t) = hint
@@ -1634,7 +1760,25 @@ impl Checker<'_> {
                     expected = self.known(t, &vars)
                 }
             }
-            let v = self.expected(arg, false, expected)?;
+            let v = if let Kind::Builtin(Builtin::Closure(id), mut args) = arg.kind {
+                let hint = if let (Some(s), Some(Ty::Param(k))) = (sig, pattern) {
+                    self.types
+                        .callable_params
+                        .get(&s.generics[k].name.1.start)
+                        .map(|spec| {
+                            let known = vars
+                                .iter()
+                                .map(|t| t.unwrap_or(Ty::Never))
+                                .collect::<Vec<_>>();
+                            spec.substitute(self.types, &known)
+                        })
+                } else {
+                    None
+                };
+                self.make_closure(id, args.pop().unwrap(), arg.span, hint)?
+            } else {
+                self.expected(arg, false, expected)?
+            };
             if let Some(t) = pattern
                 && !vars.is_empty()
             {

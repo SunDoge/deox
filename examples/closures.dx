@@ -1,0 +1,21 @@
+fn apply(f: impl Fn(i32) -> i32, x: i32) -> i32 {
+    f(x)
+}
+
+fn adder(offset: i32) -> impl Fn(i32) -> i32 {
+    [offset] |x: i32| { x + offset }
+}
+
+fn counter(start: i32) -> impl FnMut() -> i32 {
+    [mut start] || {
+        start += 1
+        start
+    }
+}
+
+fn main() -> i32 {
+    let add = adder(2)
+    let mut next = counter(38)
+    assert(next() == 39)
+    apply(add, next())
+}

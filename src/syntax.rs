@@ -143,8 +143,38 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub types: Types,
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Capture {
+    Copy,
+    Move,
+    Mutable,
+    Borrow(bool),
+}
+
+#[derive(Clone, Debug)]
+pub struct Callable {
+    pub mutable: bool,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+#[derive(Debug)]
+pub struct Closure {
+    pub span: Span,
+    pub captures: Vec<(Name, Capture)>,
+    pub params: Vec<Ty>,
+    pub result: Option<Ty>,
+    pub generics: usize,
+    pub target: std::cell::OnceCell<(usize, Callable)>,
+}
+
 #[derive(Default, Debug)]
 pub struct Types {
+    pub closures: Vec<Closure>,
+    pub closure_base: usize,
+    pub callable_params: std::collections::HashMap<usize, Callable>,
+    pub factory_calls: std::collections::HashMap<usize, Vec<String>>,
+    pub callable_returns: std::collections::HashMap<usize, Callable>,
     pub record_params: Vec<Vec<Option<Ty>>>,
     pub literals: Vec<Vec<u8>>,
     pub storage: std::collections::HashMap<usize, Storage>,
@@ -175,6 +205,9 @@ pub struct Record {
     pub hook: Option<usize>,
 }
 impl Types {
+    pub fn closure(&self, id: usize) -> Option<&Closure> {
+        self.closures.get(id.checked_sub(self.closure_base)?)
+    }
     pub fn intern(&self, t: Ty) -> usize {
         let mut v = self.elements.borrow_mut();
         if let Some(i) = v.iter().position(|x| *x == t) {
@@ -295,6 +328,7 @@ pub enum Kind<L, D, T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     // Context-sensitive syntax eliminated during type checking.
+    Closure(usize),
     Number(u64, Option<Ty>),
     For(bool),
     Update(Op),
