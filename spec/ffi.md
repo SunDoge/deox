@@ -2,7 +2,7 @@
 
 支持主机和[交叉编译目标](cross.md)的 C ABI。示例从仓库根目录运行，先用 `pixi run build` 构建编译器。
 
-原生的异步导出和 Rust Future 适配器见[异步互操作](async.md)。
+使用 Rust 属性宏和 `deox-bindgen` 自动生成 Deox 包，见 [Rust SDK 指南](bridge.md)。原生的异步导出和 Rust Future 适配器见[异步互操作](async.md)。
 
 ## Rust 调用 Deox
 

@@ -1,0 +1,12 @@
+[package]
+name = "deox-bindgen"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+deox-abi.workspace = true
+object = { workspace = true, features = ["read", "std"] }
+serde_json.workspace = true
+snafu.workspace = true
+usage-rs.workspace = true

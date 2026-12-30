@@ -1,0 +1,13 @@
+[package]
+name = "deox-ffi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+async = ["dep:deox-async", "dep:futures-core"]
+
+[dependencies]
+deox-macros.workspace = true
+deox-async = { workspace = true, optional = true }
+futures-core = { version = "0.3", optional = true }

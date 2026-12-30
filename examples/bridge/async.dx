@@ -1,0 +1,31 @@
+import desk
+import std::core
+import std::memory as mem
+import std::str
+
+#[export]
+async fn run()->i32 {
+    let core::Result::Ok(text)=desk::lookup(mem::string("hello")).await else {return 1}
+    assert(str::eq(text.as_bytes(),"HELLO"))
+    let core::Result::Err(err)=desk::lookup(mem::String::new()).await else {return 2}
+    assert(match err {
+        desk::InputError::Empty => true,
+        desk::InputError::Invalid => false
+    })
+    let mut counter=desk::Counter::new(40)
+    assert(counter.add_later(2).await==42)
+    assert(counter.value()==42)
+    let mut stream=desk::sequence()
+    let mut sum=0
+    while true {
+        let core::Option::Some(n)=stream.next().await else {break}
+        sum+=n
+    }
+    assert(core::unwrap_or(stream.next().await,-1)== -1)
+    sum*7
+}
+
+#[export]
+async fn cancel()->i32 {
+    desk::wait_forever(desk::shared_counter(7)).await
+}

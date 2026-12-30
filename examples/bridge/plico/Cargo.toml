@@ -1,0 +1,18 @@
+[package]
+name = "controls"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "sdk.rs"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+deox-ffi = { path = "../../../crates/deox-ffi" }
+plico-tree = { path = "../../../target/plico/checkout/crates/plico-tree" }
+
+[profile.dev]
+debug = "line-tables-only"

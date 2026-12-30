@@ -322,7 +322,7 @@ fn disk_std_is_a_complete_live_snapshot_for_build_check_and_test() {
         "import std::core; pub fn value()->i32{core::unwrap_or(core::Option::Some(42),0)}",
     )
     .unwrap();
-    // No fallback to a copy of std.core embedded in the binary.
+    // No fallback to a copy of std::core embedded in the binary.
     assert!(command(&build, Some("E0505")).contains("core.dx"));
     fs::write(
         &model,

@@ -110,8 +110,8 @@ thread_local! {
     static REQUESTS: RefCell<HashMap<u64, Request>> = RefCell::new(HashMap::new());
 }
 
-/// Transfer a local Rust future to std.task. Return the token directly to
-/// task.from_host on this thread. The transfer does not spawn a detached task.
+/// Transfer a local Rust future to std::task. Return the token directly to
+/// task::from_host on this thread. The transfer does not spawn a detached task.
 /// The future and its destructor must not panic across the C boundary.
 pub fn register(future: impl Future<Output = i64> + 'static) -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -145,7 +145,7 @@ unsafe extern "C" fn dx_task_poll(id: u64, out: *mut i64) -> u8 {
             0
         }
         Poll::Ready(value) => {
-            // SAFETY: std.task passes a unique live &mut i64 for this call.
+            // SAFETY: std::task passes a unique live &mut i64 for this call.
             unsafe { out.write(value) };
             1
         }

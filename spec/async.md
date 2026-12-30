@@ -29,6 +29,8 @@ async fn update(ms: u64, count: i64) -> i64 {
 
 ## Deox 等待 Rust
 
+支持从 [Rust SDK](bridge.md) 自动生成异步函数和流。底层也可以直接使用下面的请求接口。
+
 ```deox
 import std::task;
 extern "C" fn timer_after(ms: u64) -> u64;

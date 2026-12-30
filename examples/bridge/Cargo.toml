@@ -1,0 +1,34 @@
+[package]
+name = "desk"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "sdk.rs"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+async = ["deox-ffi/async", "dep:futures-core", "dep:tokio", "dep:deox-async"]
+async-host = ["async"]
+lto-host = []
+
+[dependencies]
+deox-ffi = { path = "../../crates/deox-ffi" }
+deox-async = { path = "../../crates/deox-async", optional = true }
+futures-core = { version = "0.3", optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
+
+[[bin]]
+name = "host"
+path = "host.rs"
+required-features = ["async-host"]
+test = false
+
+[[bin]]
+name = "lto"
+path = "lto.rs"
+required-features = ["lto-host"]
+test = false

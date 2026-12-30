@@ -68,6 +68,13 @@ WASI 程序使用 `main`。浏览器和 Node.js 模块使用 `#[export] fn`，�
 
 ## Rust 互操作
 
+Rust SDK 可以用 `#[deox::export]` 导出函数、对象、方法、回调和异步接口。运行 `deox-bindgen libdesk.so -o desk` 从编译产物生成普通 Deox 包，在 Deox 中写 `desk::Counter::new(40)`、`counter.add(2)` 和 `stream.next().await`。详见[生成绑定与所有权约定](spec/bridge.md)。
+
+```sh
+pixi run bridge-check
+PLICO_DIR=/path/to/plico pixi run plico-bridge-check
+```
+
 使用 `#[export] fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
 
 CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出格式和链接选项。
@@ -123,7 +130,7 @@ fn main() -> i32 {
 - i32、i64、u8、u32、u64、usize、f32、f64、bool，支持数值运算、显式转换、同类型相等 ==、带 else 的 if 表达式和带值的 return。
 - 分号或换行分隔语句。右花括号前无分号的尾表达式提供块值。详见[语义规则](spec/README.md)和[设计决定](spec/decisions.md)。
 
-[deox-compiler](crates/deox-compiler) 包含前端、MIR 和 LLVM IR 生成，构建这个库无需编译原生 LLVM 工具。[deox](crates/deox) 提供 CLI、缓存、后端工具和链接。标准库与 Deox 测试用例保留在根目录的 lib/ 和 tests/。运行 cargo test --workspace 可覆盖全部核心 crate。Plico 宿主依赖本地 checkout，保留[独立工作区](crates/deox-plico)。
+[deox-compiler](crates/deox-compiler) 包含前端、MIR 和 LLVM IR 生成，构建这个库无需编译原生 LLVM 工具。[deox](crates/deox) 提供 CLI、缓存、后端工具和链接。标准库与 Deox 测试用例保留在根目录的 lib/ 和 tests/。[deox-ffi](crates/deox-ffi) 是 Rust SDK 入口，[deox-macros](crates/deox-macros) 和 [deox-bindgen](crates/deox-bindgen) 共享 [deox-abi](crates/deox-abi) 的接口描述。运行 `cargo test --workspace --all-features` 覆盖核心 crate 和异步适配器。Plico 宿主依赖本地 checkout，保留[独立工作区](crates/deox-plico)。
 
 ## 结构体和资源
 

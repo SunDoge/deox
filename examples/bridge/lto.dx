@@ -1,0 +1,6 @@
+import desk
+
+#[export]
+fn answer(x:i32)->i32 {
+    if desk::is_empty(desk::InputError::Empty()) {x+1} else {0}
+}

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 default-members = ["crates/deox", "crates/deox-compiler", "crates/deox-async"]
 # The desktop host resolves a separate Plico checkout via PLICO_DIR.
-exclude = ["crates/deox-plico"]
+exclude = ["crates/deox-plico", "target/plico/checkout"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,11 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+deox-abi = { path = "crates/deox-abi" }
+deox-async = { path = "crates/deox-async" }
+deox-macros = { path = "crates/deox-macros" }
+serde_json = "1"
+snafu = "0.9"
 deox-compiler = { path = "crates/deox-compiler" }
 blake3 = { version = "1.8.7", features = ["pure"] }
 object = { version = "0.39", default-features = false }

@@ -18,7 +18,7 @@ lld = "23.1.*"
 build = "cargo build --workspace"
 llvm-check = "python scripts/llvm_check.py"
 package = "python scripts/dist/package.py"
-test = "cargo test --workspace"
+test = "cargo test --workspace --all-features"
 verify = { cmd = "bash scripts/verify.sh", depends-on = ["build", "test"] }
 bench = "cargo build --release && python3 scripts/bench.py"
 tpde = "bash scripts/build-tpde.sh"
@@ -29,6 +29,9 @@ cross-check = { cmd = "bash scripts/cross-check.sh", depends-on = ["build"] }
 wasm-check = { cmd = "bash scripts/wasm-check.sh", depends-on = ["build"] }
 wasm-bench = "cargo build --release && python scripts/wasm-bench.py"
 ffi-lto-check = { cmd = "bash scripts/ffi-lto-check.sh", depends-on = ["build"] }
+bridge-check = { cmd = "bash scripts/bridge-check.sh", depends-on = ["build"] }
+plico-bridge-check = { cmd = "bash scripts/plico-bridge-check.sh", depends-on = ["build"] }
+plico-bridge-bench = "cargo build --locked --release -p deox -p deox-bindgen && python -B scripts/plico_bridge_bench.py"
 demand-bench = "cargo build --release && python scripts/demand-bench.py"
 tokio-check = { cmd = "bash scripts/tokio-check.sh", depends-on = ["build"] }
 gui-bench = "cargo build --release && python scripts/gui_bench.py --rust"
