@@ -4,6 +4,32 @@
 
 从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。另见[一等闭包示例](examples/closures.dx)。语法规则见 [表达式与控制流](spec/syntax.md)。
 
+## 单元测试
+
+在源码文件顶层写 `#[test]`，测试函数可直接调用同文件的私有函数。
+
+```deox
+fn step(n:i32)->i32 { n+1 }
+
+#[test]
+fn increments() {
+    assert(step(41)==42)
+}
+```
+
+```sh
+pixi run build
+pixi run target/debug/deox test examples/unit_tests.dx
+pixi run target/debug/deox test lib/collections.dx --list
+pixi run target/debug/deox test lib/collections.dx --filter queue --sanitize all
+pixi run target/debug/deox test lib/collections.dx --cache-dir target/test-cache --timings
+```
+
+- 测试是无参数、无泛型的同步函数，返回 `()`。测试文件可以没有 main。入口文件和通过 `app` 导入的本包模块参与测试，不运行外部包中的测试。
+- `deox test` 编译一个原生可执行文件，每个测试在独立子进程中运行。断言失败打印源码位置，进程异常退出也记为失败，其他测试继续运行。有失败或没有匹配项时命令返回非零状态。
+- `--list` 只列出测试。`--filter` 按 `路径::函数名` 子串筛选执行项，编译时仍检查整套测试。可用 `--link` 链接本地库。启用运行时检查时跳过缓存。测试程序使用 libc 的 atoi、puts 和 exit，请勿在测试构建中重复声明这些符号。
+- 普通 build 和 check 排除测试函数。测试专用的导入与辅助函数可以放在 `if comptime build.test { ... }` 中。`--profile release` 切换编译期配置，测试仍以原生 -O0 运行。见[完整示例](examples/unit_tests.dx)。
+
 ## Zig CC 交叉编译
 
 ```sh

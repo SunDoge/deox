@@ -22,7 +22,9 @@ pub fn parse(
     for t in &mut tokens {
         t.span.file = file(t.span.start)
     }
-    crate::config::select(&mut tokens, debug)?;
+    crate::config::select(&mut tokens, debug, |file| {
+        scopes.get(file as usize).is_some_and(|s| s.testing)
+    })?;
     let visibility = crate::imports::resolve(&mut tokens, scopes)?;
     let deferred = if all {
         Default::default()
@@ -130,8 +132,13 @@ pub fn parse(
             }
             p.types.c_records.insert(p.types.records.len());
         }
-        if p.at("#") && p.tokens.get(p.pos + 2).is_some_and(|t| t.text == "export") {
-            for token in ["#", "[", "export", "]"] {
+        if p.at("#")
+            && p.tokens
+                .get(p.pos + 2)
+                .is_some_and(|t| matches!(t.text, "export" | "test"))
+        {
+            let attr = p.tokens[p.pos + 2].text;
+            for token in ["#", "[", attr, "]"] {
                 p.need(token)?;
             }
             if !p.at("fn") {
@@ -144,7 +151,11 @@ pub fn parse(
                     .1
                     .error("E0504 expected non-generic library function"));
             }
-            p.types.exports.insert(f.name.0.clone());
+            if attr == "test" {
+                p.types.tests.insert(f.name.0.clone());
+            } else {
+                p.types.exports.insert(f.name.0.clone());
+            }
             functions.push(f);
         } else if p.eat("extern") {
             p.eat("\"C\"");

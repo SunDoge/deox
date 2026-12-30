@@ -2,7 +2,11 @@
 //! Preserve original byte spans so diagnostics always refer to the source file.
 use crate::{lex::Token, syntax::Result};
 
-pub fn select(tokens: &mut Vec<Token<'_>>, debug: bool) -> Result<()> {
+pub fn select(
+    tokens: &mut Vec<Token<'_>>,
+    debug: bool,
+    testing: impl Fn(u32) -> bool,
+) -> Result<()> {
     if !tokens.iter().any(|t| t.text == "build") {
         return Ok(());
     }
@@ -43,9 +47,13 @@ pub fn select(tokens: &mut Vec<Token<'_>>, debug: bool) -> Result<()> {
         let start = if conditional { i + 2 } else { i };
         if text(start) == "build"
             && text(start + 1) == "."
-            && matches!(text(start + 2), "debug" | "release")
+            && matches!(text(start + 2), "debug" | "release" | "test")
         {
-            let yes = debug == (text(start + 2) == "debug");
+            let yes = match text(start + 2) {
+                "test" => testing(token.span.file),
+                "debug" => debug,
+                _ => !debug,
+            };
             let open = start + 3;
             if conditional && text(open) == "{" {
                 let close = ends[open];
@@ -66,6 +74,10 @@ pub fn select(tokens: &mut Vec<Token<'_>>, debug: bool) -> Result<()> {
                     token.text = "$selected";
                     output.push(token);
                     output.push(tokens[chosen]);
+                } else if token.newline {
+                    // Flattening a top-level condition must not join its first
+                    // declaration to a preceding, newline-terminated import.
+                    tokens[chosen + 1].newline = true;
                 }
                 selected.push((ends[chosen], resume, block));
                 i = if yes || has_else { chosen + 1 } else { close };

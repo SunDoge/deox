@@ -47,6 +47,7 @@ pub fn collect(
         let root = all
             || t.sig.name == "main"
             || t.hook
+            || cx.types.tests.contains(&t.sig.name)
             || cx.types.exports.contains(&t.sig.name)
             || cx.types.coroutines.contains_key(&t.sig.name);
         if root && !t.generic && !cx.types.deferred.contains(&t.span.start) {

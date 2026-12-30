@@ -4,6 +4,7 @@ mod cli;
 mod cross;
 mod debug;
 mod link;
+mod runner;
 mod toolchain;
 use backend::Backend;
 use cli::Emit;
@@ -25,6 +26,7 @@ impl Drop for Scratch {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = cli::Cli::parse().command;
     let (src, timings, trace) = match &command {
+        cli::Command::Test(t) => return runner::run(t),
         cli::Command::Targets => {
             println!("{:<25} Rust", "Zig");
             for t in deox::target::TARGETS {
@@ -43,7 +45,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (requested, format) = match &command {
         cli::Command::Build(b) => (b.target.as_deref(), b.emit.unwrap_or(Emit::Exe)),
         cli::Command::Check(c) => (c.target.as_deref(), Emit::Mir),
-        cli::Command::Targets => unreachable!(),
+        cli::Command::Test(_) | cli::Command::Targets => unreachable!(),
     };
     let target = requested
         .or_else(|| {

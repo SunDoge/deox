@@ -275,3 +275,32 @@ impl<K:Move+Key> HashSet<K> {
     }
     pub fn clear(&mut self) { self.map.clear() }
 }
+
+#[test]
+fn replace_existing_key() {
+    let mut m=HashMap::<i32,i32>.new()
+    let k=7
+    m.insert(k,10)
+    assert(core.unwrap_or(m.insert(k,42),0)==10)
+    assert(m.len()==1)
+    assert(core.unwrap_or(m.remove(&k),0)==42)
+    assert(m.is_empty())
+}
+
+#[test]
+fn unique_members() {
+    let mut set=HashSet::<i32>.new()
+    let key=42
+    assert(set.insert(key))
+    assert(!set.insert(key))
+    assert(set.remove(&key))
+    assert(!set.contains(&key))
+}
+
+#[test]
+fn queue_order() {
+    let mut q=VecDeque::<i32>.new()
+    for i in 0..32 { q.push_back(i) }
+    for i in 0..32 { assert(core.unwrap_or(q.pop_front(),-1)==i) }
+    assert(q.is_empty())
+}

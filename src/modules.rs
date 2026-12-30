@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 pub struct Sources {
+    testing: bool,
+    pub(crate) tests: Vec<crate::TestCase>,
     pub(crate) debug: bool,
     pub(crate) all: bool,
     pub(crate) target: Option<crate::target::Target>,
@@ -26,7 +28,24 @@ impl Sources {
         Self::configured(path, src, true, true)
     }
     pub fn configured(path: &str, src: &str, debug: bool, all: bool) -> Result<Self, String> {
+        Self::load_mode(path, src, debug, all, false)
+    }
+    pub fn for_tests(path: &str, src: &str, debug: bool) -> Result<Self, String> {
+        Self::load_mode(path, src, debug, false, true)
+    }
+    pub fn tests(&self) -> &[crate::TestCase] {
+        &self.tests
+    }
+    fn load_mode(
+        path: &str,
+        src: &str,
+        debug: bool,
+        all: bool,
+        testing: bool,
+    ) -> Result<Self, String> {
         let mut sources = Self {
+            testing,
+            tests: vec![],
             debug,
             all,
             target: None,
@@ -46,7 +65,7 @@ impl Sources {
     /// including file boundaries and package ownership and alias bindings.
     pub fn fingerprint(&self) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
-        h.update(&[self.debug as u8, self.all as u8]);
+        h.update(&[self.debug as u8, self.all as u8, self.testing as u8]);
         if let Some(target) = self.target {
             h.update(target.zig.as_bytes());
         }
@@ -116,12 +135,21 @@ impl Sources {
         if !self.files.is_empty() {
             self.text.push('\n')
         }
+        let local_tests = self.testing && package == 0;
+        let filename = path.display().to_string();
+        let selected =
+            crate::testing::select(src, &filename, self.debug, local_tests, id, &mut self.tests)
+                .map_err(|e| {
+                    let line = src[..e.0.start].bytes().filter(|b| *b == b'\n').count() + 1;
+                    format!("{}:{line}: {}", path.display(), e.1)
+                })?;
+        let src = selected.as_ref();
         let derived;
         let src = if src.contains("persist")
             && src.contains("#")
             && let Ok(mut tokens) = crate::lex::lex(src)
         {
-            crate::config::select(&mut tokens, self.debug)
+            crate::config::select(&mut tokens, self.debug, |_| local_tests)
                 .map_err(|e| format!("{}: {}", path.display(), e.1))?;
             derived = crate::persist::expand(src, &tokens, self.debug)
                 .map_err(|e| format!("{}: E1101 {e}", path.display()))?;
@@ -131,15 +159,21 @@ impl Sources {
         };
         let start = self.text.len();
         self.packages.push(package);
-        self.files.push((start, path.display().to_string()));
+        self.files.push((start, filename));
         self.text.push_str(src);
         self.scopes.push(Default::default());
-        if (id != 0 || src.contains("import") || src.contains("pub") || src.contains("use "))
+        if (local_tests
+            || id != 0
+            || src.contains("import")
+            || src.contains("pub")
+            || src.contains("use "))
             && let Ok(mut tokens) = crate::lex::lex(src)
         {
-            crate::config::select(&mut tokens, self.debug)
+            crate::config::select(&mut tokens, self.debug, |_| local_tests)
                 .map_err(|e| format!("{}: {}", path.display(), e.1))?;
-            let prefix = if package == usize::MAX {
+            let prefix = if local_tests {
+                crate::testing::prefix(id)
+            } else if package == usize::MAX {
                 format!("std${}$", path.extension().unwrap().to_string_lossy())
             } else if id == 0 && !tokens.iter().any(|t| t.text == "import") {
                 String::new()
@@ -149,8 +183,9 @@ impl Sources {
             let (scope, imports) = crate::imports::scan(&tokens, &mut self.text, start, &prefix)
                 .map_err(|e| format!("{}: {}", path.display(), e.1))?;
             self.scopes[id] = scope;
+            self.scopes[id].testing = local_tests;
             for import in imports {
-                if !self.all && !import.used {
+                if !self.all && !import.used && !(local_tests && import.path[0] == "app") {
                     continue;
                 }
                 let child = self.import(package, &import.path)?;

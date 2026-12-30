@@ -289,7 +289,15 @@ impl Writer<'_> {
         };
         match op {
             Assert => {
-                self.guard(x);
+                if self.sources.is_some_and(|s| !s.tests.is_empty()) {
+                    let site = self.site(self.current);
+                    let id = self.id;
+                    self.id += 1;
+                    self.line(format!("br i1 {x}, label %pass{id}, label %fail{id}"));
+                    writeln!(self.out, "fail{id}:\n  call i32 @puts(ptr {site})\n  call void @exit(i32 101)\n  unreachable\npass{id}:").unwrap();
+                } else {
+                    self.guard(x);
+                }
                 "0".into()
             }
             Arithmetic(bin) => {
@@ -507,7 +515,7 @@ impl Writer<'_> {
                 writeln!(self.out, "bb{b}:").unwrap();
             }
             for Assign(Local(i), r) in &bb.assigns {
-                if self.types.lifetime {
+                if self.sources.is_some() {
                     self.current = match r {
                         Rvalue::Builtin(_, _, s) => Some(*s),
                         _ => None,
@@ -842,6 +850,11 @@ pub fn emit(
             w.id = 0;
             w.function(module, m, live.is_some())
         }
+    }
+    if let Some(s) = sources
+        && !s.tests.is_empty()
+    {
+        crate::testing::harness(&mut w.out, &s.tests);
     }
     w.out.push_str(&w.sites);
     w.out

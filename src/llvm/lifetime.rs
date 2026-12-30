@@ -22,7 +22,7 @@ impl Writer<'_> {
         }
     }
 
-    fn site(&mut self, span: Option<Span>) -> String {
+    pub(super) fn site(&mut self, span: Option<Span>) -> String {
         let Some(span) = span else {
             return "@dx.unknown".into();
         };

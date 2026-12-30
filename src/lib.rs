@@ -23,7 +23,9 @@ mod parse;
 mod persist;
 pub mod syntax;
 pub mod target;
+mod testing;
 mod traits;
+pub use testing::TestCase;
 mod typed;
 pub mod verify;
 use std::time::Instant;
@@ -231,7 +233,16 @@ fn compile_module(
     types.lifetime = output == Output::Lifetime;
     ffi::validate(&types, &ast.functions).map_err(report)?;
     let main = ast.functions.iter().any(|f| f.name.0 == "main");
-    if matches!(output, Output::Exe | Output::Lifetime) && !main {
+    if !sources.tests.is_empty() {
+        for name in ["atoi", "puts", "exit"] {
+            if types.externals.contains(name) || types.exports.contains(name) {
+                return Err(format!(
+                    "E1201 {name} is reserved by the native test runner"
+                ));
+            }
+        }
+    }
+    if matches!(output, Output::Exe | Output::Lifetime) && !main && sources.tests.is_empty() {
         return Err("E0108 executable requires main".into());
     }
     if matches!(output, Output::Library | Output::Js | Output::Ts)
@@ -321,7 +332,7 @@ fn compile_module(
         &module,
         &types,
         live.as_ref(),
-        types.lifetime.then_some(sources),
+        (types.lifetime || !sources.tests.is_empty()).then_some(sources),
     );
     timer.mark("LLVM IR");
     if timer.enabled {

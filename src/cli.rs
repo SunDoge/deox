@@ -13,6 +13,7 @@ pub struct Cli {
 pub enum Command {
     Build(Build),
     Check(Check),
+    Test(Test),
     /// List supported Zig and Rust targets
     Targets,
 }
@@ -117,4 +118,30 @@ impl Sanitize {
             Self::Lifetime | Self::Borrow | Self::Undefined | Self::All
         )
     }
+}
+
+/// Compile and run native unit tests from this file and its local imports
+#[derive(Args)]
+pub struct Test {
+    pub file: String,
+    /// Only run tests whose qualified names contain this substring
+    #[usage(long)]
+    pub filter: Option<String>,
+    /// Print matching tests without compiling or running them
+    #[usage(long)]
+    pub list: bool,
+    /// Select build.debug or build.release
+    #[usage(long, choices("debug", "release"))]
+    pub profile: Option<String>,
+    /// Reuse native objects and link results across test runs
+    #[usage(long)]
+    pub cache_dir: Option<PathBuf>,
+    /// Instrument test executables
+    #[usage(long, value_enum)]
+    pub sanitize: Option<Sanitize>,
+    /// Link a native object or library (repeatable)
+    #[usage(long)]
+    pub link: Vec<PathBuf>,
+    #[usage(long)]
+    pub timings: bool,
 }

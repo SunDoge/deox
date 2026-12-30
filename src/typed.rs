@@ -167,7 +167,7 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
             return Err(f.name.1.error("E0108 expected fn main() -> i32"));
         }
     }
-    if !defs.contains_key("main") && types.exports.is_empty() {
+    if !defs.contains_key("main") && types.exports.is_empty() && types.tests.is_empty() {
         return Err(Span {
             file: 0,
             start: 0,

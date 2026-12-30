@@ -152,6 +152,7 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Live {
         .enumerate()
         .filter(|(_, m)| {
             m.sig.name == "main"
+                || types.tests.contains(&m.sig.name)
                 || types.exports.contains(&m.sig.name)
                 || types.coroutines.contains_key(&m.sig.name)
         })

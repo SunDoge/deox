@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub struct Scope {
     pub order: usize,
+    pub testing: bool,
     scanned: bool,
     pub aliases: HashMap<String, usize>,
     names: HashMap<String, Symbol>,

@@ -207,6 +207,7 @@ pub struct Types {
     pub coroutines: std::collections::BTreeMap<String, usize>,
     pub imports: std::collections::HashSet<String>,
     pub exports: std::collections::HashSet<String>,
+    pub tests: std::collections::HashSet<String>,
     pub c_records: std::collections::BTreeSet<usize>,
     pub externals: std::collections::HashSet<String>,
     pub app_index: std::cell::RefCell<std::collections::HashMap<Vec<Ty>, usize>>,
