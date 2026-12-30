@@ -138,18 +138,20 @@ pub fn check(
     }
     let mut defs = HashMap::new();
     for (i, f) in items.iter().enumerate() {
-        if types.lifetime && matches!(f.name.0.as_str(), "dx_borrow" | "dx_expire" | "dx_access") {
+        let symbol = types.symbol(&f.name.0);
+        if types.lifetime && matches!(symbol, "dx_borrow" | "dx_expire" | "dx_access") {
             return Err(f.name.1.error("E0107 reserved lifetime runtime symbol"));
         }
         if !types.storage.is_empty()
             && (Heap::named(&f.name.0).is_some()
-                || matches!(f.name.0.as_str(), "malloc" | "calloc" | "realloc" | "free"))
+                || !types.imports.contains(&f.name.0)
+                    && matches!(symbol, "malloc" | "calloc" | "realloc" | "free"))
         {
             return Err(f.name.1.error("E1001 reserved memory operation"));
         }
         if Builtin::named(&f.name.0).is_some()
             || types.record(&f.name.0).is_some()
-            || types.trace && f.name.0 == "trace"
+            || types.trace && symbol == "trace"
         {
             return Err(f.name.1.error("E0107 duplicate constructor or trace"));
         }
@@ -352,7 +354,9 @@ impl Types {
 fn unresolved(types: &Types, t: Ty) -> bool {
     match t {
         Ty::Never => true,
-        Ty::Ref(i, _) | Ty::Slice(i, _) | Ty::Array(i, _) => unresolved(types, types.elem(i)),
+        Ty::Ptr(i, _) | Ty::Ref(i, _) | Ty::Slice(i, _) | Ty::Array(i, _) => {
+            unresolved(types, types.elem(i))
+        }
         Ty::App(..) => types.args(t).into_iter().any(|a| unresolved(types, a)),
         _ => false,
     }
@@ -641,6 +645,20 @@ impl<'a> Checker<'a> {
         }
         false
     }
+    fn pointer_place(&self, value: ExprT, write: bool) -> Result<ExprT> {
+        if !matches!(value.info, Ty::Ptr(..)) {
+            return Ok(value);
+        }
+        let op = Builtin::Reborrow(write);
+        let info = op
+            .result(&[value.info], self.types)
+            .map_err(|msg| value.span.error(format!("E0504 {msg}")))?;
+        Ok(Expr {
+            info,
+            span: value.span,
+            kind: Kind::Builtin(op, vec![value]),
+        })
+    }
     fn builtin(
         &mut self,
         mut op: Builtin,
@@ -656,6 +674,8 @@ impl<'a> Checker<'a> {
         let mut values: Vec<ExprT> = vec![];
         for (i, a) in args.into_iter().enumerate() {
             let hint = match (i, op) {
+                (1, Builtin::Pointer(crate::ffi::Pointer::Parts(_))) => Some(Ty::Usize),
+                (1, Builtin::Pointer(crate::ffi::Pointer::Offset)) => Some(Ty::Isize),
                 (1, Builtin::Store | Builtin::Update(_)) => {
                     if let Ty::Ref(j, _) = values[0].info {
                         Some(self.types.elem(j))
@@ -676,6 +696,9 @@ impl<'a> Checker<'a> {
                 i == 0 && (op.views_first() || op == Builtin::IndexPlace),
                 hint,
             )?;
+            if i == 0 && matches!(op, Builtin::Load | Builtin::Store | Builtin::Update(_)) {
+                v = self.pointer_place(v, op != Builtin::Load)?;
+            }
             if i == 0
                 && matches!(
                     op,
@@ -1565,6 +1588,9 @@ impl<'a> Checker<'a> {
                     }
                     return self.call(n, out, explicit, e.span, false, hint);
                 }
+                if let Some(op) = crate::ffi::Pointer::named(&n.0, &explicit, n.1)? {
+                    return self.builtin(Builtin::Pointer(op), args, e.span);
+                }
                 if let Some(op) = crate::math::Math::named(&n.0) {
                     if !explicit.is_empty() {
                         return Err(n.1.error("E0401 unexpected type arguments"));
@@ -1708,7 +1734,11 @@ impl<'a> Checker<'a> {
                     Expr {
                         kind: Kind::Builtin(Builtin::Load, mut args),
                         ..
-                    } => self.project(args.remove(0), true)?,
+                    } => {
+                        let value = self.project(args.remove(0), true)?;
+                        let writable = matches!(value.info, Ty::Ptr(_, true));
+                        self.pointer_place(value, writable)?
+                    }
                     other => self.project(other, true)?,
                 };
                 let root = match base.info {
@@ -1746,7 +1776,9 @@ impl<'a> Checker<'a> {
                     (l, r)
                 };
                 let mut ty = if matches!(op, Op::Eq) {
-                    if !self.types.number(l.info) && !matches!(l.info, Ty::Never | Ty::Bool) {
+                    if !self.types.number(l.info)
+                        && !matches!(l.info, Ty::Never | Ty::Bool | Ty::Ptr(..))
+                    {
                         return Err(l.span.error("E0109 expected scalar"));
                     }
                     if l.info != Ty::Never {

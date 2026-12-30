@@ -15,7 +15,7 @@ impl Types {
                 .args(t)
                 .into_iter()
                 .all(|a| self.bounded(a, budget, depth + 1)),
-            Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Slice(i, _) => {
+            Ty::Ptr(i, _) | Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Slice(i, _) => {
                 self.bounded(self.elem(i), budget, depth + 1)
             }
             _ => true,
@@ -65,6 +65,7 @@ impl Types {
                     .collect(),
             ),
             Ty::Ref(i, m) => Ty::Ref(self.intern(self.subst(self.elem(i), params)), m),
+            Ty::Ptr(i, m) => Ty::Ptr(self.intern(self.subst(self.elem(i), params)), m),
             Ty::Slice(i, m) => Ty::Slice(self.intern(self.subst(self.elem(i), params)), m),
             Ty::Array(i, n) => {
                 let length = match self.subst(n.arg(), params) {
@@ -80,7 +81,9 @@ impl Types {
     pub fn free(&self, t: Ty) -> bool {
         match t {
             Ty::Param(_) | Ty::Array(_, Length::Param(_)) => true,
-            Ty::Array(i, _) | Ty::Slice(i, _) | Ty::Ref(i, _) => self.free(self.elem(i)),
+            Ty::Array(i, _) | Ty::Slice(i, _) | Ty::Ref(i, _) | Ty::Ptr(i, _) => {
+                self.free(self.elem(i))
+            }
             Ty::App(..) => self.args(t).into_iter().any(|arg| self.free(arg)),
             _ => false,
         }
@@ -88,6 +91,7 @@ impl Types {
     pub fn show(&self, t: Ty) -> String {
         match t {
             Ty::Struct(i) => self.records[i].name.0.clone(),
+            Ty::Opaque(i) => self.opaque[i].0.clone(),
             Ty::App(i, _) => format!(
                 "{}<{}>",
                 self.records[i].name.0,
@@ -98,6 +102,11 @@ impl Types {
                     .join(", ")
             ),
             Ty::Param(i) => format!("T{i}"),
+            Ty::Ptr(i, m) => format!(
+                "*{} {}",
+                if m { "mut" } else { "const" },
+                self.show(self.elem(i))
+            ),
             Ty::Ref(i, m) => format!(
                 "&{}{}",
                 if m { "mut " } else { "" },
@@ -111,8 +120,13 @@ impl Types {
             return true;
         }
         match (pattern, actual) {
+            (Ty::Param(_), Ty::Opaque(_)) => false,
             (Ty::Param(i), t) => *bindings[i].get_or_insert(t) == t,
-            (Ty::Ref(i, a), Ty::Ref(j, b)) | (Ty::Slice(i, a), Ty::Slice(j, b)) if a == b => {
+            (Ty::Ptr(i, a), Ty::Ptr(j, b))
+            | (Ty::Ref(i, a), Ty::Ref(j, b))
+            | (Ty::Slice(i, a), Ty::Slice(j, b))
+                if a == b =>
+            {
                 self.infer(self.elem(i), self.elem(j), bindings)
             }
             (Ty::Array(i, n), Ty::Array(j, m)) => {

@@ -96,9 +96,6 @@ pub(crate) fn select<'a>(
 // private to this executable and contain the file id, just like modules.
 pub(crate) fn harness(out: &mut String, cases: &[TestCase]) {
     out.push_str(
-        "declare i32 @atoi(ptr)\ndeclare i32 @puts(ptr)\ndeclare void @exit(i32) noreturn\n",
-    );
-    out.push_str(
         "define i32 @main(i32 %argc, ptr %argv) {\nentry:
   %valid = icmp eq i32 %argc, 2
   br i1 %valid, label %select, label %bad

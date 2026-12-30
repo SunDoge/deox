@@ -77,6 +77,8 @@ PLICO_DIR=/path/to/plico pixi run plico-bridge-check
 
 使用 `#[export] fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
 
+[C 与系统 API](spec/cffi.md) 支持 `extern "C" { ... }`、不透明句柄和 `c"…"` 字符串。指针和引用都非空，C 的可空地址用 `core::Option<*mut T>` 或 `core::Option<*const T>` 表示，布局仍是一个指针。可用 `-L` 和 `-l` 查找系统库。[文件示例](examples/cffi/file.dx) 用 Deox 的 `?` 和 `Drop` 管理 libc 文件句柄。
+
 CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出格式和链接选项。
 
 ## 开发与验收

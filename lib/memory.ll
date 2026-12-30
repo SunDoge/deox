@@ -1,8 +1,5 @@
 ; 64-bit storage routines. Buffer layout is shared by Vec and String.
 %dx.buffer = type { ptr, i64, i64, i64 }
-declare ptr @calloc(i64, i64)
-declare ptr @realloc(ptr, i64)
-declare void @free(ptr)
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg)
 
 define internal ptr @dx.alloc(i64 %limit, i64 %size) {

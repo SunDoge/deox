@@ -38,12 +38,21 @@ while read -r triple rust; do
     verify_header "$dir/app"
     "$compiler" build examples/gui.dx --target "$triple" -o "$dir/gui"
     verify_header "$dir/gui"
+    "$compiler" build examples/cffi/file.dx --target "$triple" -o "$dir/file"
+    verify_header "$dir/file"
     "$compiler" build examples/ffi/math.dx --target "$rust" --emit=staticlib -O2 -o "$dir/libmath.a"
     verify_header "$dir/libmath.a"
     zig cc -target "$triple" tests/cross_ffi.c "$dir/libmath.a" -o "$dir/client"
     verify_header "$dir/client"
-    if [[ $triple != *-linux-* ]]; then continue; fi
     zig cc -target "$triple" -c "$dir/add.c" -o "$dir/add.o"
+    if [[ $triple == *-macos ]]; then
+        # An application framework exercises -F without requiring an Apple SDK.
+        mkdir -p "$dir/Kit.framework"
+        llvm-ar rcs "$dir/Kit.framework/Kit" "$dir/add.o"
+        "$compiler" build "$dir/main.dx" --target "$rust" --test-trace -F "$dir" --framework Kit -o "$dir/kit"
+        verify_header "$dir/kit"
+    fi
+    if [[ $triple != *-linux-* ]]; then continue; fi
     "$compiler" build "$dir/main.dx" --target "$rust" --test-trace --link "$dir/add.o" -o "$dir/ffi"
     verify_header "$dir/ffi"
     runner=()
@@ -63,6 +72,8 @@ while read -r triple rust; do
         fi
     fi
     echo "Running $triple"
+    "${runner[@]}" "$dir/file" >"$dir/file.out"
+    grep -Fxq 'Hello from Deox' "$dir/file.out"
     run_42 "${runner[@]}" "$dir/app"
     run_42 "${runner[@]}" "$dir/gui" >"$dir/gui.out" 2>"$dir/gui.err"
     grep -Fxq 'Count: 42  Progress: 50.00%  Color: #FFACE0FF' "$dir/gui.out"

@@ -188,7 +188,7 @@ impl Live {
         for &t in m.locals.iter().chain(&m.sig.params).chain([&m.sig.ret]) {
             if matches!(
                 t,
-                Ty::Struct(_) | Ty::Ref(..) | Ty::Slice(..) | Ty::Array(..)
+                Ty::Struct(_) | Ty::Ptr(..) | Ty::Ref(..) | Ty::Slice(..) | Ty::Array(..)
             ) {
                 pending.push(t);
             }
@@ -196,7 +196,9 @@ impl Live {
         for bb in &m.blocks {
             for Assign(_, r) in &bb.assigns {
                 match r {
-                    Rvalue::Builtin(Builtin::Text(i), _, _) => self.literals[*i] = true,
+                    Rvalue::Builtin(Builtin::Text(i) | Builtin::CText(i), _, _) => {
+                        self.literals[*i] = true
+                    }
                     Rvalue::Builtin(Builtin::Heap(_, t), _, _) => {
                         self.memory = true;
                         pending.push(*t);
@@ -215,7 +217,9 @@ impl Live {
                     work.extend(r.hook);
                     pending.extend(r.fields.iter().map(|(_, ty)| *ty));
                 }
-                Ty::Ref(i, _) | Ty::Slice(i, _) | Ty::Array(i, _) => pending.push(types.elem(i)),
+                Ty::Ptr(i, _) | Ty::Ref(i, _) | Ty::Slice(i, _) | Ty::Array(i, _) => {
+                    pending.push(types.elem(i))
+                }
                 _ => {}
             }
         }

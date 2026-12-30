@@ -110,6 +110,7 @@ pub fn identifier(s: &str) -> bool {
                 | "try"
                 | "true"
                 | "false"
+                | "null"
                 | "comptime"
         )
 }

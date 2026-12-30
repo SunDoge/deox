@@ -1,0 +1,442 @@
+use deox_compiler::{Sources, Timer, target::Target};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+
+const DX: &str = env!("CARGO_BIN_EXE_deox");
+struct Case(PathBuf);
+impl Case {
+    fn new(label: &str, src: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("dx-cffi-{label}-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("main.dx"), src).unwrap();
+        Self(path)
+    }
+    fn run(&self, cmd: &str, args: &[&str], code: i32) -> Output {
+        let mut command = Command::new(cmd);
+        if cmd == DX {
+            command.env_remove("LD_LIBRARY_PATH");
+        }
+        let out = command.current_dir(&self.0).args(args).output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{cmd} {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    }
+    fn c(&self, text: &str) {
+        fs::write(self.0.join("host.c"), text).unwrap();
+        self.run("clang", &["-c", "host.c"], 0);
+    }
+    fn native(&self, status: i32, stdout: &str) {
+        for mode in [
+            &["-O0"][..],
+            &["-O2"],
+            &["--sanitize=all"],
+            &["--function-cache", "--cache-dir", "cache"],
+        ] {
+            if mode[0] == "--function-cache" && option_env!("DEOX_DEBUG_WORKER").is_none() {
+                continue;
+            }
+            let mut args = vec!["build", "main.dx", "-o", "app"];
+            args.extend_from_slice(mode);
+            if self.0.join("host.o").exists() {
+                args.extend(["--link", "host.o"]);
+            }
+            self.run(DX, &args, 0);
+            let out = self.run("./app", &[], status);
+            assert_eq!(out.stdout, stdout.as_bytes());
+        }
+    }
+}
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn file_handle_is_opaque_and_dropped() {
+    let case = Case::new("file", include_str!("../../../examples/cffi/file.dx"));
+    case.run(DX, &["check", "main.dx", "--strict"], 0);
+    case.native(0, "Hello from Deox\n");
+}
+
+#[test]
+fn strings_and_existing_library_symbols() {
+    let case = Case::new(
+        "strings",
+        r#"
+        import std::ffi
+        import std::io
+        import std::memory as mem
+        import std::core
+        extern "C" {
+            fn strlen(p:*const u8)->ffi::size_t;
+            fn strchr(p:*const u8,c:i32)->core::Option<*const u8>;
+            fn memset(p:*mut (),byte:i32,n:usize)->*mut ();
+            fn write(fd:i32,p:*const (),count:usize)->ffi::ssize_t;
+            fn calloc(n:usize,size:usize)->core::Option<*mut ()>;
+            fn free(p:*mut ());
+        }
+        fn find(s:*const u8, c:i32)->core::Option<u8> {
+            let p=strchr(s,c)?
+            core::Option::Some(*p)
+        }
+        fn main()->i32 {
+            let text=c"Deox"
+            assert(strlen(c"")==0 && strlen(c"你好")==6)
+            let core::Option::Some(c)=strchr(text,120) else {return 1}
+            assert(c==ffi::offset(text,3) && text==ffi::offset(c,-3))
+            assert(core::unwrap_or(find(text,120),0)==120 && core::unwrap_or(find(text,42),0)==0)
+            if let core::Option::Some(v)=ffi::c_str(text,4) {return 2}
+            let core::Option::Some(v)=ffi::c_str(text,5) else {return 3}
+            let core::Result::Ok(s)=ffi::CString::new(v) else {return 4}
+            assert(strlen(s.as_ptr())==4 && s.as_bytes_with_nul()[4]==0)
+            let core::Result::Err(err)=ffi::CString::new("x\0y") else {return 5}
+            let ffi::CStringError::InteriorNul(pos)=err else {return 6}
+            assert(pos==1)
+            if let core::Result::Ok(bad)=ffi::CString::new_in(mem::limited_allocator(4),v) {return 7}
+            let mut data=[0u8;4]
+            let addr=ffi::as_mut_ptr(&mut data[0..4])
+            let p=ffi::cast::<u8>(memset(ffi::cast::<()>(addr),42,4))
+            *p+=1
+            let part=ffi::from_raw_parts_mut(p,4)
+            assert(part[0]==43)
+            part[0]=42
+            let empty=mem::Vec::<i32>::new()
+            assert(ffi::addr(ffi::as_ptr(empty.as_slice()))!=0)
+            let core::Option::Some(z)=calloc(4,1) else {return 8}
+            assert(*ffi::cast::<i32>(z)==0)
+            free(z)
+            assert(write(1,ffi::cast::<()>(s.as_ptr()),s.len())==4)
+            io::println(" {}",s.as_bytes())
+            i32(*addr)
+        }
+    "#,
+    );
+    case.native(42, "Deox Deox\n");
+    let ir = case.run(DX, &["build", "main.dx", "--emit=llvm-ir"], 0);
+    let ir = String::from_utf8(ir.stdout).unwrap();
+    for decl in [
+        "declare i64 @write(",
+        "declare ptr @calloc(",
+        "declare void @free(",
+        "declare ptr @strchr(ptr, i32)",
+    ] {
+        assert_eq!(ir.matches(decl).count(), 1, "{decl}");
+    }
+}
+
+#[test]
+fn nullable_pointers_keep_the_c_layout_in_nested_records_and_out_parameters() {
+    let case = Case::new(
+        "option",
+        r#"
+        import std::core
+        import std::ffi
+        #[repr(C)] struct Node { value:i32, next:core::Option<*mut Node> }
+        extern "C" fn redirect(slot:&mut core::Option<*mut Node>, value:core::Option<*mut Node>)->core::Option<*mut Node>;
+        extern "C" fn verify(node:*const Node, size:usize)->i32;
+        fn main()->i32 {
+            assert(size_of::<core::Option<*mut Node>>()==size_of::<usize>())
+            let mut a=Node(40,core::Option::None())
+            let p=ffi::as_mut_ptr(&mut a)
+            let mut slot:core::Option<*mut Node>=core::Option::None()
+            if let core::Option::Some(q)=redirect(&mut slot,core::Option::Some(p)) {return 1}
+            match slot {core::Option::Some(ref v)=>assert(*v==p),core::Option::None=>assert(false)}
+            let core::Option::Some(q)=redirect(&mut slot,core::Option::None()) else {return 2}
+            (*q).value+=2
+            (*p).next=core::Option::Some(q)
+            let core::Option::Some(other)=(*p).next else {return 3}
+            verify(ffi::as_ptr(other),usize(size_of::<Node>()))
+        }
+    "#,
+    );
+    case.c(r#"
+        #include <stddef.h>
+        typedef struct Node { int value; struct Node *next; } Node;
+        Node *redirect(Node **s, Node *v) {Node *old = *s; *s = v; return old;}
+        int verify(const Node *p,size_t size) {return p->next==p && sizeof(Node)==size ? p->value:0;}
+    "#);
+    case.native(42, "");
+}
+
+#[test]
+fn invalid_nonnull_import_traps_even_if_unused() {
+    for (label, t) in [("ptr", "*const i32"), ("ref", "&i32")] {
+        let source = format!("extern fn missing()->{t};fn main()->i32{{let v=missing();42}}");
+        let case = Case::new(label, &source);
+        case.c("int *missing(void){ return 0; }");
+        for opt in ["-O0", "-O2"] {
+            case.run(
+                DX,
+                &["build", "main.dx", "--link", "host.o", opt, "-o", "app"],
+                0,
+            );
+            let out = Command::new(case.0.join("app"))
+                .current_dir(&case.0)
+                .output()
+                .unwrap();
+            assert!(out.status.code().is_none(), "{label} {opt}: {}", out.status);
+        }
+    }
+}
+
+#[test]
+fn rejects_null_and_incompatible_pointers_at_compile_time() {
+    for (src, expected) in [
+        ("fn main()->i32{let p:*const i32=null;0}", "non-null"),
+        ("fn main()->i32{let r:&i32=null;0}", "non-null"),
+        (r#"fn main()->i32{let s=c"hi\0";0}"#, "interior NUL"),
+        (r#"fn main()->i32{let p=c"x";*p=1;0}"#, "*const pointer"),
+        (r#"fn main()->i32{let p:*mut u8=c"x";0}"#, "E0109"),
+        (
+            "import std::core;extern fn maybe()->core::Option<*const i32>;fn main()->i32{*maybe()}",
+            "E0301",
+        ),
+        (
+            "extern fn bad(p:*const ()); fn main()->i32{bad(0);0}",
+            "E0103",
+        ),
+        (
+            "extern fn bad()->*const ();fn main()->i32{*bad()}",
+            "non-void",
+        ),
+        (
+            "struct User{x:i32} extern fn bad(p:*const User);fn main()->i32{0}",
+            "E0504",
+        ),
+        (
+            "extern type File;extern fn bad(p:File);fn main()->i32{0}",
+            "opaque",
+        ),
+        (
+            "extern type File;extern fn f()->*mut File;fn main()->i32{*f()}",
+            "non-void",
+        ),
+        (
+            "extern type File;extern type Other;extern fn f()->*mut File;extern fn g(p:*mut Other);fn main()->i32{g(f());0}",
+            "E0103",
+        ),
+        (
+            r#"extern "C" {fn f(x:i32);#[link_name("f")]fn g(x:f32);}fn main()->i32{0}"#,
+            "conflicting C signatures",
+        ),
+        (
+            r#"#[link_name("bad-name")] extern fn f();fn main()->i32{0}"#,
+            "C identifier",
+        ),
+    ] {
+        let msg = Sources::load("bad.dx", src)
+            .unwrap()
+            .check(&mut Timer::new(false), false, false)
+            .unwrap_err();
+        assert!(msg.contains(expected), "{src}\n{msg}");
+    }
+}
+
+#[test]
+fn rust_receives_one_pointer_for_an_option_and_checks_exports() {
+    let case = Case::new(
+        "rust",
+        r#"
+        import std::core
+        extern "C" { type Handle; fn make()->core::Option<*mut Handle>; }
+        #[repr(C)] struct Record { byte:i8, wide:u16, handle:core::Option<*mut Handle> }
+        #[export] fn query(out:&mut Record, val:core::Option<*mut Handle>)->core::Option<*mut Handle> {
+            out.byte=-127
+            out.wide=65535
+            out.handle=val
+            make()
+        }
+        #[export] fn require(handle:*const Handle)->i32 {42}
+    "#,
+    );
+    case.run(
+        DX,
+        &[
+            "build",
+            "main.dx",
+            "--emit=staticlib",
+            "--rust-bindings",
+            "bindings.rs",
+            "-O2",
+            "-o",
+            "libdx.a",
+        ],
+        0,
+    );
+    fs::write(
+        case.0.join("host.rs"),
+        r#"
+        mod dx { include!("bindings.rs"); }
+        #[unsafe(no_mangle)]
+        extern "C" fn make()->*mut dx::Handle {std::ptr::null_mut()}
+        const _:dx::make=make;
+        fn main() {
+            unsafe {
+                if std::env::args().len()>1 {dx::require(std::ptr::null()); return}
+                let mut record=dx::Record {byte:0,wide:0,handle:std::ptr::null_mut()};
+                let mut value=42;
+                let ptr=std::ptr::from_mut(&mut value).cast::<dx::Handle>();
+                assert!(dx::query(&mut record,ptr).is_null());
+                assert_eq!((record.byte,record.wide,record.handle),(-127,65535,ptr));
+                assert_eq!(dx::require(ptr),42);
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    case.run(
+        "rustc",
+        &[
+            "--edition=2024",
+            "host.rs",
+            "-C",
+            "link-arg=libdx.a",
+            "-o",
+            "host",
+        ],
+        0,
+    );
+    case.run("./host", &[], 0);
+    let out = Command::new(case.0.join("host"))
+        .current_dir(&case.0)
+        .arg("bad")
+        .output()
+        .unwrap();
+    assert!(out.status.code().is_none());
+}
+
+#[test]
+fn c_blocks_obey_module_visibility_and_aliases() {
+    let case = Case::new(
+        "module",
+        r#"
+        import app::file
+        import std::core
+        extern "C" fn strlen(p:*const u8)->usize;
+        fn main()->i32 {
+            let core::Option::Some(h)=file::open() else {return 1}
+            assert(file::close(h)==0)
+            i32(file::len_of(c"abc")+strlen(c"x"))+38
+        }
+    "#,
+    );
+    fs::write(
+        case.0.join("file.dx"),
+        r#"
+        import std::core
+        extern "C" {
+            pub type File;
+            #[link_name("tmpfile")] pub fn open()->core::Option<*mut File>;
+            #[link_name("fclose")] pub fn close(handle:*mut File)->i32;
+            #[link_name("strlen")] pub fn len_of(p:*const u8)->usize;
+            fn private();
+        }
+    "#,
+    )
+    .unwrap();
+    case.native(42, "");
+    fs::write(
+        case.0.join("main.dx"),
+        "import app::file;fn main()->i32{file::private();0}",
+    )
+    .unwrap();
+    let out = case.run(DX, &["check", "main.dx"], 1);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("private member"));
+}
+
+#[test]
+fn c_data_models_follow_the_target() {
+    for (target, long, wchar, char_type, word) in [
+        ("x86_64-linux-gnu", "i64", "i32", "i8", 8),
+        ("x86_64-windows-gnu", "i32", "u16", "i8", 8),
+        ("aarch64-linux-musl", "i64", "u32", "u8", 8),
+        ("aarch64-macos", "i64", "i32", "i8", 8),
+        ("riscv64-linux-gnu", "i64", "i32", "u8", 8),
+        ("wasm32-wasi", "i32", "i32", "i8", 4),
+    ] {
+        let src = format!(
+            r#"
+            import std::ffi
+            import std::core
+            fn main()->i32 {{
+                comptime {{
+                    assert(same_type::<ffi::c_long,{long}>())
+                    assert(same_type::<ffi::wchar_t,{wchar}>())
+                    assert(same_type::<ffi::c_char,{char_type}>())
+                    assert(size_of::<core::Option<*const u8>>()=={word})
+                }}
+                0
+            }}
+        "#
+        );
+        Sources::load("test.dx", &src)
+            .unwrap()
+            .with_target(Target::parse(target).unwrap())
+            .llvm_ir(&mut Timer::new(false), false)
+            .unwrap();
+    }
+}
+
+#[test]
+fn named_libraries_relink_without_invalidating_the_object_cache() {
+    let case = Case::new(
+        "link",
+        r#"
+        extern "C" fn answer()->i32;
+        fn main()->i32 {answer()}
+        #[test] fn from_library() {assert(answer()==42)}
+    "#,
+    );
+    let dir = "local sdk";
+    fs::create_dir(case.0.join(dir)).unwrap();
+    for answer in [3, 42] {
+        case.c(&format!("int answer(void){{return {answer};}}"));
+        case.run("ar", &["rcs", "local sdk/libanswer.a", "host.o"], 0);
+        let out = case.run(
+            DX,
+            &[
+                "build",
+                "main.dx",
+                "--timings",
+                "--cache-dir",
+                "cache",
+                "-L",
+                dir,
+                "-lanswer",
+                "-o",
+                "app",
+            ],
+            0,
+        );
+        if answer == 42 {
+            let log = String::from_utf8_lossy(&out.stderr);
+            assert!(log.contains("object cache hit"), "{log}");
+        }
+        case.run("./app", &[], answer);
+    }
+    case.run(
+        DX,
+        &["test", "main.dx", "--lib-dir", dir, "--lib", "answer"],
+        0,
+    );
+    for (args, expected) in [
+        (&["--lib", "../libanswer"][..], "invalid --lib"),
+        (&["--lib-dir", "main.dx"], "not a directory"),
+        (&["-L", "absent"], "cannot resolve --lib-dir"),
+        (&["--emit=obj", "-lz"], "executable output"),
+        (&["--framework", "Foundation"], "macOS target"),
+    ] {
+        let args = [&["build", "main.dx"][..], args].concat();
+        let out = case.run(DX, &args, 1);
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(log.contains(expected), "{log}");
+    }
+}

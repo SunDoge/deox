@@ -20,8 +20,10 @@ pub fn verify_types(module: &[Mir], types: &Types) -> Result<(), String> {
                 Ty::Struct(i) if types.records.get(i).is_none_or(|r| r.arity != 0) => {
                     return Err(err(0, "invalid record ID"));
                 }
-                Ty::Const(_) | Ty::Param(_) | Ty::App(..) => return Err(err(0, "unresolved type")),
-                Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Slice(i, _)
+                Ty::Const(_) | Ty::Param(_) | Ty::App(..) | Ty::Opaque(_) => {
+                    return Err(err(0, "unresolved type"));
+                }
+                Ty::Ptr(i, _) | Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Slice(i, _)
                     if i >= types.elements.borrow().len() =>
                 {
                     return Err(err(0, "invalid element ID"));
@@ -235,7 +237,8 @@ impl Mir {
                 }
                 Rvalue::Eq(a, c) => {
                     let t = read(a, live)?;
-                    if (!t.numeric() && t != Ty::Bool) || t != read(c, live)? {
+                    if (!t.numeric() && !matches!(t, Ty::Bool | Ty::Ptr(..))) || t != read(c, live)?
+                    {
                         return Err("invalid eq");
                     }
                     Ty::Bool

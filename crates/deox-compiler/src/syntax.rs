@@ -41,9 +41,13 @@ pub enum Ty {
     Const(Value),
     App(usize, usize),
     Struct(usize),
+    // Incomplete C type. Only valid as the immediate target of a pointer.
+    Opaque(usize),
     U8,
     Usize,
     U64,
+    // A non-null C address. Unlike a reference it never carries a loan token.
+    Ptr(usize, bool),
     Ref(usize, bool),
     Slice(usize, bool),
     Array(usize, Length),
@@ -258,11 +262,15 @@ pub struct Types {
     pub move_bounds: std::collections::HashMap<usize, Vec<usize>>,
     pub coroutines: std::collections::BTreeMap<String, usize>,
     pub imports: std::collections::HashSet<String>,
+    pub link_names: std::collections::HashMap<String, String>,
+    pub opaque: Vec<Name>,
     pub callback_imports: std::collections::HashMap<String, CallbackImport>,
     pub system_imports: std::collections::HashSet<String>,
     pub exports: std::collections::HashSet<String>,
     pub tests: std::collections::HashSet<String>,
     pub c_records: std::collections::BTreeSet<usize>,
+    // Specializations of std::core::Option<*const/mut T> use the null niche.
+    pub nullable: std::collections::HashMap<usize, Ty>,
     pub externals: std::collections::HashSet<String>,
     pub app_index: std::cell::RefCell<std::collections::HashMap<Vec<Ty>, usize>>,
     pub apps: std::cell::RefCell<Vec<Vec<Ty>>>,
@@ -284,6 +292,9 @@ pub struct Record {
     pub hook: Option<usize>,
 }
 impl Types {
+    pub fn symbol<'a>(&'a self, name: &'a str) -> &'a str {
+        self.link_names.get(name).map_or(name, String::as_str)
+    }
     pub fn closure(&self, id: usize) -> Option<&Closure> {
         self.closures.get(id.checked_sub(self.closure_base)?)
     }
@@ -436,6 +447,8 @@ pub enum Builtin {
     Hint(Ty),
     Complement,
     Text(usize),
+    CText(usize),
+    Pointer(crate::ffi::Pointer),
     Format(crate::format::Sink),
     Show(crate::format::Style),
     Heap(Heap, Ty),

@@ -42,7 +42,7 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
                 }
                 continue;
             }
-            Some(b'a'..=b'z' | b'A'..=b'Z' | b'_') => {
+            Some(b'a'..=b'z' | b'A'..=b'Z' | b'_') if !b[i..].starts_with(b"c\"") => {
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                     i += 1
                 }
@@ -76,7 +76,8 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
                     i += 1
                 }
             }
-            Some(b'"') => {
+            Some(b'"' | b'c') => {
+                i += usize::from(b[i] == b'c');
                 i += 1;
                 loop {
                     match b.get(i) {

@@ -51,6 +51,7 @@ pub fn scan(
     let mut aliases = HashSet::new();
     let at = |i: usize| tokens.get(i).map_or("", |t| t.text);
     let mut depth = 0usize;
+    let mut in_extern = false;
     let mut i = 0;
     while i < tokens.len() {
         let t = tokens[i];
@@ -109,7 +110,7 @@ pub fn scan(
                 .span
                 .error("E0506 use import app::name or import std::name"));
         }
-        if depth == 0
+        if (depth == 0 || (in_extern && depth == 1))
             && matches!(t.text, "fn" | "struct" | "enum" | "type" | "trait")
             && ident(at(i + 1))
             && !(t.text == "type" && i > 0 && matches!(at(i - 1), ":" | "->"))
@@ -117,6 +118,11 @@ pub fn scan(
             let name = at(i + 1);
             let mut j = i;
             while j > 0 && matches!(at(j - 1), "async" | "comptime") {
+                j -= 1;
+            }
+            if j > 1 && at(j - 2) == "extern" && at(j - 1) == "\"C\"" {
+                j -= 2;
+            } else if j > 0 && at(j - 1) == "extern" {
                 j -= 1;
             }
             let public = j > 0 && at(j - 1) == "pub";
@@ -127,9 +133,7 @@ pub fn scan(
                 && at(j - 4) == "#"
                 && at(j - 3) == "["
                 && at(j - 2) == "export"
-                && at(j - 1) == "]"
-                || j > 0 && at(j - 1) == "extern"
-                || j > 1 && at(j - 2) == "extern" && at(j - 1) == "\"C\"";
+                && at(j - 1) == "]";
             let internal = if abi || name == "main" && matches!(prefix, "" | "dx0$") {
                 name.to_owned()
             } else {
@@ -148,7 +152,12 @@ pub fn scan(
             used.insert(t.text);
         }
         match t.text {
-            "{" => depth += 1,
+            "{" => {
+                if depth == 0 {
+                    in_extern = i > 0 && matches!(at(i - 1), "extern" | "\"C\"");
+                }
+                depth += 1;
+            }
             "}" => depth = depth.saturating_sub(1),
             _ => {}
         }
@@ -165,6 +174,11 @@ pub fn scan(
         );
     };
     match prefix {
+        "std$ffi$" => {
+            for &(name, _) in crate::ffi::Pointer::NAMES {
+                builtin(name);
+            }
+        }
         "std$io$" => ["print", "eprint"].into_iter().for_each(builtin),
         "std$fmt$" => ["format", "format_in", "write"]
             .into_iter()
@@ -206,6 +220,7 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
     let mut i = 0;
     let mut out = 0;
     let mut depth = 0usize;
+    let mut in_extern = false;
     while i < tokens.len() {
         let mut t = tokens[i];
         let scope = &scopes[t.span.file as usize];
@@ -214,6 +229,12 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
             let mut j = i + 1;
             if matches!(at(j), "async" | "comptime") {
                 j += 1;
+            }
+            if at(j) == "extern" {
+                j += 1;
+                if at(j) == "\"C\"" {
+                    j += 1;
+                }
             }
             if matches!(at(j), "struct" | "enum" | "fn" | "trait" | "type") {
                 j += 1;
@@ -250,7 +271,7 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
             t.span.end = tokens[i + 2].span.end;
             i += 2;
         } else if !matches!(prev, "." | "::")
-            && !(depth != 0 && prev == "fn")
+            && !(depth != 0 && !in_extern && prev == "fn")
             && at(i + 1) != ":"
             && let Some(sym) = scope.names.get(t.text)
             && (!sym.function
@@ -264,7 +285,12 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
             t.text = &sym.internal;
         }
         match t.text {
-            "{" => depth += 1,
+            "{" => {
+                if depth == 0 {
+                    in_extern = matches!(prev, "extern" | "\"C\"");
+                }
+                depth += 1;
+            }
             "}" => depth = depth.saturating_sub(1),
             _ => {}
         }

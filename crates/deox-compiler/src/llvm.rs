@@ -3,6 +3,7 @@ mod coroutine;
 mod lifetime;
 mod memory;
 mod numeric;
+mod pointer;
 use crate::{
     mir::*,
     syntax::{Builtin, Op, Ty, Types, Value},
@@ -14,7 +15,7 @@ impl Ty {
     fn extension(self, types: &Types) -> Option<&'static str> {
         types.target.unwrap_or(crate::target::HOST).extension(self)
     }
-    fn c_return(self, types: &Types) -> String {
+    pub(crate) fn c_return(self, types: &Types) -> String {
         if self == Ty::Unit {
             return "void".into();
         }
@@ -25,7 +26,7 @@ impl Ty {
             ir
         }
     }
-    fn c_param(self, types: &Types) -> String {
+    pub(crate) fn c_param(self, types: &Types) -> String {
         if matches!(self, Ty::Slice(..)) {
             return format!("ptr, {}", types.layout().word);
         }
@@ -44,14 +45,16 @@ impl Ty {
             Ty::F64 => "double".into(),
             Ty::U8 | Ty::I8 => "i8".into(),
             Ty::U16 | Ty::I16 => "i16".into(),
-            Ty::Ref(..) => "ptr".into(),
+            Ty::Ptr(..) | Ty::Ref(..) => "ptr".into(),
             Ty::Slice(..) => format!("{{ptr, {}}}", types.layout().word),
             Ty::Array(i, n) => format!("[{} x {}]", n.get(), types.elem(i).ir(types)),
             Ty::Bool => "i1".into(),
             Ty::Unit => "i8".into(),
+            Ty::Struct(i) if types.nullable.contains_key(&i) => "ptr".into(),
             Ty::Struct(i) => format!("%S{i}"),
             Ty::I32 | Ty::U32 => "i32".into(),
             Ty::Const(_) | Ty::Param(_) | Ty::App(..) => unreachable!("generic type in LLVM"),
+            Ty::Opaque(_) => unreachable!("incomplete C type outside a pointer"),
             Ty::Never => unreachable!("no storage for diverging expressions"),
         }
     }
@@ -122,6 +125,10 @@ impl Writer<'_> {
                 let v = self.reg();
                 let p = self.slot(i);
                 self.line(format!("{v} = load {ty}, ptr {p}"));
+                // Foreign code may have changed a pointer slot through an out argument.
+                if matches!(m.locals[i], Ty::Ptr(..)) {
+                    self.nonnull(&v);
+                }
                 if self.types.lifetime && matches!(op, Operand::Move(..)) {
                     self.expire(m, i, 2)
                 }
@@ -225,11 +232,14 @@ impl Writer<'_> {
     fn builtin(&mut self, m: &Mir, op: Builtin, args: &[Operand], dst: Ty) -> String {
         use Builtin::*;
         let word = self.types.layout().word;
-        if let Text(i) = op {
-            return format!("{{ptr @text.{i}, {word} {}}}", self.types.literals[i].len());
-        }
-        if let Heap(kind, t) = op {
-            return self.heap(m, kind, t, args, dst);
+        match op {
+            Text(i) => {
+                return format!("{{ptr @text.{i}, {word} {}}}", self.types.literals[i].len());
+            }
+            CText(i) => return format!("@text.{i}"),
+            Pointer(operation) => return self.pointer(m, operation, args, dst),
+            Heap(kind, t) => return self.heap(m, kind, t, args, dst),
+            _ => {}
         }
         let base = args[0].ty(m);
         if op == Len {
@@ -335,7 +345,12 @@ impl Writer<'_> {
             Math(op) => self.math(op, base, x, dst),
             Cast(to) => self.cast(base, to, x),
             Negate => self.instruction(format!("fneg {t} {x}")),
-            Reborrow(_) => x,
+            Reborrow(_) => {
+                if let Ty::Ptr(i, _) = base {
+                    self.check_address(&x, self.types.elem(i));
+                }
+                x
+            }
             Load | SliceBorrow => self.instruction(format!("load {result}, ptr {x}")),
             Store => {
                 let (ty, v) = self.operand(m, args[1]);
@@ -524,6 +539,9 @@ impl Writer<'_> {
                             "%a{i} = insertvalue {ty} {data}, {word} %len{i}, 1"
                         ));
                     }
+                    if export {
+                        self.foreign_in(*t, &format!("%a{i}"));
+                    }
                     self.store(i + 1, *t, format!("%a{i}"))
                 }
             }
@@ -554,18 +572,10 @@ impl Writer<'_> {
                             self.slot(base)
                         } else {
                             let (t, ptr) = match m.locals[base] {
-                                Ty::Ref(id, _) => {
-                                    (self.types.elem(id).ir(self.types), self.access(m, op).1)
-                                }
-                                ty => (ty.ir(self.types), self.slot(base)),
+                                Ty::Ref(id, _) => (self.types.elem(id), self.access(m, op).1),
+                                ty => (ty, self.slot(base)),
                             };
-                            let indices = path
-                                .iter()
-                                .map(|i| format!(", i32 {i}"))
-                                .collect::<String>();
-                            self.instruction(format!(
-                                "getelementptr {t}, ptr {ptr}, i32 0{indices}"
-                            ))
+                            self.field_address(t, ptr, path)
                         }
                     }
                     Rvalue::End => {
@@ -584,6 +594,12 @@ impl Writer<'_> {
                             Ty::I32.c_param(self.types)
                         ));
                         "0".into()
+                    }
+                    Rvalue::Aggregate(id, ref fields) if self.types.nullable.contains_key(&id) => {
+                        // None has only a tag. Some stores the non-null pointer itself.
+                        fields
+                            .get(1)
+                            .map_or_else(|| "null".into(), |(_, a)| self.operand(m, *a).1)
                     }
                     Rvalue::Aggregate(id, ref fields) if !self.types.movable(Ty::Struct(id)) => {
                         for &(index, op) in fields {
@@ -617,17 +633,17 @@ impl Writer<'_> {
                             Ty::Ref(id, _) => (self.types.elem(id), self.access(m, a).1),
                             t => (t, self.slot(a.local().unwrap().0)),
                         };
-                        let ty = root.ir(self.types);
-                        let indices = path
-                            .iter()
-                            .map(|i| format!(", i32 {i}"))
-                            .collect::<String>();
-                        let field = self
-                            .instruction(format!("getelementptr {ty}, ptr {ptr}, i32 0{indices}"));
-                        self.instruction(format!(
-                            "load {}, ptr {field}",
-                            m.locals[*i].ir(self.types)
-                        ))
+                        if path == &[0] && self.types.optional_pointer(root).is_some() {
+                            let raw = self.instruction(format!("load ptr, ptr {ptr}"));
+                            let none = self.instruction(format!("icmp eq ptr {raw}, null"));
+                            self.instruction(format!("select i1 {none}, i32 1, i32 2"))
+                        } else {
+                            let field = self.field_address(root, ptr, path);
+                            self.instruction(format!(
+                                "load {}, ptr {field}",
+                                m.locals[*i].ir(self.types)
+                            ))
+                        }
                     }
                     Rvalue::Use(a) => self.operand(m, a).1,
                     Rvalue::Add(a, c) | Rvalue::Eq(a, c) => {
@@ -645,6 +661,14 @@ impl Writer<'_> {
                         v
                     }
                 };
+                if matches!(m.locals[*i], Ty::Ptr(..))
+                    && matches!(
+                        r,
+                        Rvalue::Field(..) | Rvalue::Builtin(Builtin::Load | Builtin::Index, ..)
+                    )
+                {
+                    self.nonnull(&value);
+                }
                 let value = if self.types.lifetime {
                     self.track(m, r, m.locals[*i], value)
                 } else {
@@ -661,6 +685,7 @@ impl Writer<'_> {
                 }
                 Term::Call(id, args, Local(i), n) => {
                     let f = &module[id.0].sig;
+                    let symbol = self.types.symbol(&f.name);
                     if frame.is_some() && crate::coroutine::suspends(&f.name) {
                         self.suspend(m, b, args, *i, *n, f.name == "wait_for_wake");
                         continue;
@@ -703,12 +728,15 @@ impl Writer<'_> {
                     if !self.types.movable(f.ret) {
                         let ptr = self.slot(*i);
                         let sep = if args.is_empty() { "" } else { ", " };
-                        self.line(format!("call void @{}(ptr {ptr}{sep}{args})", f.name));
+                        self.line(format!("call void @{symbol}(ptr {ptr}{sep}{args})"));
                     } else if c && f.ret == Ty::Unit {
-                        self.line(format!("call void @{}({args})", f.name));
+                        self.line(format!("call void @{symbol}({args})"));
                         self.store(*i, f.ret, "0".into());
                     } else {
-                        self.line(format!("{v} = call {t} @{}({args})", f.name));
+                        self.line(format!("{v} = call {t} @{symbol}({args})"));
+                        if c {
+                            self.foreign_in(f.ret, &v);
+                        }
                         self.store(*i, f.ret, v);
                     }
                     if !direct {
@@ -785,7 +813,7 @@ pub fn emit(
         writeln!(w.out, "declare void @trace({})", Ty::I32.c_param(types)).unwrap()
     }
     for (id, r) in types.records.iter().enumerate() {
-        if r.arity > 0 || live.is_some_and(|l| !l.records[id]) {
+        if r.arity > 0 || types.nullable.contains_key(&id) || live.is_some_and(|l| !l.records[id]) {
             continue;
         }
         let fields = r
@@ -871,13 +899,14 @@ pub fn emit(
                 .collect::<Vec<_>>()
                 .join(", ");
             let ret = m.sig.ret.c_return(types);
-            let name = &m.sig.name;
+            let name = types.symbol(&m.sig.name);
             let import = if types.target.is_some_and(|t| t.web()) {
                 format!(" \"wasm-import-module\"=\"env\" \"wasm-import-name\"=\"{name}\"")
             } else {
                 String::new()
             };
-            writeln!(w.out, "declare {ret} @{name}({params}){import}").unwrap()
+            w.declarations
+                .insert(format!("declare {ret} @{name}({params}){import}"));
         } else {
             // SSA identifiers are local to a function. Edits must not renumber later units.
             w.id = 0;
@@ -887,6 +916,14 @@ pub fn emit(
     if let Some(s) = sources
         && !s.tests.is_empty()
     {
+        w.declarations.extend(
+            [
+                "declare i32 @atoi(ptr)",
+                "declare i32 @puts(ptr)",
+                "declare void @exit(i32)",
+            ]
+            .map(str::to_owned),
+        );
         crate::testing::harness(&mut w.out, &s.tests);
     }
     for decl in w.declarations {

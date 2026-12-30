@@ -1,5 +1,6 @@
 mod closure;
 mod expressions;
+mod foreign;
 mod type_fn;
 use crate::{
     lex::{Token, lex},
@@ -30,6 +31,7 @@ pub fn parse(
     let mut names = vec![];
     let mut record_params = vec![];
     let mut aliases = std::collections::HashMap::new();
+    let mut opaque = Vec::<Name>::new();
     let mut depth = 0usize;
     for (idx, w) in tokens.windows(2).enumerate() {
         match w[0].text {
@@ -54,12 +56,19 @@ pub fn parse(
                 continue;
             }
             let name = w[1].text;
-            if names.contains(&name) || aliases.contains_key(name) {
+            if names.contains(&name)
+                || aliases.contains_key(name)
+                || opaque.iter().any(|n| n.0 == name)
+            {
                 return Err(w[1].span.error("E0107 duplicate type"));
             }
 
             if w[0].text == "type" {
-                aliases.insert(name, idx + 3);
+                if tokens.get(idx + 2).is_some_and(|t| t.text == ";") {
+                    opaque.push(Name(name.into(), w[1].span));
+                } else {
+                    aliases.insert(name, idx + 3);
+                }
                 continue;
             }
             names.push(name);
@@ -101,6 +110,7 @@ pub fn parse(
         generics: vec![],
         types: Types {
             visibility,
+            opaque,
             target,
             record_params,
             ..Types::default()
@@ -196,36 +206,11 @@ pub fn parse(
                 p.types.exports.insert(f.name.0.clone());
             }
             functions.push(f);
-        } else if p.eat("extern") {
-            p.eat("\"C\"");
-            let span = p.cur().span;
-            p.need("fn")?;
-            let name = p.name()?;
-            let (params, ret) = p.signature(None, false, true, None)?;
-            p.need(";")?;
-            if name.0 == "main" {
-                return Err(span.error("E0504 cannot import main"));
-            }
-            if scopes.get(span.file as usize).is_some_and(|s| s.standard) {
-                p.types.system_imports.insert(name.0.clone());
-            }
-            p.types.imports.insert(name.0.clone());
-            p.types.externals.insert(name.0.clone());
-            functions.push(Function {
-                trailing: false,
-                site: None,
-                constant: false,
-                attrs: vec![],
-                name,
-                params,
-                ret,
-                generics: std::mem::take(&mut p.generics),
-                body: Block {
-                    stmts: vec![],
-                    tail: None,
-                    end: span,
-                },
-            });
+        } else if p.at("extern") || p.has_link_name() {
+            let standard = scopes
+                .get(p.cur().span.file as usize)
+                .is_some_and(|s| s.standard);
+            p.foreign(&mut functions, standard)?;
         } else if p.eat("enum") {
             let name = p.name()?;
             p.parameters(false)?;
@@ -574,6 +559,7 @@ impl<'a> Parser<'a> {
                     | "else"
                     | "true"
                     | "false"
+                    | "null"
                     | "i32"
                     | "bool"
             )
@@ -689,6 +675,24 @@ impl<'a> Parser<'a> {
         if d > 64 {
             return Err(self.cur().span.error("E0002 type too deep"));
         }
+        if self.eat("*") {
+            let mutable = self.eat("mut");
+            if !mutable {
+                self.need("const")?;
+            }
+            let elem = if let Some(id) = self
+                .types
+                .opaque
+                .iter()
+                .position(|n| n.0 == self.cur().text)
+            {
+                self.pos += 1;
+                Ty::Opaque(id)
+            } else {
+                self.nested_ty(d + 1)?
+            };
+            return Ok(Ty::Ptr(self.types.intern(elem), mutable));
+        }
         if self.eat("&") {
             let m = self.eat("mut");
             if self.at("[") {
@@ -755,6 +759,11 @@ impl<'a> Parser<'a> {
         if let Some(ty) = Ty::number_type(tok.text) {
             self.pos += 1;
             return Ok(ty);
+        }
+        if self.types.opaque.iter().any(|n| n.0 == tok.text) {
+            return Err(tok
+                .span
+                .error("E0504 opaque C types require *const or *mut"));
         }
         if self.eat("(") {
             self.need(")")?;
@@ -1357,10 +1366,15 @@ impl<'a> Parser<'a> {
                 height = e.info;
                 e.kind
             }
-        } else if t.text.starts_with('"') {
+        } else if self.at("null") {
+            return Err(t.span.error(
+                "E0504 pointers are non-null, use core::Option::None() for an absent pointer",
+            ));
+        } else if t.text.starts_with('"') || t.text.starts_with("c\"") {
             self.pos += 1;
             let mut bytes = vec![];
-            let mut input = t.text[1..t.text.len() - 1].bytes();
+            let c_string = t.text.starts_with('c');
+            let mut input = t.text[1 + usize::from(c_string)..t.text.len() - 1].bytes();
             while let Some(c) = input.next() {
                 bytes.push(if c == b'\\' {
                     match input.next().unwrap() {
@@ -1375,8 +1389,23 @@ impl<'a> Parser<'a> {
                 });
             }
             let id = self.types.literals.len();
+            if c_string {
+                if bytes.contains(&0) {
+                    return Err(t
+                        .span
+                        .error("E0504 C string literal contains an interior NUL"));
+                }
+                bytes.push(0);
+            }
             self.types.literals.push(bytes);
-            Kind::Builtin(Builtin::Text(id), vec![])
+            Kind::Builtin(
+                if c_string {
+                    Builtin::CText(id)
+                } else {
+                    Builtin::Text(id)
+                },
+                vec![],
+            )
         } else if self.eat("true") || self.eat("false") {
             Kind::Lit(Value::Bool(t.text == "true"))
         } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {

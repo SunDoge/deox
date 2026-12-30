@@ -1,0 +1,39 @@
+// A plain libc FILE*, owned and closed by a Deox value.
+import std::core
+import std::ffi
+import std::io
+
+extern "C" {
+    type FILE;
+    #[link_name("tmpfile")]
+    fn temporary() -> core::Option<*mut FILE>;
+    fn fwrite(data:*const (), size:usize, count:usize, file:*mut FILE) -> usize;
+    fn rewind(file:*mut FILE);
+    fn fread(data:*mut (), size:usize, count:usize, file:*mut FILE) -> usize;
+    fn fclose(file:*mut FILE) -> i32;
+}
+
+struct File { handle:*mut FILE }
+impl Drop for File {
+    fn drop(self) { let status=fclose(self.handle) }
+}
+
+fn round_trip(text:&[u8]) -> core::Option<i32> {
+    let file=File(temporary()?)
+    let src=ffi::cast::<()>(ffi::as_ptr(text))
+    if fwrite(src,1,text.len(),file.handle)!=text.len() {
+        return core::Option::None()
+    }
+    rewind(file.handle)
+    let mut data=[0u8;64]
+    let dst=ffi::cast::<()>(ffi::as_mut_ptr(&mut data[0..64]))
+    let n=fread(dst,1,64,file.handle)
+    if n!=text.len() { return core::Option::None() }
+    io::println("{}", &data[0..n])
+    core::Option::Some(i32(n))
+}
+
+fn main() -> i32 {
+    let core::Option::Some(n)=round_trip("Hello from Deox") else { return 1 }
+    if n==15 { 0 } else { 2 }
+}

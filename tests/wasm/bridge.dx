@@ -18,6 +18,9 @@ extern "C" fn change(items: &mut [i32], count: &mut usize) -> u64;
 }
 
 #[export] fn wide(x: u64) -> u64 { x }
+#[export] fn maybe_address(p:core::Option<*const u8>)->core::Option<*const u8> {p}
+#[export] fn first_byte(p:*const u8)->u8 {*p}
+#[export] fn message_addr()->*const u8 { c"*" }
 #[export] fn offset(x: usize) -> usize { x + 1 }
 #[export] fn widths(x: i8, y:i16, z:&mut [u16], n:isize) -> isize {
     z[0] = u16(i32(z[0]) + i32(x) + i32(y))

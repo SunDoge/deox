@@ -35,9 +35,10 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let tmp = Scratch(dir);
     let ir = tmp.0.join("test.ll");
     let exe = tmp.0.join("run");
+    let inputs = t.libraries.resolve(None)?;
     let link = backend::Link {
         trace: false,
-        inputs: &t.link,
+        inputs: &inputs,
     };
     let cache = t.cache_dir.as_deref();
     let worker = t.sanitize.is_none().then(debug::worker).flatten();

@@ -16,7 +16,8 @@ fn descriptor(types: &Types, t: Ty) -> String {
         Ty::U32 => "\"u32\"".into(),
         Ty::F32 => "\"f32\"".into(),
         Ty::F64 => "\"f64\"".into(),
-        Ty::Usize => "\"usize\"".into(),
+        Ty::Usize | Ty::Ptr(..) => "\"usize\"".into(),
+        _ if types.optional_pointer(t).is_some() => "\"usize\"".into(),
         Ty::I32 => "\"i32\"".into(),
         Ty::Struct(i) => format!("\"r{i}\""),
         Ty::Array(i, n) => format!(
@@ -40,7 +41,9 @@ fn ts(types: &Types, t: Ty, import: bool) -> String {
         Ty::Unit => "void".into(),
         Ty::Bool => "boolean".into(),
         Ty::U64 | Ty::I64 => "bigint".into(),
-        t if t.numeric() => "number".into(),
+        t if t.numeric() || matches!(t, Ty::Ptr(..)) || types.optional_pointer(t).is_some() => {
+            "number".into()
+        }
         Ty::Struct(i) => format!("Dx{}", types.records[i].name.0.rsplit('$').next().unwrap()),
         Ty::Ref(i, _) => {
             let t = types.elem(i);
@@ -60,7 +63,7 @@ fn ts(types: &Types, t: Ty, import: bool) -> String {
                 Ty::U16 => "Uint16Array",
                 Ty::I16 => "Int16Array",
                 Ty::U8 => "Uint8Array",
-                Ty::Usize | Ty::U32 => "Uint32Array",
+                Ty::Usize | Ty::U32 | Ty::Ptr(..) => "Uint32Array",
                 Ty::I64 => "BigInt64Array",
                 Ty::F32 => "Float32Array",
                 Ty::F64 => "Float64Array",
@@ -131,7 +134,7 @@ pub fn bindings(
             if import
                 && module
                     .iter()
-                    .any(|m| system(m) && m.sig.name == "dx_web_write")
+                    .any(|m| system(m) && types.symbol(&m.sig.name) == "dx_web_write")
             {
                 out.push_str("  dx_web_write?(fd: number, bytes: Uint8Array): void;\n");
             }
@@ -141,6 +144,7 @@ pub fn bindings(
             .filter(|m| !system(m) && names.contains(&m.sig.name))
         {
             let f = &m.sig;
+            let symbol = types.symbol(&f.name);
             if matches!(f.ret, Ty::Ref(..)) {
                 return Err(format!(
                     "JS bindings cannot return borrowed references from {}",
@@ -155,7 +159,7 @@ pub fn bindings(
                     .map(|(i, t)| format!("arg{i}: {}", ts(types, *t, import)))
                     .collect::<Vec<_>>()
                     .join(", ");
-                writeln!(out, "  {}({args}): {};", f.name, ts(types, f.ret, import)).unwrap();
+                writeln!(out, "  {symbol}({args}): {};", ts(types, f.ret, import)).unwrap();
             } else {
                 let args = f
                     .params
@@ -166,7 +170,7 @@ pub fn bindings(
                 writeln!(
                     out,
                     "  [{:?}, {import}, {}, [{args}]],",
-                    f.name,
+                    symbol,
                     descriptor(types, f.ret)
                 )
                 .unwrap();

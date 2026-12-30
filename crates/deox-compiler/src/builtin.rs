@@ -25,6 +25,7 @@ impl Builtin {
                     | Heap::Valid,
                 _
             ) | Self::Reborrow(_)
+                | Self::Pointer(crate::ffi::Pointer::AsPtr(_))
                 | Self::Borrow(_)
                 | Self::IndexRef(_)
                 | Self::Index
@@ -43,6 +44,8 @@ impl Builtin {
         }
         match (self, args) {
             (Text(i), []) if i < types.literals.len() => Ok(Ty::Slice(types.intern(Ty::U8), false)),
+            (CText(i), []) if i < types.literals.len() => Ok(Ty::Ptr(types.intern(Ty::U8), false)),
+            (Pointer(op), args) => op.result(args, types),
             (Heap(op, t), args) => types.heap_result(op, t, args),
             (Len, [ty])
                 if matches!(
@@ -64,6 +67,11 @@ impl Builtin {
             (Math(op), args) => op.result(args, types),
             (Negate, [t]) if t.float() => Ok(*t),
             (Reborrow(m), [Ty::Ref(i, writable)]) if !m || *writable => Ok(Ty::Ref(*i, m)),
+            (Reborrow(m), [Ty::Ptr(i, writable)]) if !m || *writable => {
+                types.check_pointee(*i)?;
+                Ok(Ty::Ref(*i, m))
+            }
+            (Reborrow(true), [Ty::Ptr(_, false)]) => Err("cannot write through a *const pointer"),
             (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),
             (SliceBorrow, [Ty::Ref(i, m)]) => match types.elem(*i) {
                 Ty::Slice(element, write) if !m || write => Ok(Ty::Slice(element, *m)),

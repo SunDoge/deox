@@ -210,15 +210,13 @@ impl Cross<'_> {
             if matches!(self.opt, "-Os" | "-Oz") {
                 cmd.arg("-s");
             }
-            cmd.arg(obj)
-                .args(
-                    self.runtime()
-                        .iter()
-                        .map(|name| worker.with_file_name(name)),
-                )
-                .args(self.link.inputs)
-                .arg("-o")
-                .arg(output);
+            cmd.arg(obj).args(
+                self.runtime()
+                    .iter()
+                    .map(|name| worker.with_file_name(name)),
+            );
+            self.link.append(&mut cmd);
+            cmd.arg("-o").arg(output);
         }
         let status = cmd.status().map_err(|e| format!("LLVM wasm: {e}"))?;
         if !status.success() {
@@ -289,8 +287,8 @@ impl Cross<'_> {
                         .map_err(|e| e.to_string())?;
                     cc.arg(trace);
                 }
-                cc.args(self.link.inputs);
-                if self.target.linux() && !self.link.inputs.is_empty() {
+                self.link.append(&mut cc);
+                if self.target.linux() && !self.link.inputs.link.is_empty() {
                     cc.args(["-ldl", "-lpthread", "-lm", "-lrt", "-lutil"]);
                 } else if self.target.linux() {
                     cc.arg("-lm");

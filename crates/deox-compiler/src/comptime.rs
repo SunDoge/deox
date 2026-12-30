@@ -140,7 +140,11 @@ impl Eval<'_> {
             Ty::I16 | Ty::U16 => (2, 2),
             Ty::I32 | Ty::U32 | Ty::F32 => (4, 4),
             Ty::U64 | Ty::I64 | Ty::F64 => (8, 8),
-            Ty::Ref(..) | Ty::Usize | Ty::Isize | Ty::Slice(..) => {
+            t if matches!(
+                t,
+                Ty::Ref(..) | Ty::Ptr(..) | Ty::Usize | Ty::Isize | Ty::Slice(..)
+            ) || self.types.optional_pointer(t).is_some() =>
+            {
                 let layout = self.types.layout();
                 let words = if matches!(t, Ty::Slice(..)) { 2 } else { 1 };
                 (words * layout.pointer_bytes, layout.pointer_align)

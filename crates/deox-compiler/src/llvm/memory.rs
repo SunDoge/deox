@@ -4,6 +4,12 @@ use crate::syntax::{Heap, Storage};
 impl Writer<'_> {
     pub(super) fn memory_globals(&mut self, live: Option<&crate::optimize::Live>) {
         if !self.types.storage.is_empty() && live.is_none_or(|l| l.memory) {
+            let word = self.types.layout().word;
+            self.declarations.extend([
+                format!("declare ptr @calloc({word}, {word})"),
+                format!("declare ptr @realloc(ptr, {word})"),
+                "declare void @free(ptr)".into(),
+            ]);
             let runtime = include_str!("../../../../lib/memory.ll");
             // All integer widths in this template represent counts, byte
             // offsets or pointers. User u64 values are emitted separately.
@@ -128,6 +134,12 @@ impl Writer<'_> {
         let data = self.instruction(format!("load ptr, ptr {x}"));
         match op {
             View(_) => {
+                // An unallocated empty buffer still produces a non-null,
+                // aligned slice. No load is permitted until its length grows.
+                let empty = self.instruction(format!("icmp eq ptr {data}, null"));
+                let sentinel = format!("getelementptr ({{i8, {elem}}}, ptr null, i32 0, i32 1)");
+                let data =
+                    self.instruction(format!("select i1 {empty}, ptr {sentinel}, ptr {data}"));
                 let slice = self.instruction(format!("insertvalue {ty} poison, ptr {data}, 0"));
                 self.instruction(format!("insertvalue {ty} {slice}, {word} {n}, 1"))
             }

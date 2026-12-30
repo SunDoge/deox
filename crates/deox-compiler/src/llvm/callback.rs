@@ -20,6 +20,9 @@ impl Writer<'_> {
             target.ret.c_return(types)
         )
         .unwrap();
+        for (i, t) in target.params.iter().enumerate().skip(1) {
+            self.foreign_in(*t, &format!("%a{i}"));
+        }
         self.line(format!("%value = call {ret} @{}({args})", target.name));
         if target.ret == Ty::Unit {
             self.line("ret void".into());
@@ -69,7 +72,11 @@ impl Writer<'_> {
                 }
             }
         }
-        let callee = format!("{} @{}", sig.ret.c_return(types), import.symbol);
+        let callee = format!(
+            "{} @{}",
+            sig.ret.c_return(types),
+            types.symbol(&import.symbol)
+        );
         self.declarations
             .insert(format!("declare {callee}({})", wire.join(", ")));
         let (assign, value) = if sig.ret == Ty::Unit {
@@ -78,6 +85,7 @@ impl Writer<'_> {
             ("%value = ", "%value")
         };
         self.line(format!("{assign}call {callee}({})", args.join(", ")));
+        self.foreign_in(sig.ret, value);
         for &i in import.functions.keys().rev() {
             if let Ty::Struct(id) = sig.params[i]
                 && !types.copy(sig.params[i])

@@ -1,0 +1,71 @@
+import std::core
+import std::memory as mem
+
+// C data models of the supported targets. Treat strings as byte sequences,
+// preserving the target's signedness for individual plain char values.
+fn Char() -> type {
+    comptime if build::linux && (build::aarch64 || build::riscv64) { u8 } else { i8 }
+}
+fn Long() -> type {
+    comptime if build::windows || build::wasm { i32 } else { i64 }
+}
+fn ULong() -> type {
+    comptime if build::windows || build::wasm { u32 } else { u64 }
+}
+fn WChar() -> type {
+    comptime if build::windows { u16 } else {
+        comptime if build::linux && build::aarch64 { u32 } else { i32 }
+    }
+}
+pub type c_void = ()
+pub type c_char = Char()
+pub type c_schar = i8
+pub type c_uchar = u8
+pub type c_short = i16
+pub type c_ushort = u16
+pub type c_int = i32
+pub type c_uint = u32
+pub type c_long = Long()
+pub type c_ulong = ULong()
+pub type c_longlong = i64
+pub type c_ulonglong = u64
+pub type c_float = f32
+pub type c_double = f64
+pub type wchar_t = WChar()
+pub type size_t = usize
+pub type ssize_t = isize
+pub type ptrdiff_t = isize
+
+pub enum CStringError { InteriorNul(usize), Allocation }
+pub struct CString { bytes: mem::String }
+
+impl CString {
+    pub fn new(bytes:&[u8])->core::Result<CString,CStringError> {
+        CString::new_in(mem::allocator(),bytes)
+    }
+    pub fn new_in(a:mem::Allocator,bytes:&[u8])->core::Result<CString,CStringError> {
+        for i in 0usize..bytes.len() {
+            if bytes[i]==0 { return core::Result::Err(CStringError::InteriorNul(i)) }
+        }
+        let mut text=mem::String::new_in(a)
+        if !text.try_push_str(bytes) || !text.try_push_str("\0") {
+            return core::Result::Err(CStringError::Allocation())
+        }
+        core::Result::Ok(CString(text))
+    }
+    pub fn len(&self)->usize { self.bytes.len()-1 }
+    pub fn as_bytes(&self)->&[u8] { &self.bytes.as_bytes()[0..self.len()] }
+    pub fn as_bytes_with_nul(&self)->&[u8] { self.bytes.as_bytes() }
+    pub fn as_ptr(&self)->*const u8 { as_ptr(self.bytes.as_bytes()) }
+}
+
+// Read only as far as the first terminator or the caller's limit. The caller
+// must keep this prefix readable for the entire lifetime of the result.
+pub fn c_str(ptr:*const u8,limit:usize)->core::Option<&[u8]> {
+    for i in 0usize..limit {
+        if *offset(ptr,isize(i))==0 {
+            return core::Option::Some(from_raw_parts(ptr,i))
+        }
+    }
+    core::Option::None()
+}

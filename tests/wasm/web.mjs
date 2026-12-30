@@ -77,6 +77,11 @@ for (const opt of ['0', '2', 's', 'z']) {
     assert.equal(api.fraction(1,Infinity),1);
     assert.equal(api.fraction(1,Number.MIN_VALUE),0);
     assert.equal(api.wide(max),max);
+    assert.equal(api.maybe_address(0),0);
+    const address = api.message_addr();
+    assert.ok(address > 0);
+    assert.equal(api.first_byte(api.maybe_address(address)),42);
+    assert.throws(()=>api.first_byte(0),WebAssembly.RuntimeError);
     assert.equal(api.offset(0xffff_fffe),0xffff_ffff);
     const words = new Uint16Array([65535]);
     assert.equal(api.widths(-128, -32768, words, 2147483647), -2147483648);

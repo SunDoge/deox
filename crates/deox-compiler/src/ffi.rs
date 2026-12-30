@@ -1,12 +1,20 @@
-//! The C boundary uses borrowed storage. No Deox allocator state crosses it.
+//! C imports and exports. Only references and slices carry Deox borrow semantics.
+mod pointer;
 use crate::{mir::Mir, syntax::*};
+pub use pointer::Pointer;
 use std::fmt::Write;
 
 fn scalar(t: Ty) -> bool {
     t.numeric() || t == Ty::Bool
 }
 fn layout(types: &Types, t: Ty) -> bool {
+    if let Some(ptr) = types.optional_pointer(t) {
+        return layout(types, ptr);
+    }
     match t {
+        Ty::Ptr(i, _) => {
+            matches!(types.elem(i), Ty::Unit | Ty::Opaque(_)) || layout(types, types.elem(i))
+        }
         Ty::Struct(i) => types.c_records.contains(&i),
         Ty::Array(i, Length::Fixed(n)) => n > 0 && layout(types, types.elem(i)),
         _ => scalar(t),
@@ -27,6 +35,7 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
                 .error("E0504 repr(C) requires a nonempty plain struct with C-compatible fields"));
         }
     }
+    let mut imports = std::collections::HashMap::new();
     for f in functions {
         let name = &f.name.0;
         if !types.exports.contains(name) && !types.imports.contains(name) {
@@ -41,7 +50,7 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
             }
             for op in ["layout", "init", "poll", "drop"] {
                 let symbol = format!("{name}__deox_{op}");
-                if let Some(g) = functions.iter().find(|g| g.name.0 == symbol) {
+                if let Some(g) = functions.iter().find(|g| types.symbol(&g.name.0) == symbol) {
                     return Err(g
                         .name
                         .1
@@ -52,7 +61,7 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
         }
         if types.target.is_some_and(|t| t.web())
             && matches!(
-                name.as_str(),
+                types.symbol(name),
                 "memory"
                     | "deox_alloc"
                     | "deox_free"
@@ -70,6 +79,7 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
         }
         let allowed = |t| match t {
             Ty::Ref(i, _) => layout(types, types.elem(i)),
+            Ty::Ptr(..) | Ty::App(..) => layout(types, t),
             _ => scalar(t),
         };
         let unsupported =
@@ -84,8 +94,12 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
                     if !types.imports.contains(name)
                         || types.target.is_some_and(|t| t.wasm())
                         || !spec.is_some_and(|cb| {
-                            cb.params.iter().all(|t| scalar(*t))
-                                && (cb.ret == Ty::Unit || scalar(cb.ret))
+                            let pass = |t| {
+                                scalar(t)
+                                    || matches!(t, Ty::Ptr(..) | Ty::App(..)) && layout(types, t)
+                            };
+                            cb.params.iter().all(|t| pass(*t))
+                                && (cb.ret == Ty::Unit || pass(cb.ret))
                         })
                     {
                         return Err(param.1.error(
@@ -98,8 +112,72 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
                 _ => return Err(param.1.error(unsupported)),
             }
         }
+        if types.imports.contains(name) {
+            let symbol = types.symbol(name);
+            let previous = imports.insert(symbol, f);
+            let runtime = runtime_signature(types, symbol);
+            if previous.is_some_and(|prev| signature(types, prev) != signature(types, f))
+                || runtime.is_some_and(|expected| expected != signature(types, f))
+            {
+                return Err(f
+                    .name
+                    .1
+                    .error(format!("E0504 conflicting C signatures for {symbol}")));
+            }
+        }
+    }
+    if !imports.is_empty() {
+        for f in functions {
+            let name = &f.name.0;
+            if !types.imports.contains(name) && imports.contains_key(name.as_str()) {
+                return Err(f
+                    .name
+                    .1
+                    .error(format!("E0504 C symbol {name} already imported")));
+            }
+        }
     }
     Ok(())
+}
+
+// Compare flattened signatures only when a symbol is actually shared.
+// A native pointer + count and a Deox slice have the same calling convention.
+fn signature(types: &Types, f: &Function) -> String {
+    let wire = |t| types.optional_pointer(t).unwrap_or(t);
+    let params = f
+        .params
+        .iter()
+        .map(|&(_, t)| {
+            if matches!(t, Ty::Param(_)) {
+                "ptr, ptr".into()
+            } else {
+                wire(t).c_param(types)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{}({params})", wire(f.ret).c_return(types))
+}
+
+fn runtime_signature(types: &Types, name: &str) -> Option<String> {
+    let w = types.layout().word;
+    if !types.storage.is_empty() {
+        match name {
+            "malloc" => return Some(format!("ptr({w})")),
+            "calloc" => return Some(format!("ptr({w}, {w})")),
+            "realloc" => return Some(format!("ptr(ptr, {w})")),
+            "free" => return Some("void(ptr)".into()),
+            _ => {}
+        }
+    }
+    if !types.tests.is_empty() {
+        match name {
+            "puts" | "atoi" => return Some("i32(ptr)".into()),
+            "exit" => return Some("void(i32)".into()),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn ident(name: &str) -> String {
@@ -110,6 +188,9 @@ fn ident(name: &str) -> String {
     }
 }
 fn rust(types: &Types, t: Ty) -> String {
+    if let Some(ptr) = types.optional_pointer(t) {
+        return rust(types, ptr);
+    }
     match t {
         Ty::U8 => "u8".into(),
         Ty::I8 => "i8".into(),
@@ -125,18 +206,24 @@ fn rust(types: &Types, t: Ty) -> String {
         Ty::I32 => "i32".into(),
         Ty::Bool => "bool".into(),
         Ty::Unit => "()".into(),
-        Ty::Ref(i, m) | Ty::Slice(i, m) => format!(
+        Ty::Ptr(i, m) | Ty::Ref(i, m) | Ty::Slice(i, m) => format!(
             "*{} {}",
             if m { "mut" } else { "const" },
-            rust(types, types.elem(i))
+            if types.elem(i) == Ty::Unit {
+                "core::ffi::c_void".into()
+            } else {
+                rust(types, types.elem(i))
+            }
         ),
         Ty::Array(i, n) => format!("[{}; {}]", rust(types, types.elem(i)), n.get()),
         Ty::Struct(i) => ident(&types.records[i].name.0),
+        Ty::Opaque(i) => ident(&types.opaque[i].0),
         _ => unreachable!("checked C signature"),
     }
 }
 pub fn bindings(types: &Types, module: &[Mir], schemas: &crate::persist::Schemas) -> String {
-    let mut out = String::from("// Generated by deox. Pointers borrow caller-owned storage.\n");
+    let mut out =
+        String::from("// Generated by deox. Follow the declared pointer ownership contracts.\n");
     if !schemas.is_empty() {
         out.push_str("#[allow(non_upper_case_globals, dead_code)]\npub mod __deox_persist {\n");
         for (record, fields) in schemas {
@@ -148,6 +235,14 @@ pub fn bindings(types: &Types, module: &[Mir], schemas: &crate::persist::Schemas
             .unwrap();
         }
         out.push_str("}\n");
+    }
+    for name in &types.opaque {
+        writeln!(
+            out,
+            "#[repr(C)]\npub struct {} {{ _private: [u8; 0] }}",
+            ident(&name.0)
+        )
+        .unwrap();
     }
     for &id in &types.c_records {
         let r = &types.records[id];

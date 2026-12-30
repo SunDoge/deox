@@ -225,6 +225,10 @@ impl Collector<'_> {
                     .map(|(name, t)| (name, self.concrete(t, &args)))
                     .collect();
                 self.types.records[id].fields = concrete;
+                if self.types.optional_pointer(t).is_some() {
+                    let payload = self.types.records[id].fields[2].1;
+                    self.types.nullable.insert(id, payload);
+                }
                 for (name, field) in &self.types.records[id].fields {
                     if matches!(field, Ty::Array(..)) && !self.types.copy(*field) {
                         self.bad_array = Some(name.1);
@@ -233,13 +237,13 @@ impl Collector<'_> {
                 self.layout_depth -= 1;
                 Ty::Struct(id)
             }
-            Ty::Ref(i, m) | Ty::Slice(i, m) => {
+            Ty::Ptr(i, m) | Ty::Ref(i, m) | Ty::Slice(i, m) => {
                 let elem = self.concrete(self.types.elem(i), &[]);
                 let j = self.types.intern(elem);
-                if matches!(t, Ty::Ref(..)) {
-                    Ty::Ref(j, m)
-                } else {
-                    Ty::Slice(j, m)
+                match t {
+                    Ty::Ptr(..) => Ty::Ptr(j, m),
+                    Ty::Ref(..) => Ty::Ref(j, m),
+                    _ => Ty::Slice(j, m),
                 }
             }
             Ty::Array(i, n) => {
@@ -365,11 +369,19 @@ impl Collector<'_> {
                 e.kind = Kind::Builtin(Builtin::Text(id), vec![]);
             }
             Kind::Builtin(op, args) => {
-                if let Builtin::Heap(_, t) = op {
+                if let Builtin::Heap(_, t) | Builtin::Pointer(crate::ffi::Pointer::Cast(t)) = op {
                     *t = self.concrete(*t, &inst.args)
                 }
-                for a in args {
+                for a in args.iter_mut() {
                     self.expr(a, sites, inst)?
+                }
+                if !inst.args.is_empty()
+                    && (matches!(op, Builtin::Pointer(_))
+                        || matches!(op, Builtin::Reborrow(_))
+                            && matches!(args[0].info, Ty::Ptr(..)))
+                {
+                    op.result(&args.iter().map(|a| a.info).collect::<Vec<_>>(), self.types)
+                        .map_err(|msg| e.span.error(format!("E0504 {msg}")))?;
                 }
             }
             Kind::Field(base, ..) | Kind::Trace(base) => self.expr(base, sites, inst)?,

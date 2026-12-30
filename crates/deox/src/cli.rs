@@ -74,9 +74,8 @@ pub struct Build {
     /// Also write Rust declarations from the same native library build
     #[usage(long)]
     pub rust_bindings: Option<PathBuf>,
-    /// Link a native object or library (repeatable)
-    #[usage(long)]
-    pub link: Vec<PathBuf>,
+    #[usage(flatten)]
+    pub libraries: Libraries,
     /// Instrument an executable with runtime diagnostics
     #[usage(long, value_enum)]
     pub sanitize: Option<Sanitize>,
@@ -154,9 +153,37 @@ pub struct Test {
     /// Instrument test executables
     #[usage(long, value_enum)]
     pub sanitize: Option<Sanitize>,
-    /// Link a native object or library (repeatable)
-    #[usage(long)]
-    pub link: Vec<PathBuf>,
+    #[usage(flatten)]
+    pub libraries: Libraries,
     #[usage(long)]
     pub timings: bool,
+}
+
+#[derive(Args, Default)]
+pub struct Libraries {
+    /// Link a native object or library by file path (repeatable)
+    #[usage(long)]
+    pub link: Vec<PathBuf>,
+    /// Search a directory for native libraries (repeatable)
+    #[usage(short = 'L', long)]
+    pub lib_dir: Vec<PathBuf>,
+    /// Link a library by name, for example -l z (repeatable)
+    #[usage(short = 'l', long)]
+    pub lib: Vec<String>,
+    /// Link a macOS framework by name (repeatable)
+    #[usage(long)]
+    pub framework: Vec<String>,
+    /// Search a directory for macOS frameworks (repeatable)
+    #[usage(short = 'F', long)]
+    pub framework_dir: Vec<PathBuf>,
+}
+
+impl Libraries {
+    pub fn is_empty(&self) -> bool {
+        self.link.is_empty()
+            && self.lib_dir.is_empty()
+            && self.lib.is_empty()
+            && self.framework.is_empty()
+            && self.framework_dir.is_empty()
+    }
 }

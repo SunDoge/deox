@@ -27,6 +27,12 @@ enum FileError {
     },
     #[snafu(display("cannot resolve --link {}: {source}", path.display()))]
     LinkInput { path: PathBuf, source: io::Error },
+    #[snafu(display("cannot resolve {flag} {}: {source}", path.display()))]
+    SearchDir {
+        flag: &'static str,
+        path: PathBuf,
+        source: io::Error,
+    },
     #[snafu(display("cannot write {}: {source}", path.display()))]
     Output { path: PathBuf, source: io::Error },
 }
@@ -34,6 +40,61 @@ enum FileError {
 fn read_source(path: &str) -> Result<String, FileError> {
     let bytes = fs::read(path).context(ReadSourceSnafu { path })?;
     String::from_utf8(bytes).context(EncodingSnafu { path })
+}
+
+impl cli::Libraries {
+    fn resolve(
+        &self,
+        target: Option<deox_compiler::target::Target>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        if !(self.framework.is_empty() && self.framework_dir.is_empty())
+            && !target.unwrap_or(deox_compiler::target::HOST).macos()
+        {
+            return Err("--framework and --framework-dir require a macOS target".into());
+        }
+        for (flag, names) in [("--lib", &self.lib), ("--framework", &self.framework)] {
+            for name in names {
+                if name.is_empty()
+                    || !name.bytes().enumerate().all(|(i, b)| {
+                        b.is_ascii_alphanumeric()
+                            || b == b'_'
+                            || (i > 0 && matches!(b, b'.' | b'-' | b'+'))
+                    })
+                {
+                    return Err(format!(
+                        "invalid {flag} name {name:?}, use --link for a file path"
+                    )
+                    .into());
+                }
+            }
+        }
+        let link = self
+            .link
+            .iter()
+            .map(|path| fs::canonicalize(path).context(LinkInputSnafu { path }))
+            .collect::<Result<Vec<_>, _>>()?;
+        fn directories(
+            paths: &[PathBuf],
+            flag: &'static str,
+        ) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+            let mut dirs = Vec::with_capacity(paths.len());
+            for path in paths {
+                let dir = fs::canonicalize(path).context(SearchDirSnafu { path, flag })?;
+                if !dir.is_dir() {
+                    return Err(format!("{flag} is not a directory: {}", path.display()).into());
+                }
+                dirs.push(dir);
+            }
+            Ok(dirs)
+        }
+        Ok(Self {
+            link,
+            lib_dir: directories(&self.lib_dir, "--lib-dir")?,
+            framework_dir: directories(&self.framework_dir, "--framework-dir")?,
+            lib: self.lib.clone(),
+            framework: self.framework.clone(),
+        })
+    }
 }
 
 struct Scratch(PathBuf);
@@ -167,8 +228,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if b.sanitize.is_some() && (emit != Emit::Exe || backend != Backend::Llvm) {
         return Err("--sanitize requires an LLVM executable build".into());
     }
-    if !b.link.is_empty() && emit != Emit::Exe {
-        return Err("--link requires executable output".into());
+    if !b.libraries.is_empty() && emit != Emit::Exe {
+        return Err(
+            "link options require executable output (--link, --lib, --lib-dir or --framework)"
+                .into(),
+        );
     }
     let library = matches!(emit, Emit::Obj | Emit::Staticlib);
     if b.rust_bindings.is_some() && (!library || target.is_some()) {
@@ -177,11 +241,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if library && (trace || backend != Backend::Llvm) {
         return Err("library output requires LLVM without --test-trace".into());
     }
-    let inputs = b
-        .link
-        .iter()
-        .map(|path| fs::canonicalize(path).context(LinkInputSnafu { path }))
-        .collect::<Result<Vec<_>, _>>()?;
+    let inputs = b.libraries.resolve(target)?;
     let options = backend::Link {
         trace,
         inputs: &inputs,
@@ -246,7 +306,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir(&dir).context(OutputSnafu { path: &dest })?;
     let tmp = Scratch(dir);
     let file = tmp.0.join("output");
-    if dest.canonicalize().is_ok_and(|d| inputs.contains(&d)) {
+    if dest.canonicalize().is_ok_and(|d| inputs.link.contains(&d)) {
         return Err("output would overwrite link input".into());
     }
     if let Some(target) = target

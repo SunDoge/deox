@@ -182,10 +182,30 @@ pub fn library(
     Ok(())
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Link<'a> {
     pub trace: bool,
-    pub inputs: &'a [PathBuf],
+    pub inputs: &'a crate::cli::Libraries,
+}
+
+impl Link<'_> {
+    // Never send linker options through a shell. Put search paths before
+    // archives, then resolve library names in the requested order.
+    pub fn append(self, cmd: &mut Command) {
+        for dir in &self.inputs.lib_dir {
+            cmd.arg("-L").arg(dir);
+        }
+        for dir in &self.inputs.framework_dir {
+            cmd.arg("-F").arg(dir);
+        }
+        cmd.args(&self.inputs.link);
+        for lib in &self.inputs.lib {
+            cmd.arg(format!("-l{lib}"));
+        }
+        for name in &self.inputs.framework {
+            cmd.arg("-framework").arg(name);
+        }
+    }
 }
 
 pub fn build(
@@ -283,29 +303,32 @@ fn link_inputs(cc: &mut Command, ir: &Path, options: Link) -> Result<(), String>
         if cfg!(target_os = "linux")
             && options
                 .inputs
+                .link
                 .iter()
                 .any(|p| p.extension().is_some_and(|s| s == "a"))
         {
             cc.arg("-Wl,--gc-sections");
         }
-        // A local Rust cdylib can depend on newer glibc symbols than the
-        // compatibility sysroot bundled with Pixi. Match the host for these
-        // native links, leaving explicit toolchains and cross targets alone.
+        // Native system libraries and local cdylibs may use newer glibc
+        // symbols than the compatibility sysroot bundled with Pixi.
         if cfg!(target_os = "linux")
-            && options.inputs.iter().any(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
-            })
+            && (!options.inputs.lib.is_empty()
+                || options.inputs.link.iter().any(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
+                }))
             && crate::link::pinned()
         {
             cc.arg("--sysroot=/");
         }
-        cc.args(options.inputs)
-            .args(["-ldl", "-lpthread", "-lm", "-lrt", "-lutil"]);
-    } else {
-        cc.arg("-lm");
+        options.append(cc);
+        if !options.inputs.link.is_empty() {
+            cc.args(["-ldl", "-lpthread", "-lm", "-lrt", "-lutil"]);
+            return Ok(());
+        }
     }
+    cc.arg("-lm");
     Ok(())
 }
 
@@ -389,7 +412,10 @@ mod tests {
             &ir,
             &output,
             "-O0",
-            Link::default(),
+            Link {
+                trace: false,
+                inputs: &Default::default(),
+            },
             None,
             &mut Timer::new(false),
         )

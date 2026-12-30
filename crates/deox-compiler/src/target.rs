@@ -95,6 +95,9 @@ impl Target {
             "wasm" => self.wasm(),
             "web" => self.web(),
             "wasi" => self.zig == "wasm32-wasi",
+            "aarch64" => self.zig.starts_with("aarch64-"),
+            "riscv64" => self.zig.starts_with("riscv64-"),
+            "x86_64" => self.zig.starts_with("x86_64-"),
             _ => return None,
         })
     }

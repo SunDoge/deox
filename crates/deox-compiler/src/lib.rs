@@ -272,7 +272,7 @@ fn compile_module(
     let main = ast.functions.iter().any(|f| f.name.0 == "main");
     if !sources.tests.is_empty() {
         for name in ["atoi", "puts", "exit"] {
-            if types.externals.contains(name) || types.exports.contains(name) {
+            if types.exports.contains(name) {
                 return Err(format!(
                     "E1201 {name} is reserved by the native test runner"
                 ));
