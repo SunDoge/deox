@@ -161,6 +161,7 @@ impl Checker<'_> {
         let mut args = args.into_iter();
         let mut stmts = vec![];
         let init = match sink {
+            Sink::Discard => return Ok(literal(span, Value::Unit)),
             Sink::Stream(fd) => {
                 self.fmt_call("std$io$start", vec![literal(span, Value::Int(fd))], span)?
             }

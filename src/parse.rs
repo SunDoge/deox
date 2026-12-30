@@ -26,18 +26,29 @@ pub fn parse(
         scopes.get(file as usize).is_some_and(|s| s.testing)
     })?;
     let visibility = crate::imports::resolve(&mut tokens, scopes)?;
-    let deferred = if all {
-        Default::default()
-    } else {
-        crate::demand::deferred(&tokens)
-    };
-    if timings {
-        eprintln!("deferred bodies: {}", deferred.len());
-    }
+    let mut formatted = vec![];
     let mut names = vec![];
     let mut record_params = vec![];
     let mut aliases = std::collections::HashMap::new();
+    let mut depth = 0usize;
     for (idx, w) in tokens.windows(2).enumerate() {
+        match w[0].text {
+            "{" => depth += 1,
+            "}" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if w[0].text == "#"
+            && w[1].text == "["
+            && tokens.get(idx + 2).is_some_and(|t| t.text == "format")
+            && tokens.get(idx + 3).is_some_and(|t| t.text == "]")
+        {
+            if depth != 0 {
+                return Err(w[0]
+                    .span
+                    .error("E1303 #[format] requires a top-level function"));
+            }
+            formatted.push(idx);
+        }
         if matches!(w[0].text, "struct" | "enum") || w[0].text == "type" {
             if w[0].text == "type" && idx > 0 && matches!(tokens[idx - 1].text, ":" | "->") {
                 continue;
@@ -77,7 +88,8 @@ pub fn parse(
         }
     }
     let mut p = Parser {
-        deferred,
+        deferred: Default::default(),
+        formats: Default::default(),
         factory: None,
         tokens,
         pos: 0,
@@ -88,17 +100,40 @@ pub fn parse(
         expanding: vec![],
         generics: vec![],
         types: Types {
-            debug,
             visibility,
             target,
             record_params,
             ..Types::default()
         },
     };
+    // Parse forwarders in dependency order before ordinary functions.
+    // Use the ordinary parser for signatures and bodies. Only the expanded
+    // stream operations survive into type checking.
+    let mut ranges = std::collections::HashMap::new();
+    for start in formatted {
+        p.pos = start + 4;
+        p.generics.clear();
+        let f = p.function(None, false, false)?;
+        p.formats.define(&p.types, f)?;
+        ranges.insert(start, p.pos);
+    }
+    p.pos = 0;
+    if !all {
+        p.deferred = crate::demand::deferred(&p.tokens, &p.formats);
+    }
+    if timings {
+        eprintln!("deferred bodies: {}", p.deferred.len());
+    }
     let mut functions = vec![];
     let mut async_bodies = vec![];
 
     while !p.at("") {
+        if p.at("#")
+            && let Some(&end) = ranges.get(&p.pos)
+        {
+            p.pos = end;
+            continue;
+        }
         p.generics.clear();
         if p.type_function()? {
             continue;
@@ -407,6 +442,9 @@ pub fn parse(
             functions.push(p.function(None, false, false)?)
         }
     }
+    if let Some(f) = functions.iter().find(|f| p.formats.contains(&f.name.0)) {
+        return Err(f.name.1.error("E0107 duplicate function"));
+    }
     let mut types = p.types;
     types.closure_base = types.records.len();
     for c in &types.closures {
@@ -458,6 +496,7 @@ fn scalar(t: Token) -> Result<Ty> {
 }
 struct Parser<'a> {
     deferred: std::collections::HashMap<usize, usize>,
+    formats: crate::format::Forwards,
     factory: Option<usize>,
     type_fns: std::collections::HashMap<String, type_fn::TypeFn>,
     ct: crate::comptime::State,
@@ -1384,7 +1423,7 @@ impl<'a> Parser<'a> {
                 }
                 let args = self.list(|p| p.expr(0, d + 1))?;
                 height += args.iter().map(|a| a.info).max().unwrap_or(0);
-                crate::format::expand(&mut self.types, n, args, explicit)?
+                crate::format::expand(&mut self.types, &self.formats, n, args, explicit)?
             } else if dot {
                 Kind::Call(n, vec![], explicit)
             } else {

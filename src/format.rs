@@ -1,4 +1,4 @@
-//! Formatting is syntax only for qualified standard-library functions. Parse
+//! Formatting is opt-in for stream forwarders and standard sinks. Parse
 //! templates while literals are mutable, then type-check and expand ordinary
 //! calls in typed/format.rs. No format string or varargs cross the ABI.
 use crate::syntax::*;
@@ -6,6 +6,7 @@ use crate::syntax::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sink {
     Stream(i32),
+    Discard,
     String,
     StringIn,
     Append,
@@ -18,22 +19,97 @@ pub enum Style {
 }
 type Ast = Expr<Name, Name, Height>;
 
-pub(crate) fn named(name: &str) -> Option<(Sink, bool, &'static str)> {
-    use Sink::*;
-    Some(match name {
-        "std$io$print" => (Stream(1), false, ""),
-        "std$io$println" => (Stream(1), true, ""),
-        "std$io$eprint" => (Stream(2), false, ""),
-        "std$io$eprintln" => (Stream(2), true, ""),
-        "std$log$debug" => (Stream(2), true, "[DEBUG] "),
-        "std$log$info" => (Stream(2), true, "[INFO] "),
-        "std$log$warn" => (Stream(2), true, "[WARN] "),
-        "std$log$error" => (Stream(2), true, "[ERROR] "),
-        "std$fmt$format" => (String, false, ""),
-        "std$fmt$format_in" => (StringIn, false, ""),
-        "std$fmt$write" => (Append, false, ""),
-        _ => return None,
-    })
+// A forwarding function splices its argument into one literal at the call
+// site. It carries no runtime representation and never needs a temporary
+// String. Empty declarations suppress evaluation (e.g. release logging).
+#[derive(Default)]
+pub(crate) struct Forwards(std::collections::HashMap<String, Forward>);
+struct Forward {
+    sink: Sink,
+    before: Vec<u8>,
+    after: Vec<u8>,
+}
+impl Forwards {
+    pub fn contains(&self, name: &str) -> bool {
+        !self.0.is_empty() && self.0.contains_key(name)
+    }
+    pub fn named(&self, name: &str) -> Option<Sink> {
+        use Sink::*;
+        Some(match name {
+            "std$io$print" => Stream(1),
+            "std$io$eprint" => Stream(2),
+            "std$fmt$format" => String,
+            "std$fmt$format_in" => StringIn,
+            "std$fmt$write" => Append,
+            _ => self.0.get(name)?.sink,
+        })
+    }
+    pub fn define(&mut self, types: &Types, f: Function) -> Result<()> {
+        let span = f.name.1;
+        let error = || {
+            span.error("E1303 #[format] requires fn(text: &[u8]) forwarding text once with {} to a stream, or an empty body")
+        };
+        let [(param, Ty::Slice(i, false))] = f.params.as_slice() else {
+            return Err(error());
+        };
+        if types.elem(*i) != Ty::U8
+            || !f.generics.is_empty()
+            || f.constant
+            || !f.attrs.is_empty()
+            || f.ret != Ty::Unit
+            || f.name.0 == "main"
+        {
+            return Err(error());
+        }
+        let body = match (f.body.stmts.as_slice(), f.body.tail.as_deref()) {
+            ([], Some(e)) | ([Stmt::Discard(e)], None) => Some(e),
+            ([], None) => None,
+            _ => return Err(error()),
+        };
+        let forward = if let Some(body) = body {
+            let Kind::Builtin(Builtin::Format(sink @ (Sink::Stream(_) | Sink::Discard)), pieces) =
+                &body.kind
+            else {
+                return Err(error());
+            };
+            let mut before = vec![];
+            let mut after = vec![];
+            let mut found = false;
+            for p in pieces {
+                match &p.kind {
+                    Kind::Builtin(Builtin::Text(id), _) => {
+                        let dest = if found { &mut after } else { &mut before };
+                        dest.extend_from_slice(&types.literals[*id]);
+                    }
+                    Kind::Builtin(Builtin::Show(Style::Display), args)
+                        if !found
+                            && matches!(&args[0].kind,Kind::Read(name) if name.0==param.0) =>
+                    {
+                        found = true
+                    }
+                    _ => return Err(error()),
+                }
+            }
+            if !found {
+                return Err(error());
+            }
+            Forward {
+                sink: *sink,
+                before,
+                after,
+            }
+        } else {
+            Forward {
+                sink: Sink::Discard,
+                before: vec![],
+                after: vec![],
+            }
+        };
+        if self.0.insert(f.name.0, forward).is_some() {
+            return Err(span.error("E0107 duplicate function"));
+        }
+        Ok(())
+    }
 }
 
 fn style(spec: &[u8], span: Span) -> Result<Style> {
@@ -60,12 +136,17 @@ fn style(spec: &[u8], span: Span) -> Result<Style> {
 
 pub(crate) fn expand(
     types: &mut Types,
+    forwards: &Forwards,
     n: Name,
     args: Vec<Ast>,
     explicit: Vec<Ty>,
 ) -> Result<Kind<Name, Name, Height>> {
-    let Some((sink, line, prefix)) = named(&n.0) else {
+    let Some(sink) = forwards.named(&n.0) else {
         return Ok(Kind::Call(n, args, explicit));
+    };
+    let (prefix, suffix) = match forwards.0.get(&n.0) {
+        Some(f) => (f.before.as_slice(), f.after.as_slice()),
+        _ => (&[][..], &[][..]),
     };
     if !explicit.is_empty() {
         return Err(n.1.error("E1301 unexpected format type arguments"));
@@ -79,7 +160,7 @@ pub(crate) fn expand(
         );
     }
     let mut chunks = Vec::new();
-    let mut bytes = prefix.as_bytes().to_vec();
+    let mut bytes = prefix.to_vec();
     let text = |bytes: &mut Vec<u8>, chunks: &mut Vec<Ast>, types: &mut Types, span| {
         if !bytes.is_empty() {
             let i = types.literals.len();
@@ -128,19 +209,14 @@ pub(crate) fn expand(
                 bytes.push(c);
             }
         }
-    } else if !line || !prefix.is_empty() {
+    } else if suffix != b"\n" || !prefix.is_empty() {
         return Err(n.1.error("E1301 expected a literal format string"));
     }
     if let Some(extra) = args.next() {
         return Err(extra.span.error("E1301 unused format argument"));
     }
-    if line {
-        bytes.push(b'\n');
-    }
+    bytes.extend_from_slice(suffix);
     text(&mut bytes, &mut chunks, types, n.1);
     out.extend(chunks);
-    if n.0 == "std$log$debug" && !types.debug {
-        return Ok(Kind::Lit(Value::Unit));
-    }
     Ok(Kind::Builtin(Builtin::Format(sink), out))
 }

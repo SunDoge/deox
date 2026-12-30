@@ -153,12 +153,7 @@ pub fn scan(
         );
     };
     match prefix {
-        "std$io$" => ["print", "println", "eprint", "eprintln"]
-            .into_iter()
-            .for_each(builtin),
-        "std$log$" => ["debug", "info", "warn", "error"]
-            .into_iter()
-            .for_each(builtin),
+        "std$io$" => ["print", "eprint"].into_iter().for_each(builtin),
         "std$fmt$" => ["format", "format_in", "write"]
             .into_iter()
             .for_each(builtin),

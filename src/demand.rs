@@ -4,7 +4,7 @@
 use crate::lex::Token;
 use std::collections::{HashMap, HashSet};
 
-pub fn deferred(tokens: &[Token<'_>]) -> HashMap<usize, usize> {
+pub fn deferred(tokens: &[Token<'_>], formats: &crate::format::Forwards) -> HashMap<usize, usize> {
     let mut candidates = HashMap::<_, Vec<_>>::new();
     let mut work = vec!["main", "drop"];
     let mut skip = HashMap::new();
@@ -67,7 +67,10 @@ pub fn deferred(tokens: &[Token<'_>]) -> HashMap<usize, usize> {
         if !seen.insert(name) {
             continue;
         }
-        if let Some((sink, _, _)) = crate::format::named(name) {
+        if let Some(sink) = formats.named(name) {
+            if sink == crate::format::Sink::Discard {
+                continue;
+            }
             work.extend(["std$render$number", "std$render$boolean"]);
             match sink {
                 crate::format::Sink::Stream(_) => {
@@ -82,15 +85,29 @@ pub fn deferred(tokens: &[Token<'_>]) -> HashMap<usize, usize> {
                 ]),
             }
         }
+        if formats.contains(name) {
+            continue;
+        }
         if let Some(starts) = candidates.get(name) {
             for start in starts {
                 let end = skip.remove(start).unwrap();
+                let mut discarded = 0usize;
                 for (index, pair) in tokens[start + 1..end].windows(2).enumerate() {
+                    if discarded > 0 {
+                        match pair[1].text {
+                            "(" => discarded += 1,
+                            ")" => discarded -= 1,
+                            _ => {}
+                        }
+                        continue;
+                    }
                     if matches!(pair[1].text, "(" | "::") {
-                        if matches!(
-                            crate::format::named(pair[0].text),
-                            Some((crate::format::Sink::Stream(_), _, _))
-                        ) {
+                        let sink = formats.named(pair[0].text);
+                        if sink == Some(crate::format::Sink::Discard) && pair[1].text == "(" {
+                            discarded = 1;
+                            continue;
+                        }
+                        if matches!(sink, Some(crate::format::Sink::Stream(_))) {
                             let at = start + index + 3;
                             if tokens[at].text == ")"
                                 || (tokens[at].text.starts_with('"')

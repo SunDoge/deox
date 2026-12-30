@@ -237,7 +237,6 @@ pub struct Types {
     pub env: std::cell::RefCell<Generics>,
     pub elements: std::cell::RefCell<Vec<Ty>>,
     pub records: Vec<Record>,
-    pub debug: bool,
     pub trace: bool,
     pub lifetime: bool,
 }

@@ -55,6 +55,24 @@ fn main() -> i32 {
 
 模板在编译期拆成普通调用。整数和十进制算法见 [render.dx](../lib/render.dx)，短行合并、长行分块和短写重试见 [io.dx](../lib/io.dx)。直接打印使用栈缓冲，单个字面量跳过缓冲。写入失败时停止该段输出，当前 API 不返回错误，也不保证多个线程输出整行原子性。WASI 使用标准输出，浏览器和 Node 的绑定允许提供 `dx_web_write(fd, bytes)` 接收各段字节。浏览器默认回退到 console，要求精确字节流时请提供回调。
 
+### 自定义带格式的输出
+
+[io.dx](../lib/io.dx) 中的 println 和 eprintln 以及 [log.dx](../lib/log.dx) 的日志级别都是 Deox 函数。应用也可以用相同的 `#[format]` 标记包装一个输出操作。
+
+```deox
+import std.io;
+
+#[format]
+fn event(text: &[u8]) { io.println("[event] {}", text) }
+
+fn main() -> i32 {
+    event("clicked {} times", 42)
+    0
+}
+```
+
+声明必须是顶层、非泛型、单个 `&[u8]` 参数且返回单元。函数体只能将参数作为唯一一个 `{}` 传给 io.print、io.eprint 或已经声明的流转发函数。调用处的模板在编译时与外层前后缀拼接，不生成独立函数或临时 String。空函数体表示禁用，仍检查模板语法和参数个数，跳过参数的类型检查和求值。配合顶层 `comptime if build.debug` 与空的 else 版本，就能像 log.debug 一样在发布构建中移除调用。无效的转发声明报 E1303。
+
 ## 字符串视图和输入解析
 
 ```deox

@@ -49,3 +49,8 @@ fn raw_write(fd:i32,data:&[u8])->usize {
         }
     }
 }
+
+#[format]
+pub fn println(text:&[u8]) { print("{}\n", text) }
+#[format]
+pub fn eprintln(text:&[u8]) { eprint("{}\n", text) }

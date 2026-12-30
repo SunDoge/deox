@@ -220,3 +220,88 @@ fn decimal_inputs_round_once_at_each_width() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn forwarding_composes_without_heap_or_repeated_argument_evaluation() {
+    let root = dir("forward");
+    let source = r#"
+        import std.io;
+        import std.log;
+        fn step(x:&mut i32)->i32 { *x+=1; *x }
+        fn main()->i32 {
+            let mut n=0
+            label("A {{}} {} {}",step(&mut n),step(&mut n))
+            note("tag {}",step(&mut n))
+            label("plain")
+            io.println("{}",n)
+            0
+        }
+        #[format] fn label(text:&[u8]) { io.println("{{ {} }}",text) }
+        #[format] fn note(text:&[u8]) { log.debug("[app] {}",text); }
+    "#;
+    fs::write(root.join("app.dx"), source).unwrap();
+    for (profile, expected, err) in [("debug", 3, "[DEBUG] [app] tag 3\n"), ("release", 2, "")] {
+        run(
+            &root,
+            DX,
+            &["build", "app.dx", "--profile", profile, "-o", "app"],
+        );
+        let (out, log) = run(&root, "./app", &[]);
+        assert_eq!(
+            out,
+            format!("{{ A {{}} 1 2 }}\n{{ plain }}\n{expected}\n").as_bytes()
+        );
+        assert_eq!(log, err.as_bytes());
+        let ir = Sources::configured("app.dx", source, profile == "debug", false)
+            .unwrap()
+            .llvm_ir(&mut Timer::new(false), false)
+            .unwrap();
+        for dead in ["@malloc(", "@realloc(", "$note(", "$label(", "$println("] {
+            assert!(!ir.contains(dead), "{dead}");
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn discarded_streams_prune_argument_dependencies_and_reject_bad_templates() {
+    let source = r#"
+        import std.log;
+        fn bad()->i32 {undefined()}
+        fn wrap(x:i32)->i32{x}
+        fn kept()->i32{42}
+        fn main()->i32{log.debug("{}",wrap(bad()));kept()}
+    "#;
+    for (debug, all) in [(true, false), (false, false), (false, true)] {
+        let result = Sources::configured("app.dx", source, debug, all)
+            .unwrap()
+            .check(&mut Timer::new(false), false, false);
+        if debug || all {
+            assert!(result.unwrap_err().contains("E0102"));
+        } else {
+            result.unwrap();
+        }
+    }
+    let bad = source.replace("{}", "{");
+    assert!(
+        Sources::configured("app.dx", &bad, false, false)
+            .unwrap()
+            .check(&mut Timer::new(false), false, false)
+            .unwrap_err()
+            .contains("E1301")
+    );
+    for signature in [
+        "fn f(x:i32){}",
+        "fn f(text:&[u8]) {io.println(\"{}{}\",text,text)}",
+        "fn f(text:&[u8]) {io.println(\"{}\", 1)}",
+        "fn f(text:&[u8]) {io.println(\"{:x}\",text)}",
+        "fn f(text:&[u8]) {let x=1;io.println(\"{}\",text)}",
+    ] {
+        let source = format!("import std.io; #[format] {signature} fn main()->i32{{0}}");
+        let msg = Sources::configured("app.dx", &source, true, false)
+            .unwrap()
+            .check(&mut Timer::new(false), false, false)
+            .unwrap_err();
+        assert!(msg.contains("E1303"), "{msg}");
+    }
+}
