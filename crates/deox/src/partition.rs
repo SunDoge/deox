@@ -17,6 +17,7 @@ struct Declaration {
     group: usize,
     signature: String,
     hidden: bool,
+    import: Option<usize>,
 }
 
 fn symbol(signature: &str) -> Option<&str> {
@@ -88,11 +89,17 @@ fn reference_name(reference: &str) -> &str {
         .unwrap()
 }
 
+struct Placement {
+    group: usize,
+    shared: bool,
+    importable: bool,
+}
+
 // A source-order split would put most call sites in different units from
 // their callees. Walk the call graph in first-use order so LLVM can inline
 // within a subtree. Include address-taken functions and break cycles without
 // relying on the host stack. IR bytes approximate the optimization cost.
-fn optimized_groups(functions: &[Function<'_>], groups: usize) -> (Vec<usize>, Vec<bool>) {
+fn optimized_groups(functions: &[Function<'_>], groups: usize) -> Vec<Placement> {
     let ids: HashMap<_, _> = functions
         .iter()
         .enumerate()
@@ -130,14 +137,49 @@ fn optimized_groups(functions: &[Function<'_>], groups: usize) -> (Vec<usize>, V
         }
     }
     let mut shared = vec![false; functions.len()];
+    let mut uses = vec![0usize; functions.len()];
     for (i, targets) in refs.iter().enumerate() {
         for &j in targets {
+            uses[j] += 1;
             if group[i] != group[j] {
                 shared[j] = true;
             }
         }
     }
-    (group, shared)
+    // A small shared helper often wraps another helper, e.g. Vec::push
+    // calls try_push, which calls reserve. Follow a bounded number of
+    // levels. Every symbol an imported body can reference must also be
+    // visible outside its original unit, even when that symbol is too
+    // large to import or the caller has run out of import budget.
+    let mut importable = vec![false; functions.len()];
+    pending.extend((0..functions.len()).filter(|&i| shared[i] && uses[i] > 1));
+    for _ in 0..3 {
+        let mut next = vec![];
+        for i in pending.drain(..) {
+            let f = &functions[i];
+            if importable[i]
+                || !f.internal
+                || f.body.len() > 2048
+                || f.body.contains("@text.")
+                || f.signature.contains(" noinline")
+            {
+                continue;
+            }
+            importable[i] = true;
+            for &j in &refs[i] {
+                shared[j] = true;
+                next.push(j);
+            }
+        }
+        pending = next;
+    }
+    (0..functions.len())
+        .map(|i| Placement {
+            group: group[i],
+            shared: shared[i],
+            importable: importable[i],
+        })
+        .collect()
 }
 
 pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
@@ -192,8 +234,8 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
     let mut members = vec![vec![]; groups];
     let mut signatures = HashMap::with_capacity(count);
     for (i, f) in functions.iter().enumerate() {
-        let group = if let Some((owners, _)) = &optimized {
-            owners[i]
+        let group = if let Some(plan) = &optimized {
+            plan[i].group
         } else if separate {
             i
         } else if f.name == "main" || count <= 64 && f.name.starts_with("dx0$") {
@@ -205,7 +247,7 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
             1 + i % (groups - 1)
         };
         members[group].push(f);
-        let hidden = f.internal && optimized.as_ref().is_none_or(|(_, shared)| shared[i]);
+        let hidden = f.internal && optimized.as_ref().is_none_or(|plan| plan[i].shared);
         let signature = if hidden {
             let (ty, rest) = f.signature.split_once('@')?;
             format!("hidden {ty}@{prefix}{rest}")
@@ -220,6 +262,9 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
                 group,
                 signature,
                 hidden,
+                import: optimized
+                    .as_ref()
+                    .and_then(|plan| plan[i].importable.then_some(i)),
             },
         );
     }
@@ -245,7 +290,7 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
     }
     let mut units = Vec::with_capacity(groups);
     let mut used = 0;
-    for (group, entries) in members.into_iter().enumerate() {
+    for (group, mut entries) in members.into_iter().enumerate() {
         if entries.is_empty() {
             continue;
         }
@@ -253,8 +298,20 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
         let mut declarations = String::new();
         let mut seen = HashSet::new();
         let mut local = HashMap::new();
-        for f in entries {
-            writeln!(unit, "define {} {{", signatures[f.name].signature).ok()?;
+        // Expose shared tiny helpers to the inliner without duplicating
+        // their machine code or changing function pointer identity. Only
+        // the owning unit emits the hidden definition. Bound extra IR.
+        let mut budget = 64 * 1024;
+        let mut next_function = 0;
+        while let Some(&f) = entries.get(next_function) {
+            next_function += 1;
+            let decl = &signatures[f.name];
+            let linkage = if decl.group == group {
+                ""
+            } else {
+                "available_externally "
+            };
+            writeln!(unit, "define {linkage}{} {{", decl.signature).ok()?;
             let mut chunks = f.body.split('@');
             unit.push_str(chunks.next()?);
             for reference in chunks {
@@ -270,7 +327,15 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
                     unit.push('@');
                     if let Some(target) = signatures.get(name) {
                         if target.group != group && seen.insert(name) {
-                            writeln!(declarations, "declare {}", target.signature).ok()?;
+                            if let Some(i) = target.import
+                                && let size = functions[i].body.len() + target.signature.len()
+                                && size <= budget
+                            {
+                                budget -= size;
+                                entries.push(&functions[i]);
+                            } else {
+                                writeln!(declarations, "declare {}", target.signature).ok()?;
+                            }
                         }
                         if target.hidden {
                             unit.push_str(&prefix);
@@ -300,4 +365,58 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
         units.push(unit);
     }
     Some(units)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_helpers_have_one_owner_and_bounded_inline_bodies() {
+        let source = format!(
+            "define i32 @main() {{
+  ; {}
+  %a = call i32 @shared(i32 10)
+  %b = call i32 @shared(i32 %a)
+  ret i32 %b
+}}
+define internal i32 @shared(i32 %x) {{
+  %a = call i32 @middle(i32 %x)
+  ret i32 %a
+}}
+define internal i32 @middle(i32 %x) {{
+  %a = call i32 @bottom(i32 %x)
+  ret i32 %a
+}}
+define internal i32 @bottom(i32 %x) {{
+  %a = call i32 @last(i32 %x)
+  ret i32 %a
+}}
+define internal i32 @last(i32 %x) {{
+  %a = add i32 %x, 16
+  ret i32 %a
+}}
+",
+            "x".repeat(512)
+        );
+        let units = partition(&source, Mode::Optimized(2)).unwrap();
+        assert_eq!(units.len(), 2);
+        assert_eq!(
+            units[0]
+                .matches("define available_externally hidden")
+                .count(),
+            3
+        );
+        assert!(
+            units[0]
+                .lines()
+                .any(|s| s.starts_with("declare hidden ") && s.contains(".last("))
+        );
+        assert_eq!(units[1].matches("define hidden ").count(), 4);
+        assert!(!units[1].contains("available_externally"));
+        let blocked = source.replace("@shared(i32 %x) {", "@shared(i32 %x) noinline {");
+        let units = partition(&blocked, Mode::Optimized(2)).unwrap();
+        assert!(!units[0].contains("available_externally"));
+        assert!(units[0].contains("declare hidden"));
+    }
 }

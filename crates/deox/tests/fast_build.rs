@@ -99,6 +99,32 @@ fn optimized_units_recover_one_corrupt_object_and_reuse_other_groups() {
 }
 
 #[test]
+fn changing_an_imported_leaf_rebuilds_each_inlining_caller() {
+    let root = std::env::temp_dir().join(format!("deox-opt-import-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut src = String::from(
+        "extern fn getpid()->i32;
+        fn leaf(x:i32)->i32{x+1}
+        fn wrapper(x:i32)->i32{leaf(x)}
+        fn main()->i32{let p=getpid();let mut x=p;",
+    );
+    for _ in 0..20 {
+        src += "x=wrapper(x);";
+    }
+    src += "x-p}";
+    let input = root.join("app.dx");
+    let flags = ["-O2", "--codegen-units=2"];
+    fs::write(&input, &src).unwrap();
+    let first = build(&root, &flags, 20);
+    assert!(first.contains("0 reused, 2 compiled"), "{first}");
+    assert!(build(&root, &flags, 20).contains("source + object cache hit"));
+    fs::write(&input, src.replace("x+1", "x+2")).unwrap();
+    let edited = build(&root, &flags, 40);
+    assert!(edited.contains("0 reused, 2 compiled"), "{edited}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn native_units_keep_private_symbols_distinct_and_pass_c_callbacks() {
     let root = std::env::temp_dir().join(format!("deox-opt-abi-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
