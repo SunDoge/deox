@@ -37,7 +37,8 @@ pub type ssize_t = isize;
 pub type ptrdiff_t = isize;
 
 pub enum CStringError { InteriorNul(usize), Allocation }
-pub struct CString { bytes: mem::String }
+impl Copy for CStringError {}
+pub struct CString { bytes: mem::Vec<u8> }
 
 impl CString {
     pub fn new(bytes:&[u8])->core::Result<CString,CStringError> {
@@ -47,16 +48,20 @@ impl CString {
         for i in 0usize..bytes.len() {
             if bytes[i]==0 { return core::Result::Err(CStringError::InteriorNul(i)); }
         }
-        let mut text=mem::String::new_in(a);
-        if !text.try_push_str(bytes) || !text.try_push_str("\0") {
+        // A C string is a terminated byte sequence. File names, for example,
+        // need not be UTF-8. Reserve the terminator before copying anything.
+        let mut text=mem::Vec::<u8>::new_in(a);
+        if bytes.len()==~0usize || !text.try_reserve(bytes.len()+1) {
             return core::Result::Err(CStringError::Allocation());
         }
+        text.extend_from_slice(bytes);
+        text.push(0);
         core::Result::Ok(CString(text))
     }
     pub fn len(&self)->usize { self.bytes.len()-1 }
-    pub fn as_bytes(&self)->&[u8] { &self.bytes.as_bytes()[0..self.len()] }
-    pub fn as_bytes_with_nul(&self)->&[u8] { self.bytes.as_bytes() }
-    pub fn as_ptr(&self)->*const u8 { as_ptr(self.bytes.as_bytes()) }
+    pub fn as_bytes(&self)->&[u8] { &self.bytes.as_slice()[0..self.len()] }
+    pub fn as_bytes_with_nul(&self)->&[u8] { self.bytes.as_slice() }
+    pub fn as_ptr(&self)->*const u8 { as_ptr(self.bytes.as_slice()) }
 }
 
 // Read only as far as the first terminator or the caller's limit. The caller

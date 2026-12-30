@@ -346,6 +346,7 @@ fn allocation_and_placement() {
             include_str!("../../../tests/memory/allocators.dx"),
         ),
         ("utf8", include_str!("../../../tests/memory/utf8.dx")),
+        ("buffers", include_str!("../../../tests/memory/buffers.dx")),
         ("box", include_str!("../../../tests/memory/box.dx")),
         (
             "placement",
@@ -381,6 +382,14 @@ fn storage_rejections() {
         ("let v=mem::Vec::<i32>()", "E1001"),
         ("let x=mem::box_in(42)", "E1001"),
         ("let x=mem::vec_in::<i32>(42)", "E0103"),
+        (
+            "let mut v=mem::vec::<mem::String>();let s=mem::vec::<mem::String>();mem_append(&mut v,s.as_slice())",
+            "E1001",
+        ),
+        (
+            "let mut v=mem::vec::<u32>();mem_append(&mut v,\"oops\")",
+            "E1001",
+        ),
         (
             "let mut s=mem::string(\"hello\");let v=mem_view_mut(&mut s)",
             "E1001",

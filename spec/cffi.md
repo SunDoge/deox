@@ -52,7 +52,7 @@ fn main() -> i32 {
 
 ## 字符串和类型
 
-`c"hello"` 的类型是 `*const u8`。编译器在 UTF-8 字节末尾添加一个零，不分配堆内存，拒绝内部的零字节。`"hello"` 仍是带长度的 `&[u8]`。动态数据使用 `ffi::CString::new(bytes)` 或 `ffi::CString::new_in(allocator, bytes)`。结果为 `core::Result<ffi::CString, ffi::CStringError>`。内部零字节返回 `InteriorNul(index)`，分配失败返回 `Allocation`。在持有对象期间使用 `.as_ptr()`，`.as_bytes()` 不含末尾零，`.as_bytes_with_nul()` 包含末尾零。
+`c"hello"` 的类型是 `*const u8`。编译器在 UTF-8 字节末尾添加一个零，不分配堆内存，拒绝内部的零字节。`"hello"` 仍是带长度的 `&[u8]`。动态数据使用 `ffi::CString::new(bytes)` 或 `ffi::CString::new_in(allocator, bytes)`。结果为 `core::Result<ffi::CString, ffi::CStringError>`。动态 C 字符串按字节复制，允许非 UTF-8 数据，调用要求文本的 API 时需要另行校验。分配大小包含末尾的一个零字节。内部零字节返回 `InteriorNul(index)`，分配失败返回 `Allocation`。在持有对象期间使用 `.as_ptr()`，`.as_bytes()` 不含末尾零，`.as_bytes_with_nul()` 包含末尾零。
 
 `ffi::c_str(ptr, limit)` 最多扫描 `limit` 个字节，在范围内找到终止零时返回 `core::Option::Some(view)`，否则返回 `None`。调用方须保证首个终止零或上限之前的字节可读，结果借用原存储。
 

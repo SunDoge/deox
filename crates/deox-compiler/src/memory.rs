@@ -216,7 +216,7 @@ impl Types {
             (Reverse, []) if *mutable && vector => Ok(Ty::Unit),
             (Pop, []) if *mutable && vector => Ok(elem),
             (Append, [Ty::Slice(j, false)])
-                if *mutable && kind == Storage::String && self.elem(*j) == Ty::U8 =>
+                if *mutable && buffer && self.elem(*j) == elem && self.copy(elem) =>
             {
                 Ok(Ty::Bool)
             }

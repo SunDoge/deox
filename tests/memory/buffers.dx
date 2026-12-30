@@ -1,0 +1,76 @@
+import std::core;
+import std::memory as mem;
+import std::ffi;
+
+struct Pair { a:u8, b:i64 }
+impl Copy for Pair {}
+struct Empty {}
+impl Copy for Empty {}
+
+fn buffers() {
+    let mut bytes=mem::Vec::<u8>::new_in(mem::limited_allocator(7));
+    assert(bytes.try_extend_from_slice(""));
+    assert(bytes.capacity()==0);
+    bytes.extend_from_slice("ABCD");
+    // Source starts inside the reallocated buffer, not at its base.
+    let tail=&bytes.as_slice()[1..4];
+    assert(bytes.try_extend_from_slice(tail));
+    assert(bytes.len()==7 && bytes[4]==66 && bytes[6]==68);
+    assert(!bytes.try_extend_from_slice("E"));
+    assert(bytes.len()==7 && bytes.capacity()==7);
+    let mut pairs=mem::vec::<Pair>();
+    let init=[Pair(1,7),Pair(2,8),Pair(3,9)];
+    pairs.extend_from_slice(&init[0..3]);
+    let view=&pairs.as_slice()[1..3];
+    pairs.extend_from_slice(view);
+    assert(pairs.len()==5 && pairs[3].a==2 && pairs[4].b==9);
+    let mut empty=mem::vec_in::<Empty>(mem::limited_allocator(2));
+    let z=[Empty(),Empty()];
+    assert(empty.try_extend_from_slice(&z[0..2]));
+    assert(empty.len()==2 && !empty.try_extend_from_slice(&z[0..1]));
+}
+
+fn owners() {
+    let mut v=mem::vec_in::<mem::Box<i32>>(mem::limited_allocator(24));
+    assert(!v.try_insert(1,mem::boxed(0)));
+    v.insert(0,mem::boxed(3));
+    v.insert(0,mem::boxed(1));
+    v.insert(1,mem::boxed(2));
+    assert(!v.try_insert(2,mem::boxed(4)));
+    assert(v.len()==3);
+    for i in 0usize..3 {
+        let core::Option::Some(item)=v.try_get(i) else {assert(false);return;};
+        assert(*item.get()==i32(i)+1);
+    }
+    if let core::Option::Some(item)=v.try_get_mut(2) { *item.get_mut()=42; }
+    assert(*v.get(2).get()==42);
+    if let core::Option::Some(item)=v.try_get(~0usize) {assert(false);}
+    if let core::Option::Some(item)=v.try_get_mut(3) {assert(false);}
+}
+
+fn c_strings() {
+    let b=[255u8,254u8];
+    let core::Result::Ok(s)=ffi::CString::new_in(mem::limited_allocator(3),&b[0..2]) else {
+        assert(false);return;
+    };
+    assert(s.len()==2 && s.as_bytes()[1]==254 && *s.as_ptr()==255);
+    assert(s.as_bytes_with_nul()[2]==0);
+    let core::Result::Err(err)=ffi::CString::new_in(mem::limited_allocator(2),&b[0..2]) else {
+        assert(false);return;
+    };
+    assert(match err { ffi::CStringError::Allocation=>true,ffi::CStringError::InteriorNul(_)=>false });
+    let core::Result::Err(zero)=ffi::CString::new_in(mem::limited_allocator(1),"abc\0d") else {
+        assert(false);return;
+    };
+    let ffi::CStringError::InteriorNul(i)=zero else {assert(false);return;};
+    assert(i==3);
+    let core::Result::Ok(blank)=ffi::CString::new("") else {assert(false);return;};
+    assert(blank.len()==0 && *blank.as_ptr()==0);
+}
+
+fn main()->i32 {
+    buffers();
+    owners();
+    c_strings();
+    42
+}

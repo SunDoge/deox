@@ -91,6 +91,21 @@ impl Writer<'_> {
                 let (slice, v) = self.access(m, args[1]);
                 let src = self.instruction(format!("extractvalue {slice} {v}, 0"));
                 let n = self.instruction(format!("extractvalue {slice} {v}, 1"));
+                let Ty::Ref(i, _) = args[0].ty(m) else {
+                    unreachable!()
+                };
+                let storage = self.types.elem(i);
+                if self.types.storage_of(storage) == Some(Storage::Vec) {
+                    // Use the actual ABI size for copying. Zero-sized elements
+                    // need capacity accounting but no readable source bytes.
+                    let elem = self.types.stored(storage).ir(self.types);
+                    let size = format!(
+                        "ptrtoint (ptr getelementptr ({elem}, ptr null, {word} 1) to {word})"
+                    );
+                    return self.instruction(format!(
+                        "call i1 @dx.extend(ptr {x}, ptr {src}, {word} {n}, {word} {size})"
+                    ));
+                }
                 return self.instruction(format!(
                     "call i1 @dx.append(ptr {x}, ptr {src}, {word} {n})"
                 ));

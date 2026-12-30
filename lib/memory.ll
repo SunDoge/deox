@@ -121,22 +121,35 @@ entry:
   %valid = call i1 @dx.utf8(ptr %src, i64 %n)
   br i1 %valid, label %prepare, label %fail
 prepare:
-  ; The input may be a view of this string. Preserve its offset over growth.
+  %appended = call i1 @dx.extend(ptr %v, ptr %src, i64 %n, i64 1)
+  ret i1 %appended
+fail:
+  ret i1 false
+}
+
+; Append a slice of Copy elements, possibly a view into this very buffer.
+; Keep its *byte* offset across realloc. dx.reserve bounds both products.
+define internal i1 @dx.extend(ptr %v, ptr %src, i64 %n, i64 %size) {
+entry:
   %lp = getelementptr %dx.buffer, ptr %v, i32 0, i32 1
   %len = load i64, ptr %lp
+  %used = mul i64 %len, %size
   %old = load ptr, ptr %v
   %base = ptrtoint ptr %old to i64
   %from = ptrtoint ptr %src to i64
   %offset = sub i64 %from, %base
-  %alias = icmp ult i64 %offset, %len
-  %ok = call i1 @dx.reserve(ptr %v, i64 %n, i64 1)
+  %alias = icmp ult i64 %offset, %used
+  %zero = icmp eq i64 %size, 0
+  %stride = select i1 %zero, i64 1, i64 %size
+  %ok = call i1 @dx.reserve(ptr %v, i64 %n, i64 %stride)
   br i1 %ok, label %copy, label %fail
 copy:
   %data = load ptr, ptr %v
   %rebased = getelementptr i8, ptr %data, i64 %offset
   %input = select i1 %alias, ptr %rebased, ptr %src
-  %out = getelementptr i8, ptr %data, i64 %len
-  call void @llvm.memmove.p0.p0.i64(ptr %out, ptr %input, i64 %n, i1 false)
+  %out = getelementptr i8, ptr %data, i64 %used
+  %bytes = mul i64 %n, %size
+  call void @llvm.memmove.p0.p0.i64(ptr %out, ptr %input, i64 %bytes, i1 false)
   %end = add i64 %len, %n
   store i64 %end, ptr %lp
   ret i1 true

@@ -42,9 +42,11 @@ fn read(a: mem::Allocator) -> i32 {
 - 声明 `let mut v` 后可以直接调用 `v.push(x)`、try_push、pop、truncate、clear、reserve、try_reserve。编译器按接收者签名自动借用。pop 将最后一个元素的所有权作为 Option<T> 返回。缩短、清空或销毁时，仍持有的元素从尾到头析构。清空保留容量。
 - `v.replace(i,x)` 返回原值。`v.remove(i)` 保持顺序，后续元素左移。`v.swap_remove(i)` 用尾元素补位，常数时间删除。三者均检查下标并转移原值所有权。`v.reverse()` 原地反转。操作后需要重新获取受影响位置的引用。
 - try_reserve 和 try_push 返回 bool。分配失败不修改指针、长度、容量或原有元素。try_push 按值接收新元素，失败时会销毁该元素。需要保留元素时应先 try_reserve，再 push。
-- v.get(i) 和 v.get_mut(i) 返回元素引用，越界 trap。as_slice 和 as_mut_slice 只暴露已经初始化的部分。显式索引参数 i 为 usize。
+- `v.insert(i,x)` 在下标 i 前插入元素，允许 i 等于长度。后续元素右移，开销为 O(n)。`try_insert` 在下标无效或分配失败时返回 false，释放传入值并保留原内容。
+- 对 Copy 元素，`v.extend_from_slice(items)` 一次预留并批量复制，支持追加自身子切片。`try_extend_from_slice` 在容量不足且扩容失败时返回 false，保留原内容。旧切片在扩容后仍然失效。
+- v.get(i) 和 v.get_mut(i) 返回元素引用，越界 trap。try_get 和 try_get_mut 返回可选引用，越界为 None。as_slice 和 as_mut_slice 只暴露已经初始化的部分。显式索引参数 i 为 usize。
 - 双引号字面量是静态只读 &[u8]，支持 UTF-8 以及 `\\`、`\"`、`\n`、`\r`、`\t`、`\0`。string(bytes) 复制有效 UTF-8，string_in(a) 创建空字符串，try_string_in(a, bytes) 返回 Option<String>。长度和容量按字节计算，可以包含零字节，不保证以零结尾。
-- String 支持 as_bytes、push_str、try_push_str、reserve、try_reserve 和 clear。追加前检查 UTF-8，包括代理码点、过长编码和截断序列。支持追加自己的字节切片。try_push_str 对非法输入或分配失败返回 false，保留原值。
+- String 支持 is_empty、as_bytes、push_str、try_push_str、reserve、try_reserve 和 clear。追加前检查 UTF-8，包括代理码点、过长编码和截断序列。支持追加自己的字节切片。try_push_str 对非法输入或分配失败返回 false，保留原值。
 - 没有错误返回值的分配和追加接口遇到失败时 trap，不展开调用栈。需要恢复时用对应的 try 接口。
 
 ## 引用失效

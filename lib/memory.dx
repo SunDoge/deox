@@ -3,6 +3,8 @@ import std::core;
 // A zero limit selects the system allocator without a per-allocation cap.
 pub struct Allocator { pub limit:usize }
 impl Copy for Allocator {}
+pub struct AllocError {}
+impl Copy for AllocError {}
 pub fn allocator()->Allocator { Allocator(usize(0)) }
 pub fn limited_allocator(bytes:usize)->Allocator {
     assert(usize(0)<bytes);
@@ -43,6 +45,14 @@ impl<T:Move> Vec<T> {
     pub fn as_slice(&self)->&[T] { mem_view(self) }
     pub fn get(&self,i:usize)->&T { &mem_view(self)[i] }
     pub fn get_mut(&mut self,i:usize)->&mut T { &mut mem_view_mut(self)[i] }
+    pub fn try_get(&self,i:usize)->core::Option<&T> {
+        if i>=self.len() { return core::Option::None(); }
+        core::Option::Some(self.get(i))
+    }
+    pub fn try_get_mut(&mut self,i:usize)->core::Option<&mut T> {
+        if i>=self.len() { return core::Option::None(); }
+        core::Option::Some(self.get_mut(i))
+    }
     pub fn as_mut_slice(&mut self)->&mut [T] { mem_view_mut(self) }
     pub fn try_reserve(&mut self,extra:usize)->bool { mem_reserve(self,extra) }
     pub fn reserve(&mut self,extra:usize)->() { assert(mem_reserve(self,extra)); }
@@ -53,6 +63,14 @@ impl<T:Move> Vec<T> {
         } else { false }
     }
     pub fn push(&mut self,x:T)->() { assert(self.try_push(x)); }
+    pub fn try_insert(&mut self,i:usize,x:T)->bool {
+        if i>self.len() || !self.try_reserve(1) { return false; }
+        let mut next=x;
+        for j in i..self.len() { next=self.replace(j,next); }
+        mem_push(self,next);
+        true
+    }
+    pub fn insert(&mut self,i:usize,x:T) { assert(self.try_insert(i,x)); }
     pub fn pop(&mut self)->core::Option<T> {
         if self.len()==usize(0) {core::Option::<T>::None()}
         else { core::Option::Some(mem_pop(self)) }
@@ -81,6 +99,11 @@ impl<T:Move> Vec<T> {
     pub fn clear(&mut self)->() { self.truncate(usize(0)); }
 }
 
+impl<T:Copy> Vec<T> {
+    pub fn try_extend_from_slice(&mut self,items:&[T])->bool { mem_append(self,items) }
+    pub fn extend_from_slice(&mut self,items:&[T]) { assert(self.try_extend_from_slice(items)); }
+}
+
 pub fn string_in(a:Allocator)->String { mem_string(a.limit) }
 pub fn string(bytes:&[u8])->String {
     let mut s=string_in(allocator());
@@ -90,6 +113,7 @@ pub fn string(bytes:&[u8])->String {
 impl String {
     pub fn new()->String { string_in(allocator()) }
     pub fn new_in(a:Allocator)->String { string_in(a) }
+    pub fn is_empty(&self)->bool { self.len()==0 }
     pub fn allocator(&self)->Allocator { Allocator(mem_limit(self)) }
     pub fn capacity(&self)->usize { mem_capacity(self) }
     pub fn as_bytes(&self)->&[u8] { mem_view(self) }

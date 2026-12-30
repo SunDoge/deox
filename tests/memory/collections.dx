@@ -16,7 +16,8 @@ fn collisions() {
         assert(*old.get()==i*2);
     }
     for i in 0..32 {
-        let core::Option::Some(v)=m.get(&Id(i*2+1)) else { assert(false);return; };
+        let key=Id(i*2+1);
+        let core::Option::Some(v)=m.get(&key) else { assert(false);return; };
         assert(*v.get()==i*2+1);
         m.insert(Id(i*2),mem::boxed(100));
     }
@@ -56,9 +57,33 @@ fn queue() {
     assert(*last.get()==0);
     assert(*v.get(0).get()==9);
 }
+fn failed_insert() {
+    let a=mem::limited_allocator(64);
+    // Two String owners fit, while the first group still has vacant slots.
+    let mut map=c::HashMap::<u32,mem::String>::new_in(a);
+    map.insert(1,mem::string("one"));
+    map.insert(2,mem::string("two"));
+    if let core::Result::Ok(old)=map.try_insert(3,mem::string("three")) {assert(false);}
+    assert(map.len()==2 && !map.contains_key(&3u32));
+    let core::Result::Ok(entry)=map.try_insert(1,mem::string("A")) else {assert(false);return;};
+    let core::Option::Some(old)=entry else {assert(false);return;};
+    assert(old.len()==3);
+    let first=1u32;
+    let core::Option::Some(value)=map.get(&first) else {assert(false);return;};
+    assert(value.len()==1);
+    let mut ids=c::HashSet::<i64>::new_in(a);
+    for i in 0i64..7 { assert(ids.insert(-i)); }
+    if let core::Result::Ok(added)=ids.try_insert(7) {assert(false);}
+    let core::Result::Ok(added)=ids.try_insert(-1) else {assert(false);return;};
+    assert(!added && ids.len()==7);
+    assert(ids.remove(&-3i64));
+    assert(ids.insert(-9223372036854775808i64));
+}
+
 fn main()->i32 {
     collisions();
     queue();
+    failed_insert();
     let mut set=c::HashSet::<mem::String>::new();
     assert(set.insert(mem::string("图形")));
     assert(!set.insert(mem::string("图形")));

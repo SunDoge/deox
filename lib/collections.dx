@@ -42,6 +42,14 @@ impl<T:Move> VecDeque<T> {
         let n=self.left.len();
         if i<n { self.left.get_mut(n-1-i) } else { self.right.get_mut(i-n) }
     }
+    pub fn try_get(&self,i:usize)->core::Option<&T> {
+        if i>=self.len() { return core::Option::None(); }
+        core::Option::Some(self.get(i))
+    }
+    pub fn try_get_mut(&mut self,i:usize)->core::Option<&mut T> {
+        if i>=self.len() { return core::Option::None(); }
+        core::Option::Some(self.get_mut(i))
+    }
     pub fn clear(&mut self) { self.left.clear(); self.right.clear(); }
 }
 
@@ -63,6 +71,17 @@ impl Key for i32 {
 impl Key for u8 {
     fn key_hash(&self)->usize { usize(*self) }
     fn key_eq(&self,other:&u8)->bool { *self==*other }
+}
+impl Key for u32 {
+    fn key_hash(&self)->usize { usize(*self) }
+    fn key_eq(&self,other:&u32)->bool { *self==*other }
+}
+impl Key for i64 {
+    fn key_hash(&self)->usize {
+        let n=if *self<0 { ~u64(~*self) } else { u64(*self) };
+        n.key_hash()
+    }
+    fn key_eq(&self,other:&i64)->bool { *self==*other }
 }
 impl Key for u64 {
     fn key_hash(&self)->usize { usize((*self ^ (*self >> 32u64)) & 0xffff_ffffu64) }
@@ -205,23 +224,35 @@ impl<K:Move+Key,V:Move> HashMap<K,V> {
         true
     }
     pub fn reserve(&mut self,extra:usize) { assert(self.try_reserve(extra)); }
-    pub fn insert(&mut self,key:K,value:V)->core::Option<V> {
+    pub fn try_insert(&mut self,key:K,value:V)->core::Result<core::Option<V>,mem::AllocError> {
         let hash=mixed(&key);
         let mut pos=0usize;
         if !self.is_empty() {
             pos=self.probe(&key,hash);
             let idx=self.slots[pos];
-            if idx!=0 { return core::Option::Some(self.values.replace(idx-1,value)); }
+            if idx!=0 {
+                return core::Result::Ok(core::Option::Some(self.values.replace(idx-1,value)));
+            }
         }
         let n=self.slots.len();
-        if self.is_empty() || self.used>=n-n/8 {
-            self.reserve(1);
-            pos=self.probe(&key,hash);
+        let reindex=self.is_empty() || self.used>=n-n/8;
+        // The dense vectors may need to grow before the index does.
+        // Reserve all three before moving anything into the map.
+        if reindex || self.len()==self.keys.capacity() || self.len()==self.values.capacity() {
+            if !self.try_reserve(1) { return core::Result::Err(mem::AllocError()); }
         }
+        if reindex { pos=self.probe(&key,hash); }
         self.keys.push(key);
         self.values.push(value);
         self.place(pos,self.len(),hash);
-        core::Option::None()
+        core::Result::Ok(core::Option::<V>::None())
+    }
+    pub fn insert(&mut self,key:K,value:V)->core::Option<V> {
+        let core::Result::Ok(old)=self.try_insert(key,value) else {
+            assert(false);
+            return core::Option::None();
+        };
+        old
     }
     pub fn remove(&mut self,key:&K)->core::Option<V> {
         if self.is_empty() { return core::Option::None(); }
@@ -266,8 +297,13 @@ impl<K:Move+Key> HashSet<K> {
     pub fn try_reserve(&mut self,extra:usize)->bool { self.map.try_reserve(extra) }
     pub fn reserve(&mut self,extra:usize) { self.map.reserve(extra); }
     pub fn keys(&self)->&[K] { self.map.keys() }
+    pub fn try_insert(&mut self,key:K)->core::Result<bool,mem::AllocError> {
+        let old=self.map.try_insert(key,true)?;
+        core::Result::Ok(match old { core::Option::None=>true,core::Option::Some(_)=>false })
+    }
     pub fn insert(&mut self,key:K)->bool {
-        match self.map.insert(key,true) { core::Option::None=>true,core::Option::Some(_)=>false }
+        let core::Result::Ok(added)=self.try_insert(key) else {assert(false);return false;};
+        added
     }
     pub fn contains(&self,key:&K)->bool { self.map.contains_key(key) }
     pub fn remove(&mut self,key:&K)->bool {
