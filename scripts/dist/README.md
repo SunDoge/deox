@@ -13,10 +13,28 @@ bin/deox build answer.dx --target wasm32-wasi -o answer.wasm
 SDK built with `deox-ffi`. Add `--check` to verify a package without rewriting
 files. Building the Rust SDK itself requires Cargo and the Deox Rust crates.
 
-Use `bin/deox-bindgen --header time.h --function clock_gettime --record timespec --constant CLOCK_MONOTONIC -o clock` to import selected C declarations.
+## Git packages
+
+In a project with a `deox.toml`, use `deox add ui --git "$REPO" --subdir packages/ui`
+and write `import ui;`. Omit `--subdir` for a repository root, or supply a
+package directory for a sparse checkout. Use one of `--tag`, `--branch` or
+`--rev` (full commit ID) to select a revision. Commit `deox.lock` alongside
+the manifest. `deox update ui` refreshes that Git source. Initial fetches and
+updates require Git. Run `deox fetch --locked` to populate the shared cache
+before `deox build --locked --offline src/main.dx`.
+
+## C declarations
+
+Under `[dependencies]`, set `clock = { header = "time.h" }` to use
+`import clock;` and `clock::clock_gettime`. Deox translates the referenced
+declarations with Clang and caches the result. Set `pkg-config = ["sqlite3"]`
+on a dependency for `sqlite3.h` to obtain compiler and linker flags.
+
+For a standalone source package, use
+`bin/deox-bindgen --header time.h --symbol clock_gettime,timespec,CLOCK_MONOTONIC -o clock`.
 Generation requires Clang with the target headers. Generated packages record
-the target ABI and compile as ordinary Deox source. The C library still needs
-to be linked, for example with `-L /path/to/lib -lsqlite3`.
+the target ABI and compile as ordinary Deox source. Link the corresponding
+library with `-L /path/to/lib -lsqlite3` or generate with `--pkg-config sqlite3`.
 
 The standard library is embedded. The bundled LLVM workers handle native
 -O0 object generation and WebAssembly, including the WASI command runtime.

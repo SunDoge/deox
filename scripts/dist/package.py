@@ -132,6 +132,29 @@ def smoke(archive, tmp):
     run("build", app / "src/main.dx", "--emit", "obj", "-o", "clock.o")
     run("build", app / "src/main.dx", "-o", "clock-client", path="/usr/bin:/bin")
     sp.run([tmp / "clock-client"], env={}, check=True)
+    # Check the same source against a direct header, then install the
+    # generated package from a monorepo using only the extracted CLI.
+    manifest = app / "deox.toml"
+    manifest.write_text('[dependencies]\nclock={header="time.h"}\n')
+    run("build", app / "src/main.dx", "--cache-dir", "cache", "-o", "direct", path="/usr/bin:/bin")
+    sp.run([tmp / "direct"], env={}, check=True)
+    repo = tmp / "upstream"
+    repo.mkdir()
+    shutil.copytree(tmp / "clock", repo / "sdk/clock")
+    (repo / "unused").write_text("outside the selected subtree")
+    env = {"PATH": "/usr/bin:/bin", "DEOX_HOME": str(tmp / "home"),
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    for args in (["init", "--quiet", "--template=", "-b", "main"], ["add", "."],
+                 ["-c", "user.name=Deox", "-c", "user.email=test@example.org", "commit", "-qm", "sdk"]):
+        sp.run(["git", *args], cwd=repo, check=True, env=env)
+    manifest.write_text("")
+    sp.run([dx, "add", "clock", "--git", repo.as_uri(), "--subdir", "sdk/clock"],
+           cwd=app, check=True, env=env)
+    if list((tmp / "home").glob("git/*/*/tree/unused")):
+        sys.exit("Unexpected file outside the sparse checkout")
+    repo.rename(tmp / "offline")
+    sp.run([dx, "build", "src/main.dx", "--locked", "--offline", "--emit", "obj", "-o", "git.o"],
+           cwd=app, check=True, env=dict(env, PATH="/missing"))
     print(f"Verified {archive} ({archive.stat().st_size / 2**20:.1f} MiB)")
 
 
