@@ -1,0 +1,9 @@
+import std.str;
+import std.math;
+
+#[export] fn parse32(s:str.View)->u32 {
+    match str.parse_f32(s) { .Some(x)=>math.to_bits(x), .None=>0xffff_ffffu32 }
+}
+#[export] fn parse64(s:str.View)->u64 {
+    match str.parse_f64(s) { .Some(x)=>math.to_bits(x), .None=>0xffff_ffff_ffff_ffffu64 }
+}

@@ -222,6 +222,8 @@ impl Sources {
                 "std.fmt" => include_str!("../lib/fmt.dx"),
                 "std.collections" => include_str!("../lib/collections.dx"),
                 "std.memory" => include_str!("../lib/memory.dx"),
+                "std.decimal" => include_str!("../lib/decimal.dx"),
+                "std.str" => include_str!("../lib/str.dx"),
                 "std.math" => include_str!("../lib/math.dx"),
                 "std.core" => include_str!("../lib/core.dx"),
                 "std.arena" => include_str!("../lib/arena.dx"),

@@ -187,3 +187,30 @@ fn fixed_floats_match_rust() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn decimal_inputs_round_once_at_each_width() {
+    let root = dir("parse");
+    fs::write(root.join("parse.dx"), include_str!("decimal/parse.dx")).unwrap();
+    fs::write(root.join("host.rs"), include_str!("decimal/host.rs")).unwrap();
+    for opt in ["-O0", "-O2"] {
+        run(
+            &root,
+            DX,
+            &["build", "parse.dx", opt, "--emit=obj", "-o", "parse.o"],
+        );
+        run(
+            &root,
+            "rustc",
+            &[
+                "--edition=2024",
+                "host.rs",
+                "-Clink-arg=parse.o",
+                "-o",
+                "host",
+            ],
+        );
+        run(&root, "./host", &[]);
+    }
+    fs::remove_dir_all(root).unwrap();
+}

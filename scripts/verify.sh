@@ -34,3 +34,5 @@ target/debug/deox check examples/modern.dx --borrow --strict
 target/debug/deox build examples/modern.dx --emit=llvm-ir | opt -passes=verify -disable-output
 target/debug/deox check examples/closures.dx --borrow --strict
 target/debug/deox build examples/closures.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox test lib/str.dx
+target/debug/deox check examples/println.dx --strict --borrow

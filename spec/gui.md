@@ -54,3 +54,23 @@ fn main() -> i32 {
 | `{:x}`、`{:X}`、`{:b}`、`{:o}` | 小写或大写十六进制、二进制、八进制。负数用负号加绝对值。 |
 
 模板在编译期拆成普通调用。整数和十进制算法见 [render.dx](../lib/render.dx)，短行合并、长行分块和短写重试见 [io.dx](../lib/io.dx)。直接打印使用栈缓冲，单个字面量跳过缓冲。写入失败时停止该段输出，当前 API 不返回错误，也不保证多个线程输出整行原子性。WASI 使用标准输出，浏览器和 Node 的绑定允许提供 `dx_web_write(fd, bytes)` 接收各段字节。浏览器默认回退到 console，要求精确字节流时请提供回调。
+
+## 字符串视图和输入解析
+
+```deox
+import std.str;
+import std.core;
+
+fn parse_width(input: str.View) -> core.Option<f32> {
+    let .Some(pair) = str.split_once(input, "=") else { return .None }
+    if !str.eq(str.trim(pair.left), "width") { return .None }
+    str.parse_f32(str.trim(pair.right))
+}
+```
+
+`str.View` 是 `&[u8]` 的别名。`str.view(&owned)` 和 `owned.as_bytes()` 都借用现有 String。字面量可直接作为视图。所有偏移和长度以字节计，比较按字节顺序进行。修改或销毁缓冲区前应停止使用旧视图。
+
+- `eq`、`compare`、`starts_with`、`ends_with` 和 `contains` 用于比较和匹配。compare 返回 -1、0 或 1。`find(s, needle)` 返回 `Option<usize>`，空 needle 匹配位置 0。
+- `trim_start`、`trim_end` 和 `trim` 去掉 ASCII 空白。`split_once(s, sep)` 返回 `Option<Pair>`，包含 left 和 right。`let mut fields = str.split(s, sep)` 后可用 `fields.next()` 逐段获取 `Option<View>`。保留空字段，空分隔符表示不拆分。以上操作均不分配堆内存。
+- `parse_i32`、`parse_i64`、`parse_u8`、`parse_u32`、`parse_u64`、`parse_usize` 接受十进制整数。支持前导加号，有符号类型还可带减号。`parse_f32`、`parse_f64` 接受带可选符号、小数点和指数的十进制数。失败和溢出返回 `None`，不会自动去空白，不接受 NaN 或 inf。下溢按目标精度舍入至次正规数或带符号零。反向转换使用 `fmt.format("{}", number)`。
+- [str.dx](../lib/str.dx) 和 [decimal.dx](../lib/decimal.dx) 用 Deox 实现。快速路径的整数和十次幂均可精确表示，长输入通过固定容量的多字整数直接舍入至目标精度。用 `deox test lib/str.dx` 运行库内测试。
