@@ -1449,6 +1449,37 @@ impl<'a> Checker<'a> {
                     }
                     return self.call(n, out, explicit, e.span, false, hint);
                 }
+                if let Some(op) = crate::math::Math::named(&n.0) {
+                    if !explicit.is_empty() {
+                        return Err(n.1.error("E0401 unexpected type arguments"));
+                    }
+                    // Choose a typed operand as the anchor without changing evaluation order.
+                    let anchor = args
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|(_, x)| inference_priority(x))
+                        .map(|(i, _)| i)
+                        .ok_or_else(|| n.1.error("E0109 math function needs an argument"))?;
+                    let mut args = args;
+                    let first = self.expected(args.remove(anchor), false, op.input_hint(hint))?;
+                    let mut values = args
+                        .into_iter()
+                        .map(|a| self.expected(a, false, Some(first.info)))
+                        .collect::<Result<Vec<_>>>()?;
+                    values.insert(anchor, first);
+                    let op = Builtin::Math(op);
+                    let info = op
+                        .result(
+                            &values.iter().map(|a| a.info).collect::<Vec<_>>(),
+                            self.types,
+                        )
+                        .map_err(|msg| n.1.error(format!("E0109 {msg}")))?;
+                    return Ok(Expr {
+                        kind: Kind::Builtin(op, values),
+                        info,
+                        span: e.span,
+                    });
+                }
                 if let Some(op) = Builtin::named(&n.0) {
                     return self.builtin(op, args, e.span);
                 }

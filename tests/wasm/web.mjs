@@ -51,6 +51,13 @@ for (const opt of ['0', '2', 's', 'z']) {
     assert.throws(()=>api.channel(2**32),WebAssembly.RuntimeError);
     assert.throws(()=>api.channel(NaN),WebAssembly.RuntimeError);
     assert.throws(()=>api.single("2"),TypeError);
+    assert.equal(api.round_single(-1.5), -2);
+    assert.equal(api.round_single(-0.125), -0);
+    assert.equal(api.round_double(2.5), 3);
+    assert.equal(api.round_double(Infinity), Infinity);
+    assert.equal(api.snap(0.75), 1.5);
+    assert.equal(api.snap(1.5), 2);
+    assert.equal(api.snap(-1), 0);
     assert.equal(api.channel(42.9),42);
     assert.equal(api.channel(-0.5),0);
     assert.equal(api.single(-3.5),-1.5);

@@ -10,6 +10,7 @@ mod imports;
 mod lex;
 mod llvm;
 mod lower;
+mod math;
 mod memory;
 pub mod mir;
 mod mobility;

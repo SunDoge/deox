@@ -1,3 +1,4 @@
+import std.math;
 import std.memory as mem;
 
 #[repr(C)]
@@ -38,3 +39,6 @@ struct Metrics { x: f32, time: i64, scale: f64, color: u32 }
 #[export] fn fraction(x: f64, y: f64) -> f64 { x % y }
 #[export] fn single(x: f32) -> f32 { x % 2 }
 #[export] fn channel(x: f32) -> u32 { u32(x) }
+#[export] fn round_double(x:f64)->f64 { math.round(x) }
+#[export] fn round_single(x:f32)->f32 { math.round(x) }
+#[export] fn snap(x:f32)->f32 { math.clamp(math.lerp(0, 2, x), 0, 2) }

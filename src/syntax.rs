@@ -369,6 +369,7 @@ pub enum Builtin {
     Number(u64, Option<Ty>),
     Decimal(u64, u32),
     Negate,
+    Math(crate::math::Math),
     For(bool),
     Update(Op),
     Hint(Ty),

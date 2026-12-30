@@ -366,6 +366,14 @@ impl Eval<'_> {
                 Ty::Const(v) => Ok(v),
                 _ => Err(unsupported()),
             },
+            Kind::Builtin(Builtin::Math(op), args) => {
+                let mut values = [Value::Unit; 3];
+                for (slot, a) in values.iter_mut().zip(args) {
+                    *slot = self.expr(a, frame)?;
+                }
+                op.eval(&values[..args.len()], self.types.layout())
+                    .ok_or_else(|| e.span.error("E0601 invalid math arguments").into())
+            }
             Kind::Builtin(Builtin::Negate, args) => {
                 self.expr(&args[0], frame)?.negate().ok_or_else(unsupported)
             }

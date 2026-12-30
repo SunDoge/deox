@@ -140,17 +140,26 @@ pub fn scan(
         }
         i += 1;
     }
-    if prefix == "std$memory$" {
-        for name in ["boxed", "box_in", "try_box_in"] {
-            scope.names.insert(
-                name.into(),
-                Symbol {
-                    internal: format!("{prefix}{name}"),
-                    public: true,
-                    function: true,
-                },
-            );
+    let mut builtin = |name: &str| {
+        scope.names.insert(
+            name.into(),
+            Symbol {
+                internal: format!("{prefix}{name}"),
+                public: true,
+                function: true,
+            },
+        );
+    };
+    match prefix {
+        "std$memory$" => ["boxed", "box_in", "try_box_in"]
+            .into_iter()
+            .for_each(builtin),
+        "std$math$" => {
+            for &(name, _) in crate::math::Math::NAMES {
+                builtin(name);
+            }
         }
+        _ => {}
     }
     for import in &mut imports {
         if scope.names.contains_key(&import.alias) {

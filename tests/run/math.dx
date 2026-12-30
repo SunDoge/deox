@@ -1,0 +1,29 @@
+import std.math;
+fn evaluate(a:f64, b:f64, ratio:f64) -> f64 {
+    let t=math.clamp(ratio, 0, 1)
+    let lower=math.floor(math.min(a,b))
+    let higher=math.ceil(math.max(a,b))
+    math.round(math.lerp(lower,higher,t))
+}
+fn main() -> i32 {
+    assert(comptime(math.sqrt(9.0)) == 3)
+    assert(comptime(math.lerp(10.0, 20, 0.5)) == 15)
+    assert(comptime(math.is_nan(0.0f32 / 0)))
+    assert(comptime(!math.is_finite(1f64 / 0)))
+    let first: f32 = math.max(1.25, 0)
+    assert(math.min(1, first) == 1.0)
+    assert(math.abs(-1.5) == 1.5)
+    assert(math.abs(-3i64) == 3)
+    assert(math.abs(-2147483648) == -2147483648)
+    assert(math.abs(2u32) == 2)
+    assert(math.clamp(30u8, 5, 20) == 20)
+    assert(math.clamp(-1, -10, 1) == -1)
+    assert(math.min(42,0.0 / 0.0) == 42)
+    assert(math.max(0.0 / 0.0,42) == 42)
+    assert(math.round(-1.5) == -2)
+    assert(math.trunc(-2.9) == -2)
+    assert(math.to_bits(-0.0f32) == 0x8000_0000)
+    assert(math.to_bits(math.from_bits(0x7ff8_0000_0000_1234u64)) == 0x7ff8_0000_0000_1234)
+    assert(evaluate(1.5, 4.2, 0.375) == 3)
+    42
+}

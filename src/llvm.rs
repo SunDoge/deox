@@ -58,6 +58,7 @@ impl Ty {
 struct Writer<'a> {
     sources: Option<&'a crate::Sources>,
     sites: String,
+    declarations: std::collections::BTreeSet<String>,
     addressed: Vec<bool>,
     current: Option<crate::syntax::Span>,
     types: &'a Types,
@@ -325,6 +326,7 @@ impl Writer<'_> {
                 let y = self.operand(m, args[1]).1;
                 self.arithmetic(bin, base, x, y)
             }
+            Math(op) => self.math(m, op, base, x, &args[1..], dst),
             Cast(to) => self.cast(base, to, x),
             Negate => self.instruction(format!("fneg {t} {x}")),
             Reborrow(_) => x,
@@ -709,6 +711,7 @@ pub fn emit(
     let mut w = Writer {
         sources,
         sites: String::new(),
+        declarations: Default::default(),
         addressed: vec![],
         current: None,
         out: String::new(),
@@ -849,6 +852,9 @@ pub fn emit(
         && !s.tests.is_empty()
     {
         crate::testing::harness(&mut w.out, &s.tests);
+    }
+    for decl in w.declarations {
+        writeln!(w.out, "{decl}").unwrap();
     }
     w.out.push_str(&w.sites);
     w.out

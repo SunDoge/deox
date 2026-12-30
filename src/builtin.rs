@@ -61,6 +61,7 @@ impl Builtin {
                 Ok(Ty::Usize)
             }
             (Eval, [t]) if t.numeric() || matches!(t, Ty::Bool | Ty::Unit) => Ok(*t),
+            (Math(op), args) => op.result(args),
             (Negate, [t]) if t.float() => Ok(*t),
             (Reborrow(m), [Ty::Ref(i, writable)]) if !m || *writable => Ok(Ty::Ref(*i, m)),
             (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),

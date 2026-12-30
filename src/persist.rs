@@ -96,7 +96,21 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
             if key.len() > 255 || !keys.insert(label) {
                 return Err(format!("duplicate or long snapshot key {label}"));
             }
-            if !simple || !matches!(ty, "i32" | "bool" | "usize" | "u64" | "u8" | "String") {
+            if !simple
+                || !matches!(
+                    ty,
+                    "i32"
+                        | "i64"
+                        | "u32"
+                        | "f32"
+                        | "f64"
+                        | "bool"
+                        | "usize"
+                        | "u64"
+                        | "u8"
+                        | "String"
+                )
+            {
                 return Err(format!(
                     "unsupported snapshot field {name}.{field}, use #[transient]"
                 ));
@@ -107,7 +121,7 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                 ),
                 _ => {
                     let width = match ty {
-                        "i32" => 4,
+                        "i32" | "f32" | "u32" => 4,
                         "bool" | "u8" => 1,
                         _ => 8,
                     };
@@ -115,6 +129,10 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                         "i32" => format!(
                             "if self.{field}<0 {{0xffff_ffffu64-u64(~self.{field})}} else {{u64(self.{field})}}"
                         ),
+                        "i64" => format!(
+                            "if self.{field}<0 {{~u64(~self.{field})}} else {{u64(self.{field})}}"
+                        ),
+                        "f32" | "f64" => format!("u64(dx_math.to_bits(self.{field}))"),
                         "bool" => format!("if self.{field} {{1u64}} else {{0u64}}"),
                         _ => format!("u64(self.{field})"),
                     };
@@ -140,10 +158,10 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                 continue;
             }
             let check = match ty {
-                "i32" => "n!=4",
+                "i32" | "u32" | "f32" => "n!=4",
                 "u8" => "n!=1",
                 "bool" => "n!=1 || b[0]>1u8",
-                "u64" => "n!=8",
+                "u64" | "i64" | "f64" => "n!=8",
                 "usize" => "n!=8 || dx_persist.dx_read_word(b)>u64(~0usize)",
                 _ => unreachable!(),
             };
@@ -152,6 +170,12 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                 "i32" => {
                     "i32(dx_persist.dx_read_word(b) & 0x7fff_ffffu64) | ((i32(b[3]) >> 7) << 31)"
                 }
+                "i64" => {
+                    "i64(dx_persist.dx_read_word(b) & 0x7fff_ffff_ffff_ffffu64) | ((i64(b[7]) >> 7) << 63)"
+                }
+                "u32" => "u32(dx_persist.dx_read_word(b))",
+                "f32" => "dx_math.from_bits(u32(dx_persist.dx_read_word(b)))",
+                "f64" => "dx_math.from_bits(dx_persist.dx_read_word(b))",
                 "u8" => "b[0]",
                 "bool" => "b[0]==1u8",
                 "usize" => "usize(dx_persist.dx_read_word(b))",
@@ -179,6 +203,9 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
     }
     if !methods.is_empty() {
         result.push_str("\nimport std.persist as dx_persist; import std.memory as dx_memory;\n");
+        if methods.contains("dx_math.") {
+            result.push_str("import std.math as dx_math;\n");
+        }
         result.push_str(&methods);
     }
     Ok(result)

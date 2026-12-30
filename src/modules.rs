@@ -204,6 +204,7 @@ impl Sources {
             let src = match key.as_str() {
                 "std.collections" => include_str!("../lib/collections.dx"),
                 "std.memory" => include_str!("../lib/memory.dx"),
+                "std.math" => "",
                 "std.core" => include_str!("../lib/core.dx"),
                 "std.arena" => include_str!("../lib/arena.dx"),
                 "std.stack" => include_str!("../lib/stack.dx"),

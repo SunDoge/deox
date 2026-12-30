@@ -121,3 +121,11 @@ double fmod(double x, double y) {
     }
 }
 float fmodf(float x, float y) { return (float)fmod(x, y); }
+
+// wasm.nearest rounds ties to even. Deox round uses ties away from zero.
+double round(double x) {
+    double integer = __builtin_trunc(x);
+    return __builtin_fabs(x - integer) >= 0.5
+        ? integer + __builtin_copysign(1.0, x) : integer;
+}
+float roundf(float x) { return (float)round(x); }
