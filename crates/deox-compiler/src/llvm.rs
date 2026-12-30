@@ -153,7 +153,8 @@ impl Writer<'_> {
         )
         .unwrap();
     }
-    fn arithmetic(&mut self, op: Op, t: Ty, a: String, b: String) -> String {
+    fn arithmetic(&mut self, m: &Mir, op: Op, t: Ty, a: String, rhs: Operand) -> String {
+        let b = self.operand(m, rhs).1;
         let ty = t.ir(self.types);
         if t.float() {
             let name = match op {
@@ -171,11 +172,24 @@ impl Writer<'_> {
             };
             return self.instruction(format!("{name} {ty} {a}, {b}"));
         }
+        // A constant divisor or shift can prove a guard independently of
+        // the dividend. Preserve the usual traps for invalid or unknown
+        // inputs. An unsigned constant outside i64 conservatively falls back.
+        let constant = || match rhs {
+            Operand::Const(v) => match v.cast(Ty::I64, self.types.layout()) {
+                Some(Value::I64(n)) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        };
         let name = match op {
             Op::Div | Op::Rem => {
-                let nonzero = self.instruction(format!("icmp ne {ty} {b}, 0"));
-                self.guard(nonzero);
-                if t.signed() {
+                let divisor = constant();
+                if divisor.is_none_or(|v| v == 0) {
+                    let nonzero = self.instruction(format!("icmp ne {ty} {b}, 0"));
+                    self.guard(nonzero);
+                }
+                if t.signed() && divisor.is_none_or(|v| v == -1) {
                     let min = t.limits(self.types.layout()).0;
                     let ok1 = self.instruction(format!("icmp ne {ty} {a}, {min}"));
                     let ok2 = self.instruction(format!("icmp ne {ty} {b}, -1"));
@@ -194,8 +208,10 @@ impl Writer<'_> {
             Op::Xor => "xor",
             Op::Shl | Op::Shr => {
                 let bits = t.bits(self.types.layout());
-                let valid = self.instruction(format!("icmp ult {ty} {b}, {bits}"));
-                self.guard(valid);
+                if constant().is_none_or(|v| !(0..bits as i64).contains(&v)) {
+                    let valid = self.instruction(format!("icmp ult {ty} {b}, {bits}"));
+                    self.guard(valid);
+                }
                 if op == Op::Shl {
                     "shl"
                 } else if t.signed() {
@@ -340,10 +356,7 @@ impl Writer<'_> {
                 }
                 "0".into()
             }
-            Arithmetic(bin) => {
-                let y = self.operand(m, args[1]).1;
-                self.arithmetic(bin, base, x, y)
-            }
+            Arithmetic(bin) => self.arithmetic(m, bin, base, x, args[1]),
             Math(op) => self.math(op, base, x, dst),
             Cast(to) => self.cast(base, to, x),
             Negate => self.instruction(format!("fneg {t} {x}")),

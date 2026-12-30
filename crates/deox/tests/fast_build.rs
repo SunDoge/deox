@@ -50,6 +50,23 @@ fn build(root: &Path, flags: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn known_divisors_and_shifts_remove_only_proven_guards() {
+    let guards = |expr: &str| {
+        let code = ir(&format!(
+            "extern fn getpid()->i32; fn main()->i32{{let n=getpid();{expr}}}"
+        ));
+        code.matches("call void @llvm.trap()").count()
+    };
+    for expr in ["n/8", "n%65521", "n<<0", "n>>31"] {
+        assert_eq!(guards(expr), 0, "{expr}");
+    }
+    for expr in ["n/0", "n%0", "n/(-1)", "n%(-1)", "n<<32", "n>>(-1)", "n<<n"] {
+        assert!(guards(expr) > 0, "{expr}");
+    }
+    assert_eq!(guards("n/getpid()"), 2);
+}
+
+#[test]
 fn optimized_units_recover_one_corrupt_object_and_reuse_other_groups() {
     let root = std::env::temp_dir().join(format!("deox-opt-units-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
