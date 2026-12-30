@@ -401,6 +401,9 @@ pub fn parse(
                 }
                 name => {
                     while !p.at("}") {
+                        if name.is_none() && p.eat("async") {
+                            async_bodies.push(functions.len());
+                        }
                         let mut f = p.function(Some(owner), false, name.is_none())?;
                         p.generics.truncate(imp.generics.len());
                         if f.trailing && name.is_some() {
@@ -466,9 +469,6 @@ pub fn parse(
             name: Name(format!("$closure.{}", types.records.len()), c.span),
         });
     }
-    async_bodies.retain(|&i| !types.deferred.contains(&functions[i].name.1.start));
-    crate::coroutine::expand(&mut types, &mut functions, async_bodies)?;
-    crate::site::expand_components(&types, &mut functions)?;
     for ((name, head), imp) in &types.implementations {
         if let Ty::Struct(id) = *head
             && matches!(name.as_str(), "Copy" | "Drop")
@@ -486,6 +486,9 @@ pub fn parse(
             r.hook = imp.methods.get("drop").copied()
         }
     }
+    async_bodies.retain(|&i| !types.deferred.contains(&functions[i].name.1.start));
+    crate::coroutine::expand(&mut types, &mut functions, async_bodies)?;
+    crate::site::expand_components(&types, &mut functions)?;
     Ok(Program { functions, types })
 }
 fn scalar(t: Token) -> Result<Ty> {
@@ -539,6 +542,11 @@ impl<'a> Parser<'a> {
 
     fn name(&mut self) -> Result<Name> {
         let t = self.cur();
+        if t.text.rsplit('$').next() == Some("await") {
+            return Err(t
+                .span
+                .error("E0701 'await' is a postfix operator, use task.await"));
+        }
         if !t
             .text
             .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
@@ -1472,7 +1480,9 @@ impl<'a> Parser<'a> {
         };
         let mut eq = false;
 
-        while !self.cur().newline {
+        // A leading dot continues a chain. A contextual record literal
+        // (.{ ... }) can still start a new statement.
+        while !self.cur().newline || self.at(".") && self.tokens[self.pos + 1].text != "{" {
             if self.at("(") {
                 let mut args = self.list(|p| p.expr(0, d + 1))?;
                 height = 1 + height.max(args.iter().map(|e| e.info).max().unwrap_or(0));
@@ -1563,9 +1573,18 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if self.eat(".") {
-                let mut field = self.name()?;
                 height += 1;
-                let kind = if self.at("(") && !self.cur().newline {
+                let mut field = if self.eat("await") {
+                    Name("await".into(), self.tokens[self.pos - 1].span)
+                } else {
+                    self.name()?
+                };
+                let kind = if field.0 == "await" {
+                    if !self.cur().newline && (self.at("(") || self.at("::")) {
+                        return Err(field.1.error("E0701 use task.await without arguments"));
+                    }
+                    Kind::Call(field, vec![left], vec![])
+                } else if self.at("(") && !self.cur().newline {
                     let mut args = self.list(|p| p.expr(0, d + 1))?;
                     height = height.max(1 + args.iter().map(|a| a.info).max().unwrap_or(0));
                     args.insert(0, left);

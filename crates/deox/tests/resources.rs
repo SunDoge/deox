@@ -161,7 +161,7 @@ async fn child(x:R)->i32 {
 async fn parent(x:R, move_it:bool)->i32 {
     if move_it {take(x)}
     let first=R(1)
-    await(child(R(2)))
+    child(R(2)).await
 }
 fn main()->i32 {
     let fresh=parent(R(4),false)
@@ -195,14 +195,14 @@ fn coroutine_diagnostics() {
         ("let a=f(); let b=a", "E0702"),
         ("let mut a=f(); a=f()", "E0702"),
         ("let a=f(); poll(&mut a)", "E0301"),
-        ("await(f())", "E0701"),
+        ("f().await", "E0701"),
         ("yield_now()", "E0701"),
         ("wait_for_wake()", "E0701"),
     ] {
         let src = format!("async fn f()->i32{{1}}fn main()->i32{{{body};42}}");
         assert!(ir(&src).unwrap_err().contains(err), "{body}");
     }
-    let rec = "async fn f()->i32{await(f())}fn main()->i32{42}";
+    let rec = "async fn f()->i32{f().await}fn main()->i32{42}";
     assert!(ir(rec).unwrap_err().contains("E0602"));
 }
 
@@ -397,4 +397,62 @@ fn storage_rejections() {
     let warnings =
         deox_compiler::check_source(stale, "test.dx", &mut Timer::new(false), false).unwrap();
     assert!(warnings.contains("W0303"), "{warnings}");
+}
+
+#[test]
+fn async_owned_results_transfer_once_and_drop_on_cancel() {
+    let src = format!(
+        "{PRE}{}",
+        r#"
+        async fn make(value:R)->R { yield_now(); value }
+        struct Source{n:i32}
+        impl Source {
+            async fn fetch(&self)->R { make(R(self.n)).await }
+        }
+        async fn read()->i32 {
+            let source=Source(5)
+            let obj=source.fetch().await
+            obj.id+37
+        }
+        fn fresh(){let t=make(R(1))}
+        fn pending(){let mut t=make(R(2));assert(!poll(&mut t))}
+        fn ready(){
+            let mut t=make(R(3))
+            assert(!poll(&mut t))
+            assert(poll(&mut t))
+            assert(poll(&mut t))
+        }
+        fn consumed(){
+            let mut t=make(R(4))
+            assert(!poll(&mut t))
+            assert(poll(&mut t))
+            take(result(&mut t))
+            trace(40)
+        }
+        fn main()->i32 {
+            fresh()
+            pending()
+            ready()
+            consumed()
+            let mut t=read()
+            assert(!poll(&mut t))
+            assert(poll(&mut t))
+            result(&t)
+        }
+    "#
+    );
+    run("owned-async", &src, &[1, 2, 3, 4, 40, 5]);
+    for bad in [
+        "async fn bad(a:&i32)->&i32 {a}",
+        "struct View{p:&i32} async fn bad(a:&i32)->View {View(a)}",
+        "#[immovable] struct Fixed{} async fn bad()->Fixed {Fixed()}",
+        "#[export] async fn bad()->R {R(1)}",
+    ] {
+        let err = ir(&format!("{PRE}{bad} fn main()->i32{{42}}")).unwrap_err();
+        assert!(err.contains("E0701"), "{err}");
+    }
+    let bad = format!(
+        "{PRE}async fn make()->R{{R(1)}} fn main()->i32{{let mut t=make();poll(&mut t);take(result(&t));42}}"
+    );
+    assert!(ir(&bad).unwrap_err().contains("E0103"));
 }

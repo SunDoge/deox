@@ -165,17 +165,17 @@ fn local_future_roundtrip_and_wake_policy() {
             let saved=x
             let view=&saved
             yield_now()
-            if await(flag(true,255)) { f64(*view) } else {0.0}
+            if flag(true,255).await { f64(*view) } else {0.0}
         }
         #[export] async fn finish() {yield_now()}
         #[export] async fn listen()->i64 {
             let req=task::from_host(pending())
-            await(task::join(req))
+            task::join(req).await
         }
         #[export] async fn queued()->i64 {
             let req=task::from_host(pending())
             yield_now()
-            await(task::join(req))
+            task::join(req).await
         }
     "#,
     )

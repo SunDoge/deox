@@ -266,10 +266,10 @@ target/async
 echo $?
 ```
 
-- `async fn` 调用只在目标地址初始化任务。第一次 `poll(&mut task)` 开始执行，遇到 `yield_now()` 返回 false。完成后再轮询也返回 true。`result(&task)` 可重复读取标量或单元结果，提前读取或重入轮询会触发 trap。
-- `await(child())` 在父帧内构造子任务。`await(&mut child_task)` 等待已有任务。每次恢复只重试待完成的轮询，参数表达式只执行一次。
+- `async fn` 调用只在目标地址初始化任务。第一次 `poll(&mut task)` 开始执行，遇到 `yield_now()` 返回 false。就绪后可用 `result(&task)` 重复读取 Copy 结果。非 Copy 结果用 `result(&mut task)` 取走一次，取走后再次轮询或读取会触发 trap。
+- `child().await` 在父帧内构造子任务。已有可变任务直接写 `task.await`，也可显式写 `(&mut task).await`。等待、取字段、调用方法和错误传播可连续写成 `request().await?.value()`。恢复时只重试待完成的轮询，参数表达式只执行一次。
 - 帧包含状态、参数、局部槽和析构标记，不需要独立调用栈或堆分配。退出作用域会取消未完成的任务，按逆序清理仍持有的资源。见 [取消与恢复测试](crates/deox/tests/resources.rs)。
-- 当前支持非泛型异步函数，返回标量或 ()，入口 main 保持同步。帧按值递归会报布局错误。直接使用时由调用方轮询。借用的外部存储必须活到任务停止使用它，check 只提供有限的引用诊断。
+- 非泛型异步函数和固有方法可返回标量、`()` 或拥有数据且可移动的结构体和枚举。入口 main 保持同步。帧按值递归会报布局错误。借用的外部存储必须活到任务停止使用它，check 只提供有限的引用诊断。
 - 原生目标可以导出异步函数并在 Rust 中直接 await。用 pixi run tokio-check 运行[双向 Tokio 示例](examples/tokio/app.dx)，验证定时器唤醒、嵌套等待和取消。详见[异步互操作](spec/async.md)。
 
 ## 地址稳定性

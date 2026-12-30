@@ -1,7 +1,8 @@
 use super::*;
 
 // State 0 starts the body, b+1 resumes a suspension in block b,
-// -1 is complete, -2 is executing (reentrant polls trap).
+// -1 owns a completed result, -2 is executing (reentrant polls trap),
+// -3 has transferred a non-Copy result to the caller.
 fn suspensions<'a>(module: &'a [Mir], m: &'a Mir) -> impl Iterator<Item = (usize, &'a Basic)> {
     m.blocks.iter().enumerate().filter(|(_, bb)| {
         matches!(&bb.term, Some(Term::Call(d,..))
@@ -37,6 +38,10 @@ impl Writer<'_> {
         self.guard(ready);
         let p = self.instruction(format!("getelementptr %S{id}, ptr %frame, i32 0, i32 1"));
         let value = self.instruction(format!("load {ty}, ptr {p}"));
+        let owned = !self.types.copy(m.sig.ret);
+        if owned {
+            self.line("store i32 -3, ptr %frame".into());
+        }
         self.line(format!("ret {ty} {value}"));
         self.out.push_str("}\n");
 
@@ -47,9 +52,12 @@ impl Writer<'_> {
         .unwrap();
         self.slots(m, Some(id));
         self.line("%state = load i32, ptr %frame".into());
-        self.line(
-            "switch i32 %state, label %invalid [ i32 0, label %fresh i32 -1, label %done".into(),
-        );
+        self.line("switch i32 %state, label %invalid [ i32 0, label %fresh".into());
+        if owned {
+            self.line("i32 -1, label %complete i32 -3, label %done".into());
+        } else {
+            self.line("i32 -1, label %done".into());
+        }
         for (b, _) in suspensions(module, m) {
             self.line(format!("i32 {}, label %cancel{b}", b + 1));
         }
@@ -61,6 +69,11 @@ impl Writer<'_> {
             }
         }
         self.line("br label %done".into());
+        if owned {
+            self.out.push_str("complete:\n");
+            self.destroy(m, 0, None);
+            self.line("br label %done".into());
+        }
         for (b, bb) in suspensions(module, m) {
             writeln!(self.out, "cancel{b}:").unwrap();
             for &(l, flag) in &bb.cancel {

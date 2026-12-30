@@ -264,15 +264,6 @@ impl Types {
     pub fn elem(&self, id: usize) -> Ty {
         self.elements.borrow()[id]
     }
-    pub fn references(&self, t: Ty) -> bool {
-        match t {
-            Ty::Ref(..) | Ty::Slice(..) => true,
-            Ty::Array(i, _) => self.references(self.elem(i)),
-            Ty::Struct(i) => self.records[i].fields.iter().any(|f| self.references(f.1)),
-            _ => false,
-        }
-    }
-
     pub fn reflected_fields(&self, t: Ty, s: Span) -> Result<&[(Name, Ty)]> {
         if let Some(i) = t.head()
             && !self.records[i].enumeration
@@ -283,6 +274,39 @@ impl Types {
         Err(s.error("E0604 fields requires a non-opaque struct"))
     }
 
+    // Storage owns its data pointer. Only its elements can carry external
+    // borrows. In particular a String copied from a view never borrows it.
+    pub fn references(&self, t: Ty) -> bool {
+        fn borrowed(
+            types: &Types,
+            t: Ty,
+            depth: usize,
+            seen: &mut std::collections::HashSet<Ty>,
+        ) -> bool {
+            if depth > 64 {
+                return true;
+            }
+            match t {
+                Ty::Ref(..) | Ty::Slice(..) => true,
+                Ty::Array(i, _) => borrowed(types, types.elem(i), depth + 1, seen),
+                Ty::Struct(i) | Ty::App(i, _) => {
+                    if !seen.insert(t) {
+                        return false;
+                    }
+                    let args = types.args(t);
+                    if types.storage.contains_key(&i) {
+                        return borrowed(types, types.stored(t), depth + 1, seen);
+                    }
+                    types.records[i]
+                        .fields
+                        .iter()
+                        .any(|(_, ty)| borrowed(types, types.subst(*ty, &args), depth + 1, seen))
+                }
+                _ => false,
+            }
+        }
+        borrowed(self, t, 0, &mut Default::default())
+    }
     pub fn frame(&self, t: Ty) -> bool {
         matches!(t,Ty::Struct(i) if self.coroutines.values().any(|&id|id==i))
     }

@@ -9,7 +9,7 @@ async fn parent() -> i32 {
     let mut sum = 0
     let mut i = 0
     while i < 2 {
-        sum = sum + await(child(20))
+        sum = sum + child(20).await
         i = i + 1
     }
     sum

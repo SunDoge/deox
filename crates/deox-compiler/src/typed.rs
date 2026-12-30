@@ -269,7 +269,7 @@ pub fn check(
         let (body, ty) = c.block_hint(f.body, factory.is_none().then_some(f.ret))?;
         if let Some(spec) = factory {
             c.check_callable(ty, spec, body.end)?;
-            if c.borrowed_closure(ty) {
+            if types.references(ty) {
                 return Err(body.end.error("E0803 return an owned closure"));
             }
             c.locals[0] = ty;
@@ -772,11 +772,12 @@ impl<'a> Checker<'a> {
     ) -> Result<ExprT> {
         let mut out = out;
         let mut n = n;
-        let coroutine_op = !self.types.coroutines.is_empty()
-            && matches!(
-                n.0.as_str(),
-                "await" | "yield_now" | "wait_for_wake" | "result" | "poll"
-            );
+        let coroutine_op = n.0 == "await"
+            || !self.types.coroutines.is_empty()
+                && matches!(
+                    n.0.as_str(),
+                    "yield_now" | "wait_for_wake" | "result" | "poll"
+                );
         if coroutine_op {
             if matches!(n.0.as_str(), "await" | "yield_now" | "wait_for_wake") && !self.asynchronous
             {
@@ -786,14 +787,9 @@ impl<'a> Checker<'a> {
                 if out.len() != 1 {
                     return Err(n.1.error("E0701 expected one task"));
                 }
-                let a = &out[0];
-                if n.0 == "await" && self.types.frame(a.info) && matches!(a.kind, Kind::Call(..)) {
-                    let v = out.pop().unwrap();
-                    out.push(Expr {
-                        span: v.span,
-                        info: Ty::Ref(self.types.intern(v.info), true),
-                        kind: Kind::Builtin(Builtin::Borrow(true), vec![v]),
-                    });
+                let ty = out[0].info;
+                if n.0 == "await" && self.types.frame(ty) {
+                    self.auto_borrow(&mut out[0], Ty::Ref(self.types.intern(ty), true))?;
                 }
                 let Ty::Ref(i, _) = out[0].info else {
                     return Err(n.1.error("E0701 expected task reference"));
@@ -891,7 +887,7 @@ impl<'a> Checker<'a> {
             }
             if !coroutine_op
                 && signature.span.file != n.1.file
-                && (self.types.exports.contains(key) || self.types.externals.contains(key))
+                && (self.types.exports.contains(key) || self.types.imports.contains(key))
                 && !self.types.visibility.qualified.contains(&n.1.start)
             {
                 return Err(n.1.error("E0507 qualify function with its module"));

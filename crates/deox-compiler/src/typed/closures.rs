@@ -96,34 +96,6 @@ impl Checker<'_> {
         }
         Ok(())
     }
-    pub(super) fn borrowed_closure(&self, t: Ty) -> bool {
-        fn borrowed(
-            types: &Types,
-            t: Ty,
-            depth: usize,
-            seen: &mut std::collections::HashSet<Ty>,
-        ) -> bool {
-            if depth > 64 {
-                return true;
-            }
-            match t {
-                Ty::Ref(..) | Ty::Slice(..) => true,
-                Ty::Array(i, _) => borrowed(types, types.elem(i), depth + 1, seen),
-                Ty::Struct(i) | Ty::App(i, _) => {
-                    if !seen.insert(t) {
-                        return false;
-                    }
-                    let args = types.args(t);
-                    types.records[i]
-                        .fields
-                        .iter()
-                        .any(|(_, ty)| borrowed(types, types.subst(*ty, &args), depth + 1, seen))
-                }
-                _ => false,
-            }
-        }
-        borrowed(self.types, t, 0, &mut Default::default())
-    }
     pub(super) fn capture(&self, n: &Name) -> Option<&(ExprT, Capture)> {
         if self.captures.is_empty() || self.lookup(n).is_ok() {
             return None;
@@ -273,7 +245,7 @@ impl Checker<'_> {
         if ret
             .head()
             .is_some_and(|id| self.types.closure(id).is_some())
-            && self.borrowed_closure(ret)
+            && self.types.references(ret)
         {
             return Err(span.error("E0803 return an owned closure"));
         }

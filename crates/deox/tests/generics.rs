@@ -351,3 +351,70 @@ fn argument_impl_traits_are_independently_inferred() {
         "#,
     );
 }
+
+#[test]
+fn postfix_await_chains_and_propagates_errors() {
+    run(
+        "postfix-await",
+        r#"
+import std::core
+struct Value{n:i32}
+impl Value{
+    fn add(&self,n:i32)->i32{self.n+n}
+}
+fn count(c:&mut i32)->i32{*c+=1;*c}
+async fn request(x:i32)->core::Result<Value,i32>{
+    yield_now()
+    yield_now()
+    if x==1 {core::Result::<Value,i32>::Ok(Value(40))}
+    else {core::Result::<Value,i32>::Err(x)}
+}
+async fn read(x:i32)->core::Result<i32,i32>{
+    let n=request(x)
+        .await?
+        .add(1)
+    core::Result::<i32,i32>::Ok(n)
+}
+async fn value()->i32 {yield_now();1}
+async fn test()->i32 {
+    let mut c=0
+    let core::Result::Ok(n)=read(count(&mut c)).await else {return 1}
+    let core::Result::Err(e)=read(count(&mut c)).await else {return 2}
+    assert(c==2 && e==2)
+    let mut a=value()
+    let mut b=value()
+    assert((&mut a).await==1)
+    n+b.await
+}
+fn main()->i32{
+    let mut task=test()
+    let mut pending=0
+    while !poll(&mut task){pending+=1}
+    assert(pending==6)
+    result(&task)
+}"#,
+    );
+}
+
+#[test]
+fn await_is_only_a_postfix_operator() {
+    for (body, hint) in [
+        ("await(f())", "task.await"),
+        ("await f()", "task.await"),
+        ("f().await()", "without arguments"),
+        ("f().await::<i32>()", "without arguments"),
+        ("42.await", "E0701"),
+        ("let a=f();a.await", "mutable receiver"),
+        ("let await=42;await", "task.await"),
+    ] {
+        let src =
+            format!("async fn f()->i32{{1}} async fn top()->i32{{{body}}} fn main()->i32{{42}}");
+        let err = ir(&src).unwrap_err();
+        assert!(err.contains(hint), "{body}: {err}");
+    }
+    assert!(
+        ir("fn main()->i32{42.await}")
+            .unwrap_err()
+            .contains("E0701")
+    );
+}

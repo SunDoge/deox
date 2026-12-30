@@ -114,6 +114,9 @@ pub fn analyze(m: &Mir, types: &Types, borrow: bool) -> Vec<Error> {
         return vec![];
     }
     // As in Move analysis, straight-line MIR needs just one working state.
+    let mut references = vec![None; m.locals.len()];
+    let mut holds_view =
+        |i: usize| *references[i].get_or_insert_with(|| types.references(m.locals[i]));
     let linear = m.linear();
     let mut incoming = if linear {
         vec![]
@@ -204,7 +207,7 @@ pub fn analyze(m: &Mir, types: &Types, borrow: bool) -> Vec<Error> {
                 }
                 _ => (),
             }
-            if !types.references(m.locals[dst.0]) {
+            if !holds_view(dst.0) {
                 origins.clear()
             }
             assign(&mut state, dst.0, origins);
@@ -232,7 +235,7 @@ pub fn analyze(m: &Mir, types: &Types, borrow: bool) -> Vec<Error> {
                         }
                     }
                 }
-                if !types.references(m.locals[dst.0]) {
+                if !holds_view(dst.0) {
                     origins.clear()
                 }
                 assign(&mut state, dst.0, origins);

@@ -2,6 +2,12 @@
 
 运行 `pixi run tokio-check`。示例使用 Tokio 的单线程运行时和 LocalSet，覆盖 Debug 与 Release。只有 [Rust 宿主](../examples/tokio/Cargo.toml) 依赖 Tokio。普通 Deox 调用继续在调用方提供的位置构造子帧，无需 Rust 运行时。
 
+## Deox 等待子任务
+
+异步函数和固有异步方法使用后缀 `.await`。例如 `stream.next().await` 等待下一项，`request().await?` 先等待再传播错误。调用表达式直接构造在父帧内。对已有任务使用 `let mut t = child()` 和 `t.await`，或者 `(&mut t).await`。跨越挂起点时保留同一个任务和参数，恢复时不会重新计算调用表达式。
+
+非泛型的内部异步函数可返回拥有数据的可移动结构体和枚举，例如 `core::Result<mem::String, Error>`。引用、切片、含借用字段的对象和不可移动对象不能作为结果。手动轮询得到 true 后，Copy 结果可通过 `result(&t)` 重复读取。非 Copy 结果由 `.await` 或 `result(&mut t)` 转移一次，之后再次读取或轮询会触发 trap。丢弃已就绪但尚未取值的帧会析构结果。提前读取和轮询重入同样会触发 trap。
+
 ## Rust 等待 Deox
 
 ```deox
@@ -10,7 +16,7 @@ async fn update(ms: u64, count: i64) -> i64 {
     let snapshot = count
     let view = &snapshot
     yield_now()
-    let step = await(wait_input(ms))
+    let step = wait_input(ms).await
     *view + step
 }
 ```
@@ -29,7 +35,7 @@ extern "C" fn timer_after(ms: u64) -> u64;
 
 async fn wait_input(ms: u64) -> i64 {
     let request = task::from_host(timer_after(ms))
-    await(task::join(request))
+    task::join(request).await
 }
 ```
 
