@@ -1,14 +1,15 @@
 """Build a local Deox distribution, archive with Anvix and test after moving it."""
 import hashlib
 import json
+import mmap
 import os
-from pathlib import Path
 import shutil
 import subprocess as sp
 import sys
 import tarfile
 import tempfile
 import tomllib
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -54,11 +55,57 @@ def notices(crates, out):
                 add(pkg["name"], file)
 
 
+def build_env():
+    # file!() and panic locations otherwise include the packager's home
+    # directory, registry and temporary checkout. Preserve caller flags.
+    env = dict(os.environ, DEOX_DIST="1")
+    flags = env.get("CARGO_ENCODED_RUSTFLAGS", "\x1f".join(env.get("RUSTFLAGS", "").split()))
+    paths = [
+        (Path.home(), "/build"),
+        (Path(env.get("CARGO_HOME", Path.home() / ".cargo")), "/cargo"),
+        (Path(sp.check_output(["rustc", "--print", "sysroot"], text=True).strip()), "/rustc"),
+        (ROOT, "/deox"),
+        (TARGET.resolve(), "/target"),
+    ]
+    options = [f"--remap-path-prefix={p}={alias}" for p, alias in paths if p.is_absolute() and p.parent != p]
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [flags, *options]))
+    return env
+
+
+def copy_runtime(src, dest):
+    if src.suffix == ".o":
+        sp.run(["llvm-strip", "--strip-debug", src, "-o", dest], check=True)
+        return
+    # Zig archives record absolute cache paths as member names. Read members
+    # in order with the pinned llvm-ar, never extracting those paths. Number
+    # members since WASI libc contains multiple objects named errno.o.
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        stripped = Path(tmp) / "stripped.a"
+        sp.run(["llvm-strip", "--strip-debug", src, "-o", stripped], check=True)
+        listing = sp.check_output(["llvm-ar", "tv", stripped]).splitlines()
+        data = sp.check_output(["llvm-ar", "p", stripped])
+        members = []
+        start = 0
+        for i, line in enumerate(listing):
+            end = start + int(line.split()[2])
+            if end > len(data) or data[start:start + 8] != b"\0asm\1\0\0\0":
+                sys.exit(f"Invalid WebAssembly archive member {i} in {src.name}")
+            member = f"unit{i}.o"
+            (Path(tmp) / member).write_bytes(data[start:end])
+            members.append(member)
+            start = end
+        if not members or start != len(data):
+            sys.exit(f"Invalid WebAssembly archive {src.name}")
+        sp.run(["llvm-ar", "rcsD", dest, *members], cwd=tmp, check=True)
+        if sp.check_output(["llvm-ar", "p", dest]) != data:
+            sys.exit(f"WebAssembly objects changed while repacking {src.name}")
+
+
 def prepare(stage):
     build = sp.check_output(
         ["cargo", "build", "--locked", "--release", "-p", "deox", "-p", "deox-bindgen",
          "--target-dir", TARGET / "dist-build", "--message-format=json-render-diagnostics"],
-        cwd=ROOT, env=dict(os.environ, DEOX_DIST="1"), text=True)
+        cwd=ROOT, env=build_env(), text=True)
     crates = set()
     workers = None
     for msg in map(json.loads, build.splitlines()):
@@ -76,8 +123,10 @@ def prepare(stage):
                 workers = Path(msg["out_dir"])
     if workers is None:
         sys.exit("Missing distribution workers or WASI runtime. Run pixi run llvm-check.")
-    for name in ("deox-llc", "deox-wasm", *RUNTIME):
+    for name in ("deox-llc", "deox-wasm"):
         shutil.copy(workers / name, stage / name)
+    for name in RUNTIME:
+        copy_runtime(workers / name, stage / name)
     for name in ("BUILD.ts", "README.md"):
         shutil.copy(HERE / name, stage / name)
     for name in ("LICENSE", "CHANGELOG.md"):
@@ -103,6 +152,12 @@ def smoke(archive, tmp):
     prefix = tmp / "deox"
     dx = prefix / "bin/deox"
     gen = dx.with_name("deox-bindgen")
+    for directory in (prefix / "bin", prefix / "libexec/deox"):
+        for file in directory.iterdir():
+            with file.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                for base in (Path.home(), ROOT, TARGET.resolve(), Path(os.environ["CONDA_PREFIX"])):
+                    if base.parent != base and data.find(os.fsencode(base) + b"/") >= 0:
+                        sys.exit(f"Local build path in {file.name}")
     if (prefix / "VERSION").read_text().strip() != VERSION:
         sys.exit("Wrong version in archive")
     for name in ("LICENSE", "CHANGELOG.md"):
@@ -136,11 +191,12 @@ def smoke(archive, tmp):
         "--cache-dir", "cache", "-o", "libmath.a")
     run("build", ROOT / "examples/wasm/web.dx", "--emit", "wasm", "-o", "web.wasm")
     run("build", ROOT / "examples/wasm/wasi.dx", "--target", "wasm32-wasi", "-O2", "-o", "wasi.wasm")
-    sp.run([sys.executable, ROOT / "tests/wasm/wasi.py", tmp / "wasi.wasm"], check=True)
+    run("build", ROOT / "tests/wasm/output.dx", "--target", "wasm32-wasi", "-O2", "-o", "output.wasm")
+    sp.run([sys.executable, ROOT / "tests/wasm/wasi.py", tmp / "wasi.wasm", tmp / "output.wasm"], check=True)
     run("build", ROOT / "examples/pick.dx", "--emit", "obj", "--function-cache",
         "--cache-dir", "cache", "-o", "cached.o", path="/usr/bin:/bin")
     run("build", ROOT / "examples/pick.dx", "-o", "pick", path="/usr/bin:/bin")
-    if sp.run([tmp / "pick"], env={}).returncode != 42:
+    if sp.run([tmp / "pick"], env={}, check=False).returncode != 42:
         sys.exit("Native smoke test failed")
     # Build a separate SDK, then use only the relocated binaries to generate
     # its bindings, check them against the archive, and execute a client.
@@ -157,7 +213,7 @@ def smoke(archive, tmp):
     shutil.copy(example / "client.dx", app / "src/main.dx")
     run("build", app / "src/main.dx", "--link", sdk / "release/libdesk.so",
         "-o", "client", path="/usr/bin:/bin")
-    if sp.run([tmp / "client"], env={}).returncode != 42:
+    if sp.run([tmp / "client"], env={}, check=False).returncode != 42:
         sys.exit("Relocated Rust SDK smoke test failed")
     # Only the binding generation step uses the Clang frontend. Checking
     # and compiling the generated declarations need just the distribution.

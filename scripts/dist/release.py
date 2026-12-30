@@ -1,13 +1,14 @@
 """Prepare a local release from one committed source snapshot."""
+
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess as sp
 import sys
 import tarfile
 import tempfile
+from pathlib import Path
 
 from package import ARCHIVE, HOST, OUT, ROOT, VERSION, check_digest
 
@@ -48,7 +49,7 @@ def build(source):
 
 
 def main():
-    if sp.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT).returncode:
+    if sp.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT, check=False).returncode:
         sys.exit("Commit tracked changes before preparing the release. Only HEAD is packaged.")
     revision = output("git", "rev-parse", "HEAD")
     print(f"Preparing Deox {VERSION} from {revision}", flush=True)
@@ -58,8 +59,11 @@ def main():
         stage = Path(stage)
         source = stage / f"deox-{VERSION}-src.tar.gz"
         prefix = f"deox-{VERSION}"
-        sp.run(["git", "archive", "--format=tar.gz", f"--prefix={prefix}/",
-                "-o", source, revision], cwd=ROOT, check=True)
+        sp.run(
+            ["git", "archive", "--format=tar.gz", f"--prefix={prefix}/", "-o", source, revision],
+            cwd=ROOT,
+            check=True,
+        )
         with tarfile.open(source) as tar:
             tar.extractall(tmp, filter="data")
         binary = stage / ARCHIVE
@@ -71,16 +75,25 @@ def main():
             digests[file.name] = check_digest(file)
 
         manifest = stage / "release.json"
-        manifest.write_text(json.dumps({
-            "version": VERSION, "revision": revision, "host": HOST, "sha256": digests,
-            "tools": {
-                "llvm": output("llvm-config", "--version"),
-                "clang": output("clang", "--version").splitlines()[0],
-                "zig": output("zig", "version"),
-                "rustc": output("rustc", "--version"),
-                "anvix": output("anvix", "--version"),
-            },
-        }, indent=2) + "\n")
+        manifest.write_text(
+            json.dumps(
+                {
+                    "version": VERSION,
+                    "revision": revision,
+                    "host": HOST,
+                    "sha256": digests,
+                    "tools": {
+                        "llvm": output("llvm-config", "--version"),
+                        "clang": output("clang", "--version").splitlines()[0],
+                        "zig": output("zig", "version"),
+                        "rustc": output("rustc", "--version"),
+                        "anvix": output("anvix", "--version"),
+                    },
+                },
+                indent=2,
+            )
+            + "\n"
+        )
         sums = stage / "SHA256SUMS"
         sums.write_text("".join(f"{checksum(p)}  {p.name}\n" for p in sorted(stage.iterdir())))
         sp.run(["sha256sum", "-c", sums.name], cwd=stage, check=True)
