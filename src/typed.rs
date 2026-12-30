@@ -1,6 +1,7 @@
 mod closures;
 mod format;
 mod loops;
+mod sites;
 use crate::{syntax::*, traits::Solver};
 use std::collections::HashMap;
 
@@ -30,6 +31,7 @@ pub enum Site {
 struct Signature {
     span: Span,
     trailing: bool,
+    site: Option<sites::Injection>,
     id: Def,
     params: Vec<Ty>,
     ret: Ty,
@@ -123,7 +125,12 @@ fn validate(types: &Types, i: usize, marks: &mut [u8], depth: usize) -> Result<(
     marks[i] = 2;
     Ok(())
 }
-pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result<Vec<Typed>> {
+pub fn check(
+    mut items: Vec<Function>,
+    types: &Types,
+    solver: &Solver,
+    scopes: &[crate::imports::Scope],
+) -> Result<Vec<Typed>> {
     types.validate_impls(&items)?;
     let mut marks = vec![0; types.records.len()];
     for i in 0..marks.len() {
@@ -152,6 +159,7 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
                 Signature {
                     span: f.name.1,
                     trailing: f.trailing,
+                    site: None,
                     id: Def(i),
                     params: f.params.iter().map(|p| p.1).collect(),
                     ret: f.ret,
@@ -177,13 +185,22 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
         .error("E0108 missing main"));
     }
     let generated = std::cell::RefCell::new(Vec::new());
+    let track = items.iter().any(|f| f.site.is_some());
+    if track {
+        sites::resolve(&items, types, scopes, &mut defs)?;
+    }
     // Resolve opaque result types before checking their users, without
     // changing definition indices referenced by implementations and hooks.
     if !types.callable_returns.is_empty() {
         closures::order_factories(types, &mut items);
     }
     let mut templates = Vec::with_capacity(items.len());
-    for f in items {
+    for mut f in items {
+        if f.site.is_some() {
+            // Hidden in the source signature. From here on this is an
+            // ordinary argument, never part of a specialization key.
+            f.params.push((Name("$site".into(), f.name.1), Ty::U64));
+        }
         if types.deferred.contains(&f.name.1.start) {
             templates.push(Typed {
                 span: f.name.1,
@@ -213,13 +230,16 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
         if generic {
             solver.bodies.set(solver.bodies.get() + 1)
         }
+        let mut c = Checker::new(types, solver, &defs, &f.generics, f.ret);
+        if track {
+            c.calls.caller = crate::site::Identity::definition(&f, types, scopes);
+        }
         let mut sig = Sig {
             name: f.name.0,
             params: f.params.iter().map(|p| p.1).collect(),
             ret: f.ret,
         };
         let hook = sig.name.starts_with("drop.");
-        let mut c = Checker::new(types, solver, &defs, &f.generics, f.ret);
         c.generated = Some(&generated);
         c.asynchronous = types.coroutines.contains_key(&sig.name);
         c.hook = hook;
@@ -336,6 +356,7 @@ fn expect(got: Ty, want: Ty, s: Span, msg: &str) -> Result<()> {
 }
 
 struct Checker<'a> {
+    calls: sites::CallSites,
     generated: Option<&'a std::cell::RefCell<Vec<Typed>>>,
     captures: HashMap<String, (ExprT, Capture)>,
     fields: Vec<(Name, Ty)>,
@@ -403,6 +424,7 @@ impl<'a> Checker<'a> {
         ret: Ty,
     ) -> Self {
         Self {
+            calls: Default::default(),
             generated: None,
             captures: HashMap::new(),
             fields: vec![],
@@ -848,12 +870,12 @@ impl<'a> Checker<'a> {
             let mut constants = vec![];
             let implicit = signature.generics[..count]
                 .iter()
-                .filter(|g| g.name.0.starts_with("$fn"))
+                .filter(|g| g.inferred())
                 .count();
             let mut vars = bindings(count - implicit, explicit, n.1)?;
             if implicit > 0 {
                 for (i, g) in signature.generics[..count].iter().enumerate() {
-                    if g.name.0.starts_with("$fn") {
+                    if g.inferred() {
                         vars.insert(i, None);
                     }
                 }
@@ -946,6 +968,9 @@ impl<'a> Checker<'a> {
                 return Err(n
                     .1
                     .error("E0604 dependent result requires literal comptime argument"));
+            }
+            if let Some(injection) = signature.site {
+                out.push(self.calls.argument(injection, &mut self.sites, n.1));
             }
             (Site::Direct(signature.id, args, constants), ret)
         };
@@ -1359,6 +1384,24 @@ impl<'a> Checker<'a> {
                 return self.call(n, out, explicit, e.span, true, hint);
             }
             Kind::Call(mut n, args, mut explicit) => {
+                if n.0 == "caller_site" && !self.defs.contains_key(&n.0) {
+                    let error = || {
+                        n.1.error(
+                            "E0605 caller_site() requires #[caller_site] on the enclosing function",
+                        )
+                    };
+                    if !args.is_empty() || !explicit.is_empty() {
+                        return Err(error());
+                    }
+                    let (id, _) = self
+                        .lookup(&Name("$site".into(), n.1))
+                        .map_err(|_| error())?;
+                    return Ok(Expr {
+                        span: e.span,
+                        kind: Kind::Read(id),
+                        info: Ty::U64,
+                    });
+                }
                 if n.0.starts_with("$case.") || n.0 == "record.$record" {
                     let id = hint
                         .and_then(Ty::head)
@@ -1895,7 +1938,7 @@ impl Checker<'_> {
                     for ((slot, _), t) in vars
                         .iter_mut()
                         .zip(&s.generics)
-                        .filter(|(_, g)| !g.name.0.starts_with("$fn"))
+                        .filter(|(_, g)| !g.inferred())
                         .zip(explicit)
                     {
                         *slot = Some(*t)

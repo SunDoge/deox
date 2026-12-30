@@ -8,6 +8,7 @@ pub fn deferred(tokens: &[Token<'_>], formats: &crate::format::Forwards) -> Hash
     let mut candidates = HashMap::<_, Vec<_>>::new();
     let mut work = vec!["main", "drop"];
     let mut skip = HashMap::new();
+    let mut implicit = HashMap::new();
     let mut i = 0;
     while i < tokens.len() {
         if tokens[i].text != "fn" || i + 1 >= tokens.len() {
@@ -18,7 +19,7 @@ pub fn deferred(tokens: &[Token<'_>], formats: &crate::format::Forwards) -> Hash
             continue;
         }
         let name = tokens[i + 1].text;
-        let attr = if i > 0 && tokens[i - 1].text == "async" {
+        let attr = if i > 0 && matches!(tokens[i - 1].text, "async" | "comptime") {
             i - 1
         } else {
             i
@@ -43,6 +44,31 @@ pub fn deferred(tokens: &[Token<'_>], formats: &crate::format::Forwards) -> Hash
             continue;
         }
         let start = i;
+        // The site mapper and scope methods are called by the expansion.
+        // Keep them only when the corresponding declaration is reached.
+        let mut j = attr;
+        while j > 0 && tokens[j - 1].text == "]" {
+            let end = j;
+            let mut depth = 1;
+            j -= 1;
+            while j > 0 && depth > 0 {
+                j -= 1;
+                match tokens[j].text {
+                    "[" => depth -= 1,
+                    "]" => depth += 1,
+                    _ => {}
+                }
+            }
+            if j == 0 || tokens[j - 1].text != "#" {
+                break;
+            }
+            j -= 1;
+            let kind = tokens[j + 2].text;
+            if matches!(kind, "component" | "caller_site") {
+                let mapper = (end == j + 7).then(|| tokens[j + 4].text);
+                implicit.insert(start, (kind == "component", mapper));
+            }
+        }
         let mut depth = 1;
         i += 1;
         while depth > 0 && i < tokens.len() {
@@ -91,6 +117,12 @@ pub fn deferred(tokens: &[Token<'_>], formats: &crate::format::Forwards) -> Hash
         if let Some(starts) = candidates.get(name) {
             for start in starts {
                 let end = skip.remove(start).unwrap();
+                if let Some((component, mapper)) = implicit.get(start) {
+                    if *component {
+                        work.extend(["std$component$enter", "std$component$context"]);
+                    }
+                    work.extend(*mapper);
+                }
                 let mut discarded = 0usize;
                 for (index, pair) in tokens[start + 1..end].windows(2).enumerate() {
                     if discarded > 0 {

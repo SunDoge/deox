@@ -53,6 +53,7 @@ impl Forwards {
             return Err(error());
         };
         if types.elem(*i) != Ty::U8
+            || f.site.is_some()
             || !f.generics.is_empty()
             || f.constant
             || !f.attrs.is_empty()

@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub struct Scope {
+    /// Logical import path, independent of load order and the checkout directory.
+    pub module: String,
     pub order: usize,
     pub testing: bool,
     pub standard: bool,
@@ -236,7 +238,13 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
             && !(depth != 0 && prev == "fn")
             && at(i + 1) != ":"
             && let Some(sym) = scope.names.get(t.text)
-            && (!sym.function || prev == "fn" || matches!(at(i + 1), "(" | "::"))
+            && (!sym.function
+                || prev == "fn"
+                || matches!(at(i + 1), "(" | "::")
+                || prev == "("
+                    && out >= 4
+                    && at(out - 4) == "#"
+                    && matches!(at(out - 2), "caller_site" | "component"))
         {
             t.text = &sym.internal;
         }

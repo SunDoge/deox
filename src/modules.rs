@@ -99,7 +99,31 @@ impl Sources {
             roots: vec![],
         };
         sources.add(Path::new(path), src, 0, None)?;
+        sources.qualify_modules();
         Ok(sources)
+    }
+    // A dependency may be reached through several parents. Pick the shortest
+    // logical path (then lexical order), independent of DFS/import order.
+    fn qualify_modules(&mut self) {
+        if self.roots.is_empty() {
+            return;
+        }
+        let mut names = vec![String::new(); self.roots.len()];
+        names[0] = "app".into();
+        let mut queue = std::collections::VecDeque::from([0]);
+        while let Some(parent) = queue.pop_front() {
+            for (alias, &child) in &self.roots[parent].resolved {
+                if names[child].is_empty() {
+                    names[child] = format!("{}/{alias}", names[parent]);
+                    queue.push_back(child);
+                }
+            }
+        }
+        for (scope, &owner) in self.scopes.iter_mut().zip(&self.packages).skip(1) {
+            if let Some(name) = names.get(owner) {
+                scope.module = format!("{name}:{}", scope.module);
+            }
+        }
     }
     /// Hash precisely the snapshot seen by parsing and orphan checking,
     /// including file boundaries and package ownership and alias bindings.
@@ -117,6 +141,8 @@ impl Sources {
             h.update(path.as_bytes());
         }
         for scope in &self.scopes {
+            h.update(&scope.module.len().to_le_bytes());
+            h.update(scope.module.as_bytes());
             let mut aliases = scope.aliases.iter().collect::<Vec<_>>();
             aliases.sort_unstable();
             h.update(&aliases.len().to_le_bytes());
@@ -238,6 +264,17 @@ impl Sources {
                 self.scopes[id].aliases.insert(import.alias, child);
             }
         }
+        self.scopes[id].module = if let Some(name) = standard {
+            format!("std.{name}")
+        } else if id == 0 {
+            "app".into()
+        } else {
+            let owner = &self.roots[package];
+            let relative = path
+                .strip_prefix(&owner.root)
+                .expect("validated package path");
+            relative.to_string_lossy().replace('\\', "/")
+        };
         self.scopes[id].order = self.completed;
         self.completed += 1;
         self.active.pop();
@@ -293,19 +330,24 @@ impl Sources {
         }
         let owner = if name == "app" {
             package
+        } else if let Some(&child) = self.roots[package].resolved.get(name) {
+            child
         } else {
             let dir = self.roots[package]
                 .deps
                 .get(name)
                 .ok_or_else(|| format!("E0508 unknown dependency {name}"))?;
             let dep = crate::package::Package::load(dir)?;
-            self.roots
+            let child = self
+                .roots
                 .iter()
                 .position(|p| p.root == dep.root)
                 .unwrap_or_else(|| {
                     self.roots.push(dep);
                     self.roots.len() - 1
-                })
+                });
+            self.roots[package].resolved.insert(name.clone(), child);
+            child
         };
         let root = &self.roots[owner].root;
         let mut path = root.clone();

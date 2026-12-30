@@ -304,6 +304,7 @@ impl Types {
 }
 pub struct Function {
     pub trailing: bool,
+    pub site: Option<SiteAttr>,
     pub attrs: Vec<Expr<Name, Name, Height>>,
     pub constant: bool,
     pub generics: Generics,
@@ -311,6 +312,11 @@ pub struct Function {
     pub params: Vec<(Name, Ty)>,
     pub ret: Ty,
     pub body: Block<Name, Name, Height>,
+}
+
+pub struct SiteAttr {
+    pub component: bool,
+    pub mapper: Option<Name>,
 }
 
 #[derive(Debug, Clone)]
@@ -492,6 +498,11 @@ pub struct Generic {
     pub position: Option<usize>,
 }
 pub type Generics = Vec<Generic>;
+impl Generic {
+    pub fn inferred(&self) -> bool {
+        self.name.0.starts_with("$impl")
+    }
+}
 #[derive(Debug)]
 pub struct Trait {
     pub span: Span,

@@ -213,6 +213,7 @@ pub fn parse(
             p.types.externals.insert(name.0.clone());
             functions.push(Function {
                 trailing: false,
+                site: None,
                 constant: false,
                 attrs: vec![],
                 name,
@@ -467,6 +468,7 @@ pub fn parse(
     }
     async_bodies.retain(|&i| !types.deferred.contains(&functions[i].name.1.start));
     crate::coroutine::expand(&mut types, &mut functions, async_bodies)?;
+    crate::site::expand_components(&types, &mut functions)?;
     for ((name, head), imp) in &types.implementations {
         if let Ty::Struct(id) = *head
             && matches!(name.as_str(), "Copy" | "Drop")
@@ -591,12 +593,7 @@ impl<'a> Parser<'a> {
                         self.pos += 1;
                     }
                 } else if bounds && self.eat(":") {
-                    loop {
-                        constraints.push(self.name()?);
-                        if !self.eat("+") {
-                            break;
-                        }
-                    }
+                    constraints = self.bounds()?;
                 }
                 self.generics.push(Generic {
                     name: n,
@@ -611,6 +608,13 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(())
+    }
+    fn bounds(&mut self) -> Result<Vec<Name>> {
+        let mut bounds = vec![self.name()?];
+        while self.eat("+") {
+            bounds.push(self.name()?);
+        }
+        Ok(bounds)
     }
     fn argument(&mut self, d: usize) -> Result<Ty> {
         let t = self.cur();
@@ -855,14 +859,21 @@ impl<'a> Parser<'a> {
                 if p.generics.iter().any(|g| g.position.is_some()) {
                     return Err(n
                         .1
-                        .error("E0803 put closure parameters before comptime values"));
+                        .error("E0803 put impl parameters before comptime values"));
                 }
-                let spec = p.callable()?;
-                p.types.callable_params.insert(n.1.start, spec);
+                // Each argument-position impl Trait introduces a fresh,
+                // inferred type parameter. Closures also carry a signature.
+                let bounds = if p.at("Fn") || p.at("FnMut") {
+                    let spec = p.callable()?;
+                    p.types.callable_params.insert(n.1.start, spec);
+                    vec![]
+                } else {
+                    p.bounds()?
+                };
                 let ty = Ty::Param(p.generics.len());
                 p.generics.push(Generic {
-                    name: Name(format!("$fn{}", n.1.start), n.1),
-                    bounds: vec![],
+                    name: Name(format!("$impl{}", n.1.start), n.1),
+                    bounds,
                     value: None,
                     position: None,
                 });
@@ -898,8 +909,28 @@ impl<'a> Parser<'a> {
         let mut attrs = vec![];
         let mut saved = vec![];
         let mut trailing = false;
+        let mut site = None;
         while self.eat("#") {
             self.need("[")?;
+            if matches!(self.cur().text, "caller_site" | "component")
+                && matches!(self.tokens[self.pos + 1].text, "]" | "(")
+            {
+                if site.is_some() {
+                    return Err(self.cur().span.error("E0605 duplicate call site attribute"));
+                }
+                let component = self.at("component");
+                self.pos += 1;
+                let mapper = if self.eat("(") {
+                    let name = self.name()?;
+                    self.need(")")?;
+                    Some(name)
+                } else {
+                    None
+                };
+                self.need("]")?;
+                site = Some(SiteAttr { component, mapper });
+                continue;
+            }
             if self.at("trailing") && self.tokens[self.pos + 1].text == "]" {
                 if trailing {
                     return Err(self.cur().span.error("E0801 duplicate #[trailing]"));
@@ -941,6 +972,11 @@ impl<'a> Parser<'a> {
             inherent,
             owner.is_none().then_some(name.1),
         )?;
+        if site.is_some() && (hook || owner.is_some() && !inherent || name.0 == "main") {
+            return Err(name
+                .1
+                .error("E0605 call site requires a function or inherent method"));
+        }
         if trailing
             && !params.last().is_some_and(|(n, _)| {
                 self.types.callable_params.contains_key(&n.1.start)
@@ -1005,6 +1041,7 @@ impl<'a> Parser<'a> {
         }
         Ok(Function {
             trailing,
+            site,
             attrs,
             constant,
             generics: self.generics.clone(),

@@ -5,7 +5,11 @@
 - SOLVE-01 参数目标只查当前函数 bounds。具体目标按 Trait 和外层类型索引，递归只访问严格更小的直接实参。缓存成功和失败，版本随实现表生命周期失效。保留访问标记、深度限制和失败链。缺少 Image 实现时报告 Vec<Option<Image>> 到 Image 的完整链。
 - MONO-01 按定义号和全部类型实参生成实例，方法槽在实例化时绑定。递归同实例可复用，持续扩张和过多实例拒绝。实参仍从左到右求值一次，临时值、返回和退出按具体类型执行 M2 规则。--timings 独立统计约束查询、命中、泛型体检查、实例和 IR 字节。
 
-测试见 tests/generics.rs。
+## 参数位置的 impl Trait
+
+普通函数和固有方法可以把约束直接写在参数上，例如 `fn draw(id: impl WidgetKey, value: impl Copy + Move)`。每个 `impl` 都引入独立的匿名类型参数，调用端从实参推导，编译器沿用命名泛型的约束检查和静态分发。显式 `::<...>` 只填写命名参数。若两个参数必须同型，使用 `fn pair<T: WidgetKey>(a: T, b: T)`。闭包仍用 `impl Fn(...)` 或 `impl FnMut(...)`，普通 trait 的返回位置暂未开放。
+
+测试见 [generics.rs](../tests/generics.rs)。
 
 ## 数值约束
 

@@ -24,6 +24,7 @@ mod optimize;
 mod package;
 mod parse;
 mod persist;
+mod site;
 pub mod syntax;
 pub mod target;
 mod testing;
@@ -254,7 +255,8 @@ fn compile_module(
         return Err("E0504 library requires #[export] fn and no main".into());
     }
     let solver = traits::Solver::default();
-    let templates = typed::check(ast.functions, &types, &solver).map_err(report)?;
+    let templates =
+        typed::check(ast.functions, &types, &solver, &sources.scopes).map_err(report)?;
     for t in templates.iter().filter(|f| f.generic) {
         *types.env.borrow_mut() = t.env.clone();
         let mir = lower::lower(t.instantiate(), &types);

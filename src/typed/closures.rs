@@ -237,6 +237,9 @@ impl Checker<'_> {
             result.unwrap_or(Ty::Never),
         );
         inner.generated = self.generated;
+        // A closure belongs to its lexical function, even if other modules
+        // or closures have shifted its compiler-generated definition index.
+        inner.calls = std::mem::take(&mut self.calls);
         inner.in_lambda = result.is_none();
         let base = inner.bind(Name("$env".into(), span), false, receiver)?;
         for ((n, mode), (i, v)) in c.captures.iter().zip(&fields) {
@@ -261,6 +264,7 @@ impl Checker<'_> {
             inner.bind(n, false, t)?;
         }
         let (body, actual) = inner.block_hint(body, result)?;
+        self.calls = inner.calls;
         let ret = result.unwrap_or(actual);
         if ret == Ty::Never {
             return Err(span.error("E0803 annotate closure result"));

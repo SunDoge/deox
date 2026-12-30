@@ -1,11 +1,12 @@
 //! A package owns a source tree and a set of direct local dependencies.
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
 };
 
 pub struct Package {
+    pub resolved: BTreeMap<String, usize>,
     pub root: PathBuf,
     pub deps: HashMap<String, PathBuf>,
 }
@@ -19,6 +20,7 @@ impl Package {
             Self::load(root)
         } else {
             Ok(Self {
+                resolved: BTreeMap::new(),
                 root: dir.to_owned(),
                 deps: HashMap::new(),
             })
@@ -53,6 +55,7 @@ impl Package {
             dir.to_owned()
         };
         Ok(Self {
+            resolved: BTreeMap::new(),
             root: root.canonicalize().map_err(|e| fail(e.to_string()))?,
             deps,
         })

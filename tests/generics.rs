@@ -331,3 +331,21 @@ fn numeric_bounds_share_specialization_and_ctfe() {
         assert!(compile(&s).unwrap_err().contains("E0109"));
     }
 }
+
+#[test]
+fn argument_impl_traits_are_independently_inferred() {
+    run(
+        "anonymous",
+        r#"
+        trait Key {fn value(&self)->i32}
+        impl Key for i32 {fn value(&self)->i32 {*self}}
+        struct Record {n:i32}
+        impl Key for Record {fn value(&self)->i32 {self.n}}
+        fn sum<T: Key>(a:T, b:impl Key+Copy, c:impl Key)->i32 {
+            let copied=b
+            a.value()+b.value()+copied.value()+c.value()
+        }
+        fn main()->i32 {sum::<i32>(12,10,Record(10))}
+        "#,
+    );
+}
