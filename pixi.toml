@@ -26,3 +26,4 @@ memory-check = { cmd = "bash scripts/memory-check.sh", depends-on = ["build"] }
 cross-check = { cmd = "bash scripts/cross-check.sh", depends-on = ["build"] }
 wasm-check = { cmd = "bash scripts/wasm-check.sh", depends-on = ["build"] }
 wasm-bench = "cargo build --release && python scripts/wasm-bench.py"
+ffi-lto-check = { cmd = "bash scripts/ffi-lto-check.sh", depends-on = ["build"] }
