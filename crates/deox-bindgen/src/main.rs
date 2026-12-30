@@ -41,7 +41,7 @@ enum Error {
 
 /// Generate a local Deox package from a Rust SDK or selected C declarations
 #[derive(Cli)]
-#[usage(bin = "deox-bindgen", arg_required_else_help)]
+#[usage(bin = "deox-bindgen", version, arg_required_else_help)]
 struct Args {
     /// Path to a cdylib, staticlib, object or (with --header) C header
     input: PathBuf,

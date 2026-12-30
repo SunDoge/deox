@@ -3,7 +3,7 @@ use usage_rs::{Args, Cli, Subcommands};
 
 /// Compile Deox programs and libraries
 #[derive(Cli)]
-#[usage(bin = "deox", arg_required_else_help)]
+#[usage(bin = "deox", version, arg_required_else_help)]
 pub struct Cli {
     #[usage(subcommand)]
     pub command: Command,
