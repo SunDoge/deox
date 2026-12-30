@@ -78,6 +78,13 @@ for (const opt of ['0', '2', 's', 'z']) {
     assert.equal(api.fraction(1,Number.MIN_VALUE),0);
     assert.equal(api.wide(max),max);
     assert.equal(api.offset(0xffff_fffe),0xffff_ffff);
+    const words = new Uint16Array([65535]);
+    assert.equal(api.widths(-128, -32768, words, 2147483647), -2147483648);
+    assert.equal(words[0], 32639);
+    assert.throws(()=>api.widths(128, 0, words, 0),RangeError);
+    assert.throws(()=>api.widths(0, -32769, words, 0),RangeError);
+    assert.throws(()=>api.widths(0, 0, [65536], 0),RangeError);
+    assert.throws(()=>api.widths(0, 0, words, 2147483648),RangeError);
     assert.equal(api.narrow(0xffff_ffffn),0xffff_ffff);
     assert.equal(api.shift(31),0x8000_0000);
     assert.throws(()=>api.offset(-1),RangeError);

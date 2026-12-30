@@ -112,6 +112,10 @@ fn ident(name: &str) -> String {
 fn rust(types: &Types, t: Ty) -> String {
     match t {
         Ty::U8 => "u8".into(),
+        Ty::I8 => "i8".into(),
+        Ty::I16 => "i16".into(),
+        Ty::U16 => "u16".into(),
+        Ty::Isize => "isize".into(),
         Ty::U64 => "u64".into(),
         Ty::I64 => "i64".into(),
         Ty::U32 => "u32".into(),

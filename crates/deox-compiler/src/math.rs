@@ -69,12 +69,18 @@ impl Math {
         }
     }
 
-    pub(crate) fn eval(self, x: Value) -> Option<Value> {
+    pub(crate) fn eval(self, x: Value, layout: crate::target::TargetLayout) -> Option<Value> {
         use Math::*;
         use Value::*;
         match self {
             Abs => {
                 return Some(match x {
+                    I8(v) => I8(v.wrapping_abs()),
+                    I16(v) => I16(v.wrapping_abs()),
+                    Isize(v) if layout.pointer_bytes == 4 => {
+                        Isize((v as i32).wrapping_abs() as i64)
+                    }
+                    Isize(v) => Isize(v.wrapping_abs()),
                     Int(v) => Int(v.wrapping_abs()),
                     I64(v) => I64(v.wrapping_abs()),
                     F32(v) => F32(v & !(1 << 31)),

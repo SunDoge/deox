@@ -34,10 +34,7 @@ fn simple(ty: &Type, owner: Option<&str>) -> Result<String> {
         let n = name(id)?;
         if !matches!(
             n.as_str(),
-            "i8" | "i16"
-                | "u16"
-                | "isize"
-                | "i128"
+            "i128"
                 | "u128"
                 | "char"
                 | "str"

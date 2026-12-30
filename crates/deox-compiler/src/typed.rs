@@ -1219,7 +1219,7 @@ impl<'a> Checker<'a> {
                 (Kind::Builtin(op, vec![]), hint.unwrap())
             }
             Kind::Lit(Value::Int(n)) if n >= 0 && hint.is_some_and(Ty::numeric) => {
-                return integer(n as u64, hint, e.span);
+                return integer(n as u64, hint, e.span, self.types.layout());
             }
             Kind::Lit(v) => (Kind::Lit(v), v.ty()),
             Kind::Builtin(Builtin::Closure(id), mut args) => {
@@ -1238,19 +1238,24 @@ impl<'a> Checker<'a> {
             }
             Kind::Builtin(Builtin::Negate, mut args) => {
                 // The positive magnitude of MIN cannot be typed on its own.
-                if let Kind::Builtin(Builtin::Number(n, suffix), _) = args[0].kind {
-                    let min = match (n, suffix.or(hint)) {
-                        (2147483648, None | Some(Ty::I32)) => Some(Value::Int(i32::MIN)),
-                        (9223372036854775808, Some(Ty::I64)) => Some(Value::I64(i64::MIN)),
-                        _ => None,
-                    };
-                    if let Some(v) = min {
-                        return Ok(Expr {
-                            kind: Kind::Lit(v),
-                            info: v.ty(),
-                            span: e.span,
-                        });
-                    }
+                let magnitude = match args[0].kind {
+                    Kind::Builtin(Builtin::Number(n, suffix), _) => Some((n, suffix.or(hint))),
+                    Kind::Lit(Value::Int(n)) if n >= 0 => Some((n as u64, hint)),
+                    _ => None,
+                };
+                if let Some((n, ty)) = magnitude
+                    && let ty = ty.unwrap_or(Ty::I32)
+                    && ty.signed()
+                    && -(n as i128) == ty.limits(self.types.layout()).0
+                {
+                    let v = Value::I64((-(n as i128)) as i64)
+                        .cast(ty, self.types.layout())
+                        .unwrap();
+                    return Ok(Expr {
+                        kind: Kind::Lit(v),
+                        info: ty,
+                        span: e.span,
+                    });
                 }
                 let x = self.expected(
                     args.remove(0),
@@ -1265,7 +1270,7 @@ impl<'a> Checker<'a> {
                         (Kind::Builtin(Builtin::Negate, vec![x]), ty)
                     }
                 } else if ty.integer() {
-                    let zero = integer(0, Some(ty), e.span)?;
+                    let zero = integer(0, Some(ty), e.span, self.types.layout())?;
                     (Kind::Binary(Op::Sub, Box::new(zero), Box::new(x)), ty)
                 } else {
                     return Err(e.span.error("E0109 expected number"));
@@ -1275,7 +1280,7 @@ impl<'a> Checker<'a> {
                 if suffix.or(hint) == Some(Ty::Usize) && v > self.types.layout().usize_max {
                     return Err(e.span.error("E0003 usize literal out of range"));
                 }
-                return integer(v, suffix.or(hint), e.span);
+                return integer(v, suffix.or(hint), e.span, self.types.layout());
             }
             Kind::Builtin(Builtin::Format(sink), args) => return self.format(sink, args, e.span),
             Kind::Builtin(Builtin::For(inclusive), args) => {
@@ -1290,6 +1295,10 @@ impl<'a> Checker<'a> {
                 let x = self.expected(args.remove(0), false, hint)?;
                 let t = x.info;
                 let mask = match t {
+                    Ty::I8 => Value::I8(-1),
+                    Ty::I16 => Value::I16(-1),
+                    Ty::Isize => Value::Isize(-1),
+                    Ty::U16 => Value::U16(u16::MAX),
                     Ty::I32 => Value::Int(-1),
                     Ty::I64 => Value::I64(-1),
                     Ty::U32 => Value::U32(u32::MAX),
@@ -1850,18 +1859,16 @@ fn inference_priority(e: &Expr<Name, Name, Height>) -> u8 {
     }
 }
 
-fn integer(x: u64, hint: Option<Ty>, span: Span) -> Result<ExprT> {
-    let err = || span.error("E0003 integer literal out of range");
-    let v = match hint {
-        Some(Ty::U8) => Value::Byte(x.try_into().map_err(|_| err())?),
-        Some(Ty::Usize) => Value::Usize(x),
-        Some(Ty::U64) => Value::Wide(x),
-        Some(Ty::I64) => Value::I64(x.try_into().map_err(|_| err())?),
-        Some(Ty::U32) => Value::U32(x.try_into().map_err(|_| err())?),
-        Some(Ty::F32) => Value::F32((x as f32).to_bits()),
-        Some(Ty::F64) => Value::F64((x as f64).to_bits()),
-        _ => Value::Int(x.try_into().map_err(|_| err())?),
-    };
+fn integer(
+    x: u64,
+    hint: Option<Ty>,
+    span: Span,
+    layout: crate::target::TargetLayout,
+) -> Result<ExprT> {
+    let ty = hint.filter(|t| t.numeric()).unwrap_or(Ty::I32);
+    let v = Value::Wide(x)
+        .cast(ty, layout)
+        .ok_or_else(|| span.error("E0003 integer literal out of range"))?;
     Ok(Expr {
         kind: Kind::Lit(v),
         info: v.ty(),

@@ -24,6 +24,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Hash, Eq)]
 pub enum Ty {
+    I8,
+    I16,
+    U16,
+    Isize,
     I32,
     I64,
     U32,
@@ -67,6 +71,10 @@ pub enum Op {
 #[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub enum Value {
     Unit,
+    I8(i8),
+    I16(i16),
+    U16(u16),
+    Isize(i64),
     Int(i32),
     I64(i64),
     U32(u32),
@@ -144,6 +152,19 @@ impl Value {
             }};
         }
         match (self, rhs) {
+            (Self::I8(a), Self::I8(b)) => compute!(a, b, i8, I8, false),
+            (Self::I16(a), Self::I16(b)) => compute!(a, b, i16, I16, false),
+            (Self::U16(a), Self::U16(b)) => compute!(a, b, u16, U16, false),
+            (Self::Isize(a), Self::Isize(b)) if layout.pointer_bytes == 4 => {
+                compute!(
+                    i32::try_from(a).ok()?,
+                    i32::try_from(b).ok()?,
+                    i32,
+                    Isize,
+                    false
+                )
+            }
+            (Self::Isize(a), Self::Isize(b)) => compute!(a, b, i64, Isize, false),
             (Self::Int(a), Self::Int(b)) => compute!(a, b, i32, Int, false),
             (Self::I64(a), Self::I64(b)) => compute!(a, b, i64, I64, false),
             (Self::U32(a), Self::U32(b)) => compute!(a, b, u32, U32, false),
@@ -163,6 +184,10 @@ impl Value {
     pub fn ty(self) -> Ty {
         match self {
             Self::Unit => Ty::Unit,
+            Self::I8(_) => Ty::I8,
+            Self::I16(_) => Ty::I16,
+            Self::U16(_) => Ty::U16,
+            Self::Isize(_) => Ty::Isize,
             Self::Int(_) => Ty::I32,
             Self::I64(_) => Ty::I64,
             Self::U32(_) => Ty::U32,

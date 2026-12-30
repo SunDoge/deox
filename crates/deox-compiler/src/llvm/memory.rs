@@ -279,6 +279,10 @@ impl Writer<'_> {
             arg,
             Operand::Const(
                 Value::Int(0)
+                    | Value::I8(0)
+                    | Value::I16(0)
+                    | Value::U16(0)
+                    | Value::Isize(0)
                     | Value::U32(0)
                     | Value::I64(0)
                     | Value::Byte(0)

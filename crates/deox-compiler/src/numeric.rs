@@ -8,6 +8,10 @@ impl Ty {
     pub(crate) fn number_type(name: &str) -> Option<Self> {
         Some(match name {
             "u8" => Self::U8,
+            "i8" => Self::I8,
+            "i16" => Self::I16,
+            "u16" => Self::U16,
+            "isize" => Self::Isize,
             "i32" => Self::I32,
             "u32" => Self::U32,
             "i64" => Self::I64,
@@ -21,14 +25,26 @@ impl Ty {
     pub(crate) fn integer(self) -> bool {
         matches!(
             self,
-            Self::U8 | Self::I32 | Self::U32 | Self::I64 | Self::U64 | Self::Usize
+            Self::U8
+                | Self::I8
+                | Self::U16
+                | Self::I16
+                | Self::I32
+                | Self::U32
+                | Self::I64
+                | Self::U64
+                | Self::Usize
+                | Self::Isize
         )
     }
     pub(crate) fn float(self) -> bool {
         matches!(self, Self::F32 | Self::F64)
     }
     pub(crate) fn signed(self) -> bool {
-        matches!(self, Self::I32 | Self::I64)
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::Isize
+        )
     }
     pub(crate) fn supports(self, op: Op) -> bool {
         self.integer()
@@ -36,10 +52,11 @@ impl Ty {
     }
     pub(crate) fn bits(self, layout: TargetLayout) -> usize {
         match self {
-            Self::U8 => 8,
+            Self::U8 | Self::I8 => 8,
+            Self::U16 | Self::I16 => 16,
             Self::I32 | Self::U32 | Self::F32 => 32,
             Self::I64 | Self::U64 | Self::F64 => 64,
-            Self::Usize => layout.pointer_bytes * 8,
+            Self::Usize | Self::Isize => layout.pointer_bytes * 8,
             _ => unreachable!("expected a number"),
         }
     }
@@ -107,7 +124,10 @@ impl Value {
         // saturating float cast can turn NaN into a valid integer zero.
         let n = match self {
             Self::Int(x) => convert!(x),
-            Self::I64(x) => convert!(x),
+            Self::I8(x) => convert!(x),
+            Self::I16(x) => convert!(x),
+            Self::U16(x) => convert!(x),
+            Self::I64(x) | Self::Isize(x) => convert!(x),
             Self::Byte(x) => convert!(x),
             Self::U32(x) => convert!(x),
             Self::Wide(x) | Self::Usize(x) => convert!(x),
@@ -135,6 +155,10 @@ impl Value {
             return None;
         }
         Some(match to {
+            Ty::I8 => Self::I8(n as i8),
+            Ty::I16 => Self::I16(n as i16),
+            Ty::U16 => Self::U16(n as u16),
+            Ty::Isize => Self::Isize(n as i64),
             Ty::I32 => Self::Int(n as i32),
             Ty::I64 => Self::I64(n as i64),
             Ty::U32 => Self::U32(n as u32),

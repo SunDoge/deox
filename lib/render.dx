@@ -159,7 +159,7 @@ fn number<T:Number>(buf:&mut [u8;384], x:T, radix:u64, upper:bool, places:i32) -
     comptime if same_type::<T,f32>() || same_type::<T,f64>() {
         decimal(buf, f64(x), places, same_type::<T,f32>())
     } else {
-        comptime if same_type::<T,i32>() || same_type::<T,i64>() {
+        comptime if same_type::<T,i8>() || same_type::<T,i16>() || same_type::<T,i32>() || same_type::<T,i64>() || same_type::<T,isize>() {
             signed(buf, i64(x), radix, upper)
         } else {
             integer(buf, u64(x), radix, upper)

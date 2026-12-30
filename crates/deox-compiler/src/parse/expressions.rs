@@ -22,7 +22,7 @@ pub(super) fn decimal(tok: Token) -> Result<Option<Kind<Name, Name, Height>>> {
         (raw, Some(Ty::F32))
     } else if let Some(raw) = text.strip_suffix("f64") {
         (raw, Some(Ty::F64))
-    } else if !text.ends_with("usize") && text.contains(['.', 'e', 'E']) {
+    } else if !text.ends_with("size") && text.contains(['.', 'e', 'E']) {
         (text, None)
     } else {
         return Ok(None);
@@ -51,6 +51,10 @@ pub(super) fn number(tok: Token) -> Result<(u64, Option<Ty>)> {
     let mut ty = None;
     for (suffix, t) in [
         ("usize", Ty::Usize),
+        ("isize", Ty::Isize),
+        ("i8", Ty::I8),
+        ("u16", Ty::U16),
+        ("i16", Ty::I16),
         ("i32", Ty::I32),
         ("i64", Ty::I64),
         ("u32", Ty::U32),

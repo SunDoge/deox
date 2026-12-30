@@ -38,11 +38,12 @@ impl Ty {
     }
     fn ir(self, types: &Types) -> String {
         match self {
-            Ty::Usize => types.layout().word.into(),
+            Ty::Usize | Ty::Isize => types.layout().word.into(),
             Ty::U64 | Ty::I64 => "i64".into(),
             Ty::F32 => "float".into(),
             Ty::F64 => "double".into(),
-            Ty::U8 => "i8".into(),
+            Ty::U8 | Ty::I8 => "i8".into(),
+            Ty::U16 | Ty::I16 => "i16".into(),
             Ty::Ref(..) => "ptr".into(),
             Ty::Slice(..) => format!("{{ptr, {}}}", types.layout().word),
             Ty::Array(i, n) => format!("[{} x {}]", n.get(), types.elem(i).ir(types)),
@@ -97,6 +98,10 @@ impl Writer<'_> {
         match op {
             Operand::Const(Value::Bool(v)) => ("i1".into(), v.to_string()),
             Operand::Const(Value::Usize(v)) => (self.types.layout().word.into(), v.to_string()),
+            Operand::Const(Value::Isize(v)) => (self.types.layout().word.into(), v.to_string()),
+            Operand::Const(Value::I8(v)) => ("i8".into(), v.to_string()),
+            Operand::Const(Value::I16(v)) => ("i16".into(), v.to_string()),
+            Operand::Const(Value::U16(v)) => ("i16".into(), v.to_string()),
             Operand::Const(Value::Byte(v)) => ("i8".into(), v.to_string()),
             Operand::Const(Value::Wide(v)) => ("i64".into(), v.to_string()),
             Operand::Const(Value::Int(v)) => ("i32".into(), v.to_string()),

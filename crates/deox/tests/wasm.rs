@@ -28,6 +28,26 @@ fn usize_limits_follow_target_from_parsing_through_ctfe() {
 }
 
 #[test]
+fn isize_checks_signed_target_limits() {
+    let timer = &mut Timer::new(false);
+    for value in [
+        "2147483648isize",
+        "-2147483649isize",
+        "comptime { 1isize << 32 }",
+    ] {
+        let src = format!("fn main() -> i32 {{ let x: isize = {value}; 42 }}");
+        Sources::load("test.dx", &src)
+            .unwrap()
+            .check(timer, false, false)
+            .unwrap();
+        let msg = wasm(&src, "wasm32-wasip1")
+            .check(timer, false, false)
+            .unwrap_err();
+        assert!(msg.contains("E0003") || msg.contains("E0601"), "{msg}");
+    }
+}
+
+#[test]
 fn wasm_abi_distinguishes_usize_and_u64() {
     let ir = wasm(
         include_str!("../../../tests/wasm/bridge.dx"),

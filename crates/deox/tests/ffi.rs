@@ -24,6 +24,53 @@ fn run(root: &Path, bin: &str, args: &[&str], expected: i32) {
     );
 }
 #[test]
+fn narrow_integers_and_signed_counts_match_c() {
+    let root = temp("integers");
+    fs::write(
+        root.join("echo.c"),
+        r#"
+        #include <stddef.h>
+        short echo(signed char a, short b, unsigned short c, ptrdiff_t d) {
+            return a == -128 && b == -32768 && c == 65535 && d == -1 ? -42 : 0;
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.dx"),
+        r#"
+        import std::math
+        import std::io
+        extern "C" fn echo(a:i8, b:i16, c:u16, d:isize) -> i16;
+        fn main()->i32 {
+            let a:i8=-128
+            let b:i16=-32768
+            let c=comptime { ~0u16 }
+            let d:isize=-1
+            assert(math::abs(b)==b && c+1==0)
+            assert((127i8+1)==a && (32767i16+1)==b)
+            io::println("{} {} {} {}",a,b,c,d)
+            -i32(echo(a,b,c,d))
+        }
+    "#,
+    )
+    .unwrap();
+    run(&root, "clang", &["-c", "echo.c"], 0);
+    for opt in ["-O0", "-O2"] {
+        run(
+            &root,
+            DX,
+            &["build", "main.dx", opt, "--link", "echo.o", "-o", "app"],
+            0,
+        );
+        let out = Command::new(root.join("app")).output().unwrap();
+        assert_eq!(out.status.code(), Some(42));
+        assert_eq!(out.stdout, b"-128 -32768 65535 -1\n");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rust_calls_deox_and_deox_calls_back() {
     let root = temp("host");
     fs::write(

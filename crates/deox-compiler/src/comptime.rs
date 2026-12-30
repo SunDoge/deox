@@ -136,10 +136,11 @@ impl Eval<'_> {
                 .ok_or_else(overflow)
         };
         let result = match t {
-            Ty::Unit | Ty::Bool | Ty::U8 => (1, 1),
+            Ty::Unit | Ty::Bool | Ty::U8 | Ty::I8 => (1, 1),
+            Ty::I16 | Ty::U16 => (2, 2),
             Ty::I32 | Ty::U32 | Ty::F32 => (4, 4),
             Ty::U64 | Ty::I64 | Ty::F64 => (8, 8),
-            Ty::Ref(..) | Ty::Usize | Ty::Slice(..) => {
+            Ty::Ref(..) | Ty::Usize | Ty::Isize | Ty::Slice(..) => {
                 let layout = self.types.layout();
                 let words = if matches!(t, Ty::Slice(..)) { 2 } else { 1 };
                 (words * layout.pointer_bytes, layout.pointer_align)
@@ -380,9 +381,9 @@ impl Eval<'_> {
                     _ => Err(e.span.error("E0003 float literal out of range").into()),
                 }
             }
-            Kind::Builtin(Builtin::Math(op), args) => {
-                op.eval(self.expr(&args[0], frame)?).ok_or_else(unsupported)
-            }
+            Kind::Builtin(Builtin::Math(op), args) => op
+                .eval(self.expr(&args[0], frame)?, self.types.layout())
+                .ok_or_else(unsupported),
             Kind::Builtin(Builtin::Negate, args) => {
                 self.expr(&args[0], frame)?.negate().ok_or_else(unsupported)
             }

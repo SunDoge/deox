@@ -17,7 +17,7 @@ fn compute(types: &Types, r: &Rvalue, locals: &[Option<Value>]) -> Option<Value>
         Rvalue::Add(a, b) => (Op::Add, *a, *b),
         Rvalue::Eq(a, b) => (Op::Eq, *a, *b),
         Rvalue::Builtin(Builtin::Math(op), args, _) => {
-            return op.eval(read(args[0])?);
+            return op.eval(read(args[0])?, types.layout());
         }
         Rvalue::Builtin(Builtin::Cast(to), args, _) => {
             return read(args[0])?.cast(*to, types.layout());

@@ -149,9 +149,11 @@ impl Target {
     pub(crate) fn extension(self, t: Ty) -> Option<&'static str> {
         match t {
             Ty::I32 | Ty::U32 if self.zig.starts_with("riscv64-") => Some("signext"),
-            Ty::Bool | Ty::U8 if self.zig.starts_with("aarch64-") && !self.macos() => None,
-            Ty::U8 if self.windows() => None,
-            Ty::Bool | Ty::U8 => Some("zeroext"),
+            _ if self.zig.starts_with("aarch64-") && !self.macos() => None,
+            Ty::Bool => Some("zeroext"),
+            _ if self.windows() => None,
+            Ty::I8 | Ty::I16 => Some("signext"),
+            Ty::U8 | Ty::U16 => Some("zeroext"),
             _ => None,
         }
     }

@@ -91,7 +91,9 @@ pub mod __private {
             }
         )+}
     }
-    scalars!(u8, u32, i32, u64, i64, usize, f32, f64, bool);
+    scalars!(
+        u8, i8, u16, i16, u32, i32, u64, i64, usize, isize, f32, f64, bool
+    );
     unsafe impl<T: Plain> View for T {
         type Shared = *const T;
         type Exclusive = *mut T;

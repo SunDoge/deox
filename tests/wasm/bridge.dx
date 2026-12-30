@@ -19,6 +19,12 @@ extern "C" fn change(items: &mut [i32], count: &mut usize) -> u64;
 
 #[export] fn wide(x: u64) -> u64 { x }
 #[export] fn offset(x: usize) -> usize { x + 1 }
+#[export] fn widths(x: i8, y:i16, z:&mut [u16], n:isize) -> isize {
+    z[0] = u16(i32(z[0]) + i32(x) + i32(y))
+    let bound = comptime { 2147483647isize + 1 }
+    assert(bound == -2147483648isize)
+    n + 1
+}
 #[export] fn narrow(x: u64) -> usize { usize(x) }
 #[export] fn signed(x: usize) -> i32 { i32(x) }
 #[export] fn shift(n: usize) -> usize { 1usize << n }

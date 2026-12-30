@@ -308,6 +308,7 @@ mod tests {
             ("pub async fn borrow(s: &str) {}", "owned async input"),
             ("pub fn dangling() -> &'static str { \"\" }", "unsupported"),
             ("pub fn pointer(x: *mut i32) {}", "unsupported"),
+            ("pub fn too_wide(x: u128) {}", "unsupported"),
             ("pub fn callback(f: &dyn Fn(&str)) {}", "unsupported"),
             (
                 "pub fn nested() -> Option<Result<u32, E>> { None }",

@@ -98,7 +98,7 @@ impl Checker<'_> {
                 )?));
             }
             data = Some((value, by_ref));
-            (integer(0, Some(Ty::Usize), s)?, len)
+            (integer(0, Some(Ty::Usize), s, self.types.layout())?, len)
         };
         let t = lo.info;
         let cursor = self.bind(hidden("cursor"), true, t)?;
@@ -123,7 +123,12 @@ impl Checker<'_> {
         // Advance before the body so continue cannot skip the increment.
         let advance = Stmt::Set(
             cursor,
-            binary(s, Op::Add, index.clone(), integer(1, Some(t), s)?),
+            binary(
+                s,
+                Op::Add,
+                index.clone(),
+                integer(1, Some(t), s, self.types.layout())?,
+            ),
         );
         let less = binary(s, Op::Lt, index.clone(), limit.clone());
         let condition = if inclusive {

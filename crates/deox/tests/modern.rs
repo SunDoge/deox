@@ -194,7 +194,10 @@ fn diagnostics() {
     }
     for (src, code) in [
         ("fn main()->i32{let x:u8=256;0}", "E0003"),
-        ("fn main()->i32{let n=2u16;0}", "E0003"),
+        ("fn main()->i32{let n=2u24;0}", "E0003"),
+        ("fn main()->i32{let n=65536u16;0}", "E0003"),
+        ("fn main()->i32{let n=-129i8;0}", "E0003"),
+        ("fn main()->i32{let n=32768i16;0}", "E0003"),
         ("fn main()->i32{let n:usize=1u8;0}", "E0109"),
         (
             "import std::core;fn main()->i32{let x=core::Option::None();0}",

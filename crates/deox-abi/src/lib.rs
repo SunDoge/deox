@@ -62,7 +62,18 @@ pub enum Ty {
 pub fn scalar(s: &str) -> bool {
     matches!(
         s,
-        "u8" | "bool" | "u32" | "i32" | "usize" | "u64" | "i64" | "f32" | "f64"
+        "i8" | "u8"
+            | "i16"
+            | "u16"
+            | "bool"
+            | "u32"
+            | "i32"
+            | "isize"
+            | "usize"
+            | "u64"
+            | "i64"
+            | "f32"
+            | "f64"
     )
 }
 

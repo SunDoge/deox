@@ -83,7 +83,7 @@ fn sum(values:&[i32])->i32 {
 
 | Deox | Rust 绑定 |
 | --- | --- |
-| i32、i64、u8、u32、usize、u64、f32、f64、bool | 对应同名 Rust 标量 |
+| i8、i16、i32、i64、isize、u8、u16、u32、u64、usize、f32、f64、bool | 对应同名 Rust 标量 |
 | () 返回值 | ()，对应 C void |
 | &T、&mut T | *const T、*mut T |
 | &[T]、&mut [T] 参数 | 数据指针后紧跟 usize 元素数 |
