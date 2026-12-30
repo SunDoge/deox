@@ -1,20 +1,42 @@
 //! Each source file owns a namespace. Keep offsets into the composite
 //! buffer so parser and MIR diagnostics can point back to each original file.
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
-/// External I/O is opt-in. Embedders can provide pre-fetched
+pub struct HeaderRequest<'a> {
+    pub name: &'a str,
+    pub directory: &'a Path,
+    pub options: &'a crate::CHeader,
+    pub symbols: &'a BTreeSet<String>,
+}
+
+pub struct HeaderModule {
+    pub source: String,
+    pub link: crate::NativeLibraries,
+    pub target: crate::target::Target,
+}
+
+/// External I/O is opt-in. Embedders can provide pre-fetched or generated
 /// packages without allowing compiler library calls to start subprocesses.
 pub trait DependencyResolver {
     fn checkout(&mut self, _root: &Path, _spec: &crate::GitDependency) -> Result<PathBuf, String> {
         Err("Git dependencies require a package resolver".into())
     }
+    fn header(&mut self, _request: HeaderRequest<'_>) -> Result<HeaderModule, String> {
+        Err("C imports require a header resolver".into())
+    }
 }
 struct LocalOnly;
 impl DependencyResolver for LocalOnly {}
+
+#[derive(Default)]
+struct PendingHeader {
+    users: Vec<(usize, String)>,
+    symbols: BTreeSet<String>,
+}
 
 #[derive(Default)]
 pub struct SourceOptions<'a> {
@@ -40,6 +62,7 @@ pub struct Sources {
     pub(crate) scopes: Vec<crate::imports::Scope>,
     pub(crate) persisted: crate::persist::Schemas,
     roots: Vec<crate::package::Package>,
+    pending: BTreeMap<(usize, String), PendingHeader>,
 }
 impl Sources {
     pub fn with_target(mut self, target: crate::target::Target) -> Self {
@@ -134,10 +157,88 @@ impl Sources {
             scopes: vec![],
             persisted: Default::default(),
             roots: vec![],
+            pending: BTreeMap::new(),
         };
         sources.add(Path::new(path), src, 0, None, resolver)?;
+        // A file containing only extern declarations may still rely on an
+        // entry [link] or [abi] table. Synthetic, in-memory programs must
+        // not inherit the invoking process's project manifest.
+        if sources.roots.is_empty() && Path::new(path).is_file() {
+            sources.load_manifest()?;
+        }
+        sources.headers(resolver)?;
         sources.qualify_modules();
         Ok(sources)
+    }
+    pub fn native_libraries(&self) -> impl Iterator<Item = &crate::NativeLibraries> {
+        self.roots.iter().map(|p| &p.link)
+    }
+
+    fn load_manifest(&mut self) -> Result<(), String> {
+        if self.roots.is_empty() {
+            self.roots.push(crate::package::Package::discover(Path::new(
+                &self.files[0].1,
+            ))?);
+        }
+        Ok(())
+    }
+
+    // Merge all references to one header dependency before translating it.
+    // This gives all users of a package the same opaque handle identities.
+    fn headers(&mut self, resolver: &mut dyn DependencyResolver) -> Result<(), String> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let first = self.roots.len();
+        for ((parent, name), pending) in std::mem::take(&mut self.pending) {
+            let package = &self.roots[parent];
+            let options = &package.headers[&name];
+            let directory = &package.directory;
+            let module = resolver
+                .header(HeaderRequest {
+                    directory,
+                    name: &name,
+                    options,
+                    symbols: &pending.symbols,
+                })
+                .map_err(|e| {
+                    format!(
+                        "{}: E0508 C dependency {name} ({}): {e}",
+                        directory.join("deox.toml").display(),
+                        options.header
+                    )
+                })?;
+            let owner = self.roots.len();
+            // A virtual path below a regular file cannot collide with a local module.
+            let root = directory.join("deox.toml").join(&name);
+            let path = root.join("lib.dx");
+            self.roots[parent].resolved.insert(name, owner);
+            self.roots.push(crate::package::Package {
+                root,
+                link: module.link,
+                abi_target: Some(module.target),
+                ..Default::default()
+            });
+            let child = self.add(&path, &module.source, owner, None, resolver)?;
+            for (user, alias) in pending.users {
+                self.scopes[user].aliases.insert(alias, child);
+            }
+        }
+        // Generated modules only import standard modules. Put types and
+        // aliases before the client declarations without reordering siblings.
+        let mut order = (0..self.scopes.len()).collect::<Vec<_>>();
+        order.sort_unstable_by_key(|&i| {
+            let rank = match self.packages[i] {
+                usize::MAX => 0,
+                owner if owner >= first => 1,
+                _ => 2,
+            };
+            (rank, self.scopes[i].order)
+        });
+        for (order, id) in order.into_iter().enumerate() {
+            self.scopes[id].order = order;
+        }
+        Ok(())
     }
     // A dependency may be reached through several parents. Pick the shortest
     // logical path (then lexical order), independent of DFS/import order.
@@ -310,6 +411,21 @@ impl Sources {
                 if !self.all && !import.used && !(local_tests && import.path[0] == "app") {
                     continue;
                 }
+                let name = &import.path[0];
+                if name != "std" && package != usize::MAX {
+                    self.load_manifest()?;
+                    if self.roots[package].headers.contains_key(name) {
+                        if import.path.len() != 1 {
+                            return Err(format!("E0508 C dependency {name} has no submodules"));
+                        }
+                        let pending = self.pending.entry((package, name.clone())).or_default();
+                        pending
+                            .symbols
+                            .extend(crate::imports::members(&tokens, &import.alias));
+                        pending.users.push((id, import.alias));
+                        continue;
+                    }
+                }
                 let child = self.import(package, &import.path, resolver)?;
                 self.scopes[id].aliases.insert(import.alias, child);
             }
@@ -381,11 +497,6 @@ impl Sources {
         }
         if package == usize::MAX {
             return Err("E0508 standard library cannot import application code".into());
-        }
-        if self.roots.is_empty() {
-            self.roots.push(crate::package::Package::discover(Path::new(
-                &self.files[0].1,
-            ))?);
         }
         let owner = if name == "app" {
             package

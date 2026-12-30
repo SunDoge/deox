@@ -70,9 +70,11 @@ version = "0.1.0"
 dependencies = [
  "ar_archive_writer",
  "blake3",
+ "deox-bindgen",
  "deox-compiler",
  "object",
  "serde",
+ "serde_json",
  "snafu",
  "toml",
  "toml_edit",
@@ -101,6 +103,7 @@ dependencies = [
  "object",
  "serde",
  "serde_json",
+ "shlex",
  "snafu",
  "usage-rs",
 ]

@@ -100,7 +100,7 @@ fn alias_type(name: &str) -> Option<&'static str> {
     })
 }
 
-fn builtin(name: &str) -> Result<&'static str> {
+pub(super) fn builtin(name: &str) -> Result<&'static str> {
     Ok(match name {
         "_Bool" | "bool" => "bool",
         "char" => "ffi::c_char",
@@ -120,24 +120,64 @@ fn builtin(name: &str) -> Result<&'static str> {
     })
 }
 
+fn enum_name(layer: &Layer<'_>) -> Result<String> {
+    if let Some(tag) = layer.node["decl"]["name"]
+        .as_str()
+        .filter(|n| super::identifier(n))
+    {
+        Ok(format!("enum {tag}"))
+    } else if let Some(name) = layer.alias.filter(|n| super::identifier(n)) {
+        Ok(name.to_owned())
+    } else {
+        Err("anonymous C enum requires a named typedef".into())
+    }
+}
+
+pub(super) fn collect_enums(node: &Value, enums: &mut BTreeSet<String>) -> Result<()> {
+    let layer = Layer::read(node)?;
+    match kind(layer.node) {
+        "EnumType" => {
+            enums.insert(enum_name(&layer)?);
+        }
+        "PointerType" | "ConstantArrayType" | "FunctionProtoType" => {
+            for t in children(layer.node) {
+                collect_enums(t, enums)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub struct Types {
     records: BTreeMap<String, String>,
     pub opaque: BTreeMap<String, String>,
+    pub enums: BTreeMap<String, String>,
     pub aliases: BTreeSet<(&'static str, &'static str)>,
 }
 impl Types {
-    pub fn new(selection: &Selection) -> Result<Self> {
+    pub fn new(selection: &Selection, enums: BTreeMap<String, String>) -> Result<Self> {
         let mut records = BTreeMap::new();
         for r in &selection.records {
-            if records.insert(r.tag.clone(), dx_name(&r.name)).is_some() {
+            if selection.opaque.contains_key(&r.tag)
+                || records.insert(r.tag.clone(), dx_name(&r.name)).is_some()
+            {
                 return Err(format!("multiple names selected for {}", r.tag));
             }
         }
         Ok(Self {
             records,
-            opaque: Default::default(),
+            opaque: selection.opaque.clone(),
+            enums,
             aliases: Default::default(),
         })
+    }
+
+    pub fn enum_scalar(&self, name: &str) -> Result<&str> {
+        self.enums
+            .get(name)
+            .map(String::as_str)
+            .ok_or_else(|| format!("unknown enum representation for {name}"))
     }
 
     // A familiar typedef spelling must never silently change the wire type.
@@ -185,6 +225,7 @@ impl Types {
             return Err(format!("nullability specified for non-pointer {text}"));
         }
         match kind(node) {
+            "EnumType" => Ok(self.enum_scalar(&enum_name(&layer)?)?.to_owned()),
             "BuiltinType" if text == "void" => Ok("()".into()),
             "BuiltinType" => {
                 if text == "char" && position == Position::Pointee {

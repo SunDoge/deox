@@ -5,16 +5,17 @@ use std::{fs, process::Command};
 pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let mut timer = Timer::new(t.timings);
     let text = crate::read_source(&t.file)?;
-    let src = crate::packages::Resolver::new(&t.policy).load(
-        &t.file,
-        &text,
-        deox_compiler::SourceOptions {
-            debug: t.profile.as_deref() != Some("release"),
-            testing: true,
-            std_dir: t.std_dir.as_deref(),
-            ..Default::default()
-        },
-    )?;
+    let src = crate::packages::Resolver::new(&t.policy, None, t.cache_dir.as_deref(), t.timings)
+        .load(
+            &t.file,
+            &text,
+            deox_compiler::SourceOptions {
+                debug: t.profile.as_deref() != Some("release"),
+                testing: true,
+                std_dir: t.std_dir.as_deref(),
+                ..Default::default()
+            },
+        )?;
     let tests = src
         .tests()
         .iter()
@@ -35,7 +36,7 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let tmp = Scratch(dir);
     let ir = tmp.0.join("test.ll");
     let exe = tmp.0.join("run");
-    let inputs = t.libraries.resolve(None)?;
+    let inputs = t.libraries.resolve(None, &src)?;
     let link = backend::Link {
         trace: false,
         inputs: &inputs,

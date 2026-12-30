@@ -10,5 +10,6 @@ deox-compiler.workspace = true
 object = { workspace = true, features = ["read", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true, features = ["raw_value"] }
+shlex = "2"
 snafu.workspace = true
 usage-rs.workspace = true

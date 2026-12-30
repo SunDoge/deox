@@ -3,6 +3,7 @@ mod cache;
 mod cli;
 mod cross;
 mod debug;
+mod headers;
 mod link;
 mod packages;
 mod runner;
@@ -45,6 +46,18 @@ fn read_source(path: &str) -> Result<String, FileError> {
 
 impl cli::Libraries {
     fn resolve(
+        &self,
+        target: Option<deox_compiler::target::Target>,
+        sources: &deox_compiler::Sources,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut inputs = self.clone();
+        for link in sources.native_libraries() {
+            inputs.lib.extend_from_slice(&link.libraries);
+            inputs.lib_dir.extend_from_slice(&link.library_dirs);
+        }
+        inputs.validated(target)
+    }
+    fn validated(
         &self,
         target: Option<deox_compiler::target::Target>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
@@ -161,8 +174,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         ),
         _ => unreachable!(),
     };
-    let load = |policy: &cli::Policy| {
-        packages::Resolver::new(policy)
+    let load = |cache: Option<&Path>, policy: &cli::Policy| {
+        packages::Resolver::new(policy, target, cache, timings)
             .load(
                 src,
                 &text,
@@ -182,7 +195,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             })
     };
     if let cli::Command::Check(c) = &command {
-        let warnings = load(&c.policy)?.check(&mut timer, trace, c.borrow)?;
+        let warnings =
+            load(c.cache_dir.as_deref(), &c.policy)?.check(&mut timer, trace, c.borrow)?;
         if !warnings.is_empty() {
             if c.strict {
                 return Err(warnings.into());
@@ -246,8 +260,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if library && (trace || backend != Backend::Llvm) {
         return Err("library output requires LLVM without --test-trace".into());
     }
-    let sources = load(&b.policy)?;
-    let inputs = b.libraries.resolve(target)?;
+    let sources = load(cache.as_deref(), &b.policy)?;
+    let inputs = b.libraries.resolve(target, &sources)?;
     let options = backend::Link {
         trace,
         inputs: &inputs,

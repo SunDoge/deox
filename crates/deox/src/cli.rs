@@ -79,6 +79,9 @@ pub struct Update {
 pub struct Check {
     #[usage(flatten)]
     pub policy: Policy,
+    /// Directory for reusable C header translations
+    #[usage(long)]
+    pub cache_dir: Option<PathBuf>,
     /// Load std modules from this directory instead of the bundled snapshot
     #[usage(long)]
     pub std_dir: Option<PathBuf>,
@@ -221,7 +224,7 @@ pub struct Test {
     pub timings: bool,
 }
 
-#[derive(Args, Default)]
+#[derive(Args, Clone, Default)]
 pub struct Libraries {
     /// Link a native object or library by file path (repeatable)
     #[usage(long)]

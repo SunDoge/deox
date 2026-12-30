@@ -35,6 +35,21 @@ fn ident(s: &str) -> bool {
     s != "comptime" && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
 }
 
+// The same qualification rule as scan(), applied only for a C import after
+// build-profile and test selection. Strings and comments are not references.
+pub fn members<'a>(tokens: &'a [Token<'_>], alias: &'a str) -> impl Iterator<Item = String> + 'a {
+    tokens
+        .windows(3)
+        .enumerate()
+        .filter(move |(i, w)| {
+            w[0].text == alias
+                && w[1].text == "::"
+                && ident(w[2].text)
+                && (*i == 0 || !matches!(tokens[i - 1].text, "." | "::" | "import"))
+        })
+        .map(|(_, w)| w[2].text.to_owned())
+}
+
 pub fn scan(
     tokens: &[Token<'_>],
     text: &mut String,

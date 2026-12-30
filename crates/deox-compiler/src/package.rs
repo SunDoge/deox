@@ -1,5 +1,5 @@
 //! A package owns a source tree and a set of direct dependencies. The driver
-//! supplies immutable checkouts. The compiler never invokes Git.
+//! supplies immutable checkouts. The compiler never invokes Git or Clang.
 use std::{
     collections::BTreeMap,
     fs,
@@ -51,12 +51,38 @@ impl Checkout {
     }
 }
 
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct NativeLibraries {
+    pub libraries: Vec<String>,
+    pub library_dirs: Vec<PathBuf>,
+}
+
+/// A declarative header dependency. Only the driver invokes external tools.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct CHeader {
+    pub header: String,
+    pub pkg_config: Vec<String>,
+    pub include_dirs: Vec<PathBuf>,
+    pub defines: Vec<String>,
+    pub records: Vec<String>,
+    pub opaque: Vec<String>,
+    pub nonnull_return: Vec<String>,
+    pub nullable_arg: Vec<String>,
+    pub libraries: Vec<String>,
+    pub library_dirs: Vec<PathBuf>,
+    pub sysroot: Option<PathBuf>,
+}
+
 #[derive(Default)]
 pub struct Package {
     pub resolved: BTreeMap<String, usize>,
     pub root: PathBuf,
     pub deps: BTreeMap<String, Dependency>,
+    pub headers: BTreeMap<String, CHeader>,
     pub directory: PathBuf,
+    pub link: NativeLibraries,
     pub abi_target: Option<crate::target::Target>,
     pub(crate) checkout: Option<Checkout>,
 }
@@ -156,7 +182,18 @@ impl Package {
                 crate::target::Target::parse(name).map_err(fail)
             })
             .transpose()?;
+        let mut link = match manifest.get("link") {
+            Some(value) => value
+                .clone()
+                .try_into::<NativeLibraries>()
+                .map_err(|e| fail(e.to_string()))?,
+            None => NativeLibraries::default(),
+        };
+        for path in &mut link.library_dirs {
+            *path = dir.join(&*path);
+        }
         let mut deps = BTreeMap::new();
+        let mut headers = BTreeMap::new();
         if let Some(values) = manifest.get("dependencies") {
             for (name, def) in values
                 .as_table()
@@ -165,14 +202,14 @@ impl Package {
                 if matches!(name.as_str(), "std" | "app") {
                     return Err(fail(format!("reserved package {name}")));
                 }
-                if ["path", "git"]
+                if ["path", "git", "header"]
                     .iter()
                     .filter(|key| def.get(**key).is_some())
                     .count()
                     != 1
                 {
                     return Err(fail(format!(
-                        "dependency {name} requires exactly one of path or git"
+                        "dependency {name} requires exactly one of path, git or header"
                     )));
                 }
                 if def.get("git").is_some() {
@@ -200,6 +237,17 @@ impl Package {
                         )));
                     }
                     deps.insert(name.clone(), Dependency::Git(spec));
+                    continue;
+                }
+                if def.get("header").is_some() {
+                    let options = def
+                        .clone()
+                        .try_into::<CHeader>()
+                        .map_err(|e| fail(format!("C dependency {name}: {e}")))?;
+                    if options.header.is_empty() {
+                        return Err(fail(format!("empty header for {name}")));
+                    }
+                    headers.insert(name.clone(), options);
                     continue;
                 }
                 let relative = def
@@ -233,7 +281,9 @@ impl Package {
             resolved: BTreeMap::new(),
             root,
             deps,
+            headers,
             directory: dir,
+            link,
             abi_target,
             checkout,
         })

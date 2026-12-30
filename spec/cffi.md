@@ -82,7 +82,49 @@ fn increment() -> Operation {
 
 参见 [qsort 与 bsearch 示例](../examples/cffi/sort.dx)。在 C 函数指针上下文里写 `[] |a, b| { ... }`，参数类型从签名推导。编译器拒绝捕获局部变量。需要携带环境并由宿主同步调用时，可以使用 [impl Fn 与 impl FnMut](ffi.md#调用期间的闭包)。间接调用的非空参数与结果也受 C 边界检查。签名、线程、地址有效期以及是否允许重入仍由两端约定。
 
-## 从 C 头文件生成绑定
+## 直接导入 C 头文件
+
+把系统或项目头文件声明为依赖，源码使用普通的模块名和 `::`。下面在 Linux 上运行[单调时钟示例](../examples/cffi/clock.dx)。
+
+```toml
+[dependencies]
+clock = { header = "time.h" }
+```
+
+```sh
+pixi run build
+mkdir -p target/clock-demo/app/src
+printf '[dependencies]\nclock = { header = "time.h" }\n' > target/clock-demo/app/deox.toml
+cp examples/cffi/clock.dx target/clock-demo/app/src/main.dx
+pixi run target/debug/deox build target/clock-demo/app/src/main.dx --timings -o target/clock-demo/now
+target/clock-demo/now
+```
+
+编译器根据启用的模块中出现的限定名选择 `clock::timespec`、`clock::clock_gettime` 和 `clock::CLOCK_MONOTONIC()`，交给 Clang 解析。选择发生在构建配置和测试筛选之后、函数体按需检查之前。未启用的配置、注释、字符串都不会引入符号。普通构建跳过未使用的导入，`check --all` 也会验证已导入但没有引用的头文件。
+
+同一包中的同一头文件依赖只翻译一次，不需要手写 `extern`。若两套 API 使用相同的原生句柄，建议使用一个同时包含它们的头文件。可以自己写一个只含 `#include` 的头文件。
+
+```toml
+[dependencies.db]
+header = "sqlite3.h"
+pkg-config = ["sqlite3"]
+nullable-arg = ["sqlite3_prepare_v2:5"]
+```
+
+| 清单选项 | 含义 |
+| --- | --- |
+| `header` | 一个头文件名。优先查找清单旁的相对路径，其次按 Clang 的头文件搜索规则解析 |
+| `include-dirs`、`defines`、`sysroot` | 包含目录数组、宏定义数组和可选目标 SDK 目录。显式相对路径以清单所在目录为基准 |
+| `records`、`opaque` | 额外展开布局的结构体名数组和强制隐藏布局的句柄名数组 |
+| `nullable-arg`、`nonnull-return` | 按原始 C 函数名声明空值契约。数组元素格式与生成器参数一致 |
+| `pkg-config` | 包名数组。读取 `-I`、`-D`、`-L`、`-l` 和 `-pthread`，遇到不支持的参数报错 |
+| `libraries`、`library-dirs` | 自动传给链接器的库名和搜索目录数组。普通 Deox 包也可以在顶层 `[link]` 表中声明这两项 |
+
+用 `DEOX_BINDGEN_CLANG` 或 `PKG_CONFIG` 指定工具路径。交叉编译时需给 `pkg-config` 配置目标的 `PKG_CONFIG_LIBDIR`。使用 `pkg-config` 时每次都会查询当前 SDK，避免复用过期的链接参数。
+
+`--timings` 显示 `C header ... translated` 或 `C header ... cache hit`。翻译缓存位于 `--cache-dir`、`$XDG_CACHE_HOME/deox` 或 `~/.cache/deox`。编译器按目标、工具、选中的符号、包含路径、宏、契约和 Clang 报告的头文件依赖判断是否复用。常规修改业务函数体不需要重新解析头文件。更换 SDK 搜索布局时可设置新的 `DEOX_CACHE_EPOCH` 强制刷新。编译器库的默认加载器只访问本地包，嵌入式调用方可通过 `Sources::with_resolver` 自行提供 Git 快照和 C 声明。
+
+## 预生成可审阅的 Deox 包
 
 在仓库根目录进入 `pixi shell`，运行下面的命令即可编译[单调时钟示例](../examples/cffi/clock.dx)。
 
@@ -101,7 +143,10 @@ target/clock-demo/now
 
 | 选项 | 行为 |
 | --- | --- |
-| `--function f,g` | 选择固定参数的 C 函数。未展开的结构体指针保留为不透明句柄。 |
+| `--symbol f,T,N` | 自动区分函数、记录、标量别名、枚举和整型常量。前向声明生成不透明类型。 |
+| `--function f,g` | 选择固定参数的 C 函数。可写 `--function 'draw_*'` 选择有指定前缀的外部函数。 |
+| `--opaque Name` | 对已有定义的结构体也只暴露不透明句柄。 |
+| `--pkg-config NAME` | 生成时查询开发包，把链接信息写入 `deox.toml` 和 `abi.json`。 |
 | `--record Name` | 展开有完整定义的结构体或别名，生成 `#[repr(C)]`、公开字段和 `Copy`。内嵌记录也需选择。 |
 | `--constant A,B` | 选取整型宏或枚举常量，生成为无参数的 `comptime fn`，用 `clock::CLOCK_MONOTONIC()` 调用。 |
 | `--nullable-arg f:2` | 允许对未标注的第二个指针参数传 `None`。编号从 1 开始。 |
@@ -110,6 +155,10 @@ target/clock-demo/now
 | `--target TARGET`、`--sysroot DIR`、`--clang PATH` | 使用与目标库一致的架构、SDK 和 Clang。不同编译目标使用独立的输出目录。 |
 
 生成器逐层保留 `const`、`_Nonnull` 和 `_Nullable`。指针返回值、结构体指针字段和指针槽默认可空。直接传给 C 的指针实参默认要求非空。显式标注优先，互相矛盾的命令行覆盖会报错。未标注的契约仍需对照库文档核实。保留字改名时会用 `#[link_name]` 保留链接符号。
+
+例如 C 的 `type` 和 `type_` 在 Deox 中分别写作 `type_` 和 `type__`。C 枚举采用 Clang 在目标上选出的整数类型。具名枚举及有类型别名的枚举，其命名常量、参数、返回值和记录字段保持一致。整型宏通过 Clang 求值。函数式宏、静态内联函数和外部变量需要另行封装。
+
+预生成包的客户端可以跳过头文件翻译和 `pkg-config` 查询。链接仍需要对应的库文件，生成的搜索目录可能指向本机 SDK。更换目标或迁移 SDK 时重新生成并用 `--check` 核对。
 
 例如 [SQLite 示例](../examples/cffi/sqlite.dx) 的 `sqlite3_open` 接收一个 `sqlite3 **` 输出参数。生成的签名要求槽位地址非空，槽位里的句柄可以为空。
 

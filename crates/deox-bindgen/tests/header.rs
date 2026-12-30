@@ -276,3 +276,148 @@ fn check_is_read_only_and_regeneration_does_not_touch_unmodified_sources() {
     assert_eq!(case.read("src/lib.dx"), old);
     assert_eq!(case.read("deox.toml"), "# user edits");
 }
+
+#[test]
+fn infer_c_symbols_and_select_external_functions_by_prefix() {
+    let case = Fixture::new(
+        "symbols",
+        r#"
+        typedef struct _Doc Doc;
+        typedef struct { int x; int y; } Point;
+        typedef unsigned short Key;
+        typedef struct { unsigned field:3; } Hidden;
+        enum State { FAILED = -1, READY = 3 };
+        typedef enum { ROUND = 1, SQUARE = 2 } Shape;
+        #define COUNT (sizeof(Point) / sizeof(int))
+        Shape draw_shape(Doc *doc, Point *p, Key key);
+        enum State draw_status(const Hidden *);
+        static inline int draw_inline(void) {return 0;}
+        int draw_private(void);
+        int type(void);
+        int type_(void);
+        double unrelated(int, ...);
+    "#,
+    );
+    case.invoke(
+        &[
+            "--header",
+            "--symbol",
+            "Doc,Point,Key,State,FAILED,READY,Shape,ROUND,COUNT,type,type_",
+            "--opaque",
+            "Hidden",
+            "--function",
+            "draw_*",
+        ],
+        None,
+    );
+    let dx = case.read("src/lib.dx");
+    for fragment in [
+        "pub type Doc;",
+        "pub type Hidden;",
+        "pub struct Point",
+        "pub type Key = u16;",
+        "pub type State = i32;",
+        "pub type Shape = u32;",
+        "fn FAILED() -> i32 { -1 }",
+        "fn READY() -> i32 { 3 }",
+        "fn ROUND() -> u32 { 1 }",
+        "fn COUNT() -> usize { 2 }",
+        "fn draw_private() -> i32;",
+        "fn draw_shape(doc: *mut Doc, p: *mut Point, key: u16) -> u32;",
+        "fn draw_status(arg1: *const Hidden) -> i32;",
+        "#[link_name(\"type\")]\n    pub fn type_()",
+        "#[link_name(\"type_\")]\n    pub fn type__()",
+    ] {
+        assert!(dx.contains(fragment), "missing {fragment}\n{dx}");
+    }
+    assert!(!dx.contains("draw_inline") && !dx.contains("unrelated"));
+    case.invoke(
+        &["--header", "--function", "draw_inline*"],
+        Some("no external C functions"),
+    );
+    case.invoke(
+        &["--header", "--symbol", "Doc", "--record", "Doc"],
+        Some("complete C struct"),
+    );
+    case.invoke(
+        &["--header", "--record", "Point", "--opaque", "Point"],
+        Some("both --record and --opaque"),
+    );
+    case.invoke(&["--header", "--symbol", "unrelated"], Some("fixed-arity"));
+}
+
+#[test]
+fn target_enum_representation_is_shared_by_fields_callbacks_and_constants() {
+    let case = Fixture::new(
+        "enums",
+        r#"
+        typedef enum __attribute__((packed)) { SMALL = 0, LARGE = 255 } Byte;
+        typedef enum Signed { NEG = -1, POS = 1 } Signed;
+        typedef enum { HIGH = 0x100000000ULL } Wide;
+        typedef struct { Byte b; Signed s; Wide w; } Data;
+        Byte apply(Byte x, Signed (*cb)(Byte));
+        Wide wide(Wide x);
+    "#,
+    );
+    case.invoke(
+        &["--header", "--symbol", "apply", "--target", "wasm32-wasi"],
+        Some("require a native target"),
+    );
+    for (target, wide) in [
+        ("native", "ffi::c_ulong"),
+        ("wasm32-wasi", "u64"),
+        ("aarch64-macos", "ffi::c_ulong"),
+    ] {
+        let mut names = "Data,Byte,Signed,Wide,wide,SMALL,LARGE,HIGH,NEG".to_owned();
+        if target != "wasm32-wasi" {
+            names.push_str(",apply");
+        }
+        case.invoke(&["--header", "--symbol", &names, "--target", target], None);
+        let dx = case.read("src/lib.dx");
+        if target != "wasm32-wasi" {
+            assert!(
+                dx.contains("fn apply(x: u8, cb: extern \"C\" fn(u8) -> i32) -> u8;"),
+                "{dx}"
+            );
+        }
+        for fragment in [
+            "pub b: u8,",
+            "pub s: i32,",
+            &format!("pub w: {wide},"),
+            "fn LARGE() -> u8 { 255 }",
+            "fn NEG() -> i32 { -1 }",
+            &format!("fn HIGH() -> {wide} {{ 4294967296 }}"),
+            &format!("fn wide(x: {wide}) -> {wide};"),
+        ] {
+            assert!(dx.contains(fragment), "{target}: missing {fragment}\n{dx}");
+        }
+    }
+}
+
+#[test]
+fn pkg_config_rejects_target_and_flag_mistakes() {
+    let case = Fixture::new("pkg-config", "int value(void);");
+    case.invoke(
+        &["--header", "--symbol", "value", "--pkg-config", "a/b"],
+        Some("invalid pkg-config package"),
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_deox-bindgen"))
+        .current_dir(&case.0)
+        .env_remove("PKG_CONFIG_LIBDIR")
+        .args([
+            "--header",
+            "api.h",
+            "--symbol",
+            "value",
+            "--pkg-config",
+            "zlib",
+            "--target",
+            "wasm32-wasi",
+            "-o",
+            "api",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("PKG_CONFIG_LIBDIR"));
+}

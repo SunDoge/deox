@@ -3,9 +3,11 @@
 mod git;
 mod lock;
 
-use crate::cli;
+use crate::{cli, headers};
 use deox_compiler::{
-    Dependency, DependencyResolver, GitDependency, Package, SourceOptions, Sources,
+    Dependency, DependencyResolver, GitDependency, HeaderModule, HeaderRequest, Package,
+    SourceOptions, Sources,
+    target::{HOST, Target},
 };
 use git::Source;
 use lock::Lock;
@@ -19,13 +21,24 @@ type Result<T> = std::result::Result<T, String>;
 
 pub struct Resolver<'a> {
     policy: &'a cli::Policy,
+    target: Target,
+    cache: Option<&'a Path>,
+    timings: bool,
     workspace: Option<Workspace>,
 }
 
 impl<'a> Resolver<'a> {
-    pub fn new(policy: &'a cli::Policy) -> Self {
+    pub fn new(
+        policy: &'a cli::Policy,
+        target: Option<Target>,
+        cache: Option<&'a Path>,
+        timings: bool,
+    ) -> Self {
         Self {
             policy,
+            target: target.unwrap_or(HOST),
+            cache,
+            timings,
             workspace: None,
         }
     }
@@ -41,6 +54,10 @@ impl<'a> Resolver<'a> {
 }
 
 impl DependencyResolver for Resolver<'_> {
+    fn header(&mut self, request: HeaderRequest<'_>) -> Result<HeaderModule> {
+        headers::resolve(request, self.target, self.cache, self.timings)
+    }
+
     fn checkout(&mut self, root: &Path, spec: &GitDependency) -> Result<PathBuf> {
         if self.workspace.is_none() {
             self.workspace = Some(Workspace::open(root, Refresh::None)?);

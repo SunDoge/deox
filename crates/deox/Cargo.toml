@@ -8,6 +8,8 @@ publish.workspace = true
 ar_archive_writer = "0.5.5"
 blake3.workspace = true
 deox-compiler.workspace = true
+deox-bindgen = { path = "../deox-bindgen" }
+serde_json.workspace = true
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "std", "serde"] }
 object = { workspace = true, features = ["archive", "read_core"] }

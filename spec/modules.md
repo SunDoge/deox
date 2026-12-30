@@ -31,6 +31,8 @@ plico = { path = "../plico" }
 
 `import plico;` 加载依赖源码根的 `lib.dx`，`import plico::ui;` 加载 `ui.dx`。同一文件只加载一次。已加载模块形成有向无环图，环路报 E0505 并显示路径。页面间需要共享状态时，可以把状态类型提取到独立模块。详见[按需加载](demand.md)。
 
+每个依赖只选 `path`、`git`、`header` 中的一种来源。[C 头文件依赖](cffi.md) 对应单个模块，使用 `import clock;` 或 `import clock as c;`。同一个包的多个模块可共享同一份声明和不透明类型。不同包通过包装模块共享句柄时，应由一个包集中导入相关的头文件。
+
 ## 用 Deox 开发标准库
 
 `lib/` 中的 `.dx` 文件就是标准模块。普通构建自动把它们打包为编译器内置快照。新增 `lib/layout.dx` 即可用 `import std::layout;`，无需在 Rust 中注册模块名。包内的同名文件不会隐式覆盖标准库。

@@ -1,59 +1,66 @@
-//! Generate only explicitly selected declarations. Clang is needed at
-//! generation time, never while compiling a client of the generated package.
+//! Generate declarations selected explicitly or by active Deox imports.
 mod clang;
+mod system;
 mod types;
 
 use super::Package;
 use clang::{Clang, Probes, Selection, prototype, spelling_of};
-use deox_compiler::{
-    Sources, Timer,
-    target::{HOST, Target},
-};
+use deox_compiler::{Sources, Timer, target::Target};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     path::{Path, PathBuf},
 };
+pub use system::Libraries;
 use types::{Position, Types};
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Default, PartialEq, usage_rs::Args)]
+#[derive(Clone, Default, PartialEq, usage_rs::Args)]
 pub struct Options {
     /// Read a C header with Clang instead of a Rust SDK
     #[usage(long)]
     pub header: bool,
-    /// C functions to expose (repeatable, comma-separated)
+    /// Select by name, inferring functions, records, typedefs and integer constants
     #[usage(long)]
-    function: Vec<String>,
+    pub symbol: Vec<String>,
+    /// C functions to expose (repeatable, comma-separated, supports prefix*)
+    #[usage(long)]
+    pub function: Vec<String>,
     /// Struct names or typedefs whose fields should be public (repeatable)
     #[usage(long)]
-    record: Vec<String>,
+    pub record: Vec<String>,
+    /// Use opaque handles even for records with a visible layout
+    #[usage(long)]
+    pub opaque: Vec<String>,
     /// Integer macros or enum constants to evaluate with Clang (repeatable)
     #[usage(long)]
-    constant: Vec<String>,
+    pub constant: Vec<String>,
+    /// Resolve include directories, macros and link libraries for a native package
+    #[usage(long)]
+    pub pkg_config: Vec<String>,
     /// Non-null result contract for an unannotated C function (repeatable)
     #[usage(long)]
-    nonnull_return: Vec<String>,
+    pub nonnull_return: Vec<String>,
     /// Allow a null argument, using function:1 for the first argument (repeatable)
     #[usage(long)]
-    nullable_arg: Vec<String>,
+    pub nullable_arg: Vec<String>,
     /// Add a C include directory (repeatable)
     #[usage(short = 'I', long)]
-    include_dir: Vec<PathBuf>,
+    pub include_dir: Vec<PathBuf>,
     /// Define a C macro, NAME or NAME=VALUE (repeatable)
     #[usage(short = 'D', long)]
-    define: Vec<String>,
+    pub define: Vec<String>,
     /// Clang executable for C header generation
     #[usage(long)]
-    clang: Option<PathBuf>,
+    pub clang: Option<PathBuf>,
     /// Target name from deox targets
     #[usage(long)]
-    target: Option<String>,
+    pub target: Option<String>,
     /// Target SDK or sysroot for Clang
     #[usage(long)]
-    sysroot: Option<PathBuf>,
+    pub sysroot: Option<PathBuf>,
 }
 
 fn identifier(s: &str) -> bool {
@@ -76,25 +83,88 @@ fn names(list: &[String]) -> Result<BTreeSet<String>> {
         .collect()
 }
 
-fn dx_name(s: &str) -> String {
-    if !deox_abi::identifier(s)
+fn escaped(s: &str) -> bool {
+    !deox_abi::identifier(s)
         || deox_abi::scalar(s)
         || matches!(s, "main" | "core" | "ffi" | "trace" | "assert" | "len")
-    {
+}
+
+fn dx_name(s: &str) -> String {
+    if escaped(s.trim_end_matches('_')) {
         format!("{s}_")
     } else {
         s.into()
     }
 }
 
+/// Escape the entire underscore family to distinguish C `type` and `type_`.
+pub fn imported_name(s: &str) -> &str {
+    s.strip_suffix('_')
+        .filter(|base| !base.is_empty() && escaped(base.trim_end_matches('_')))
+        .unwrap_or(s)
+}
+
+struct Requests {
+    symbols: BTreeSet<String>,
+    functions: BTreeSet<String>,
+    prefixes: BTreeSet<String>,
+    records: BTreeSet<String>,
+    constants: BTreeSet<String>,
+    opaque: BTreeSet<String>,
+}
+
 impl Options {
     pub fn package(&self, input: &Path, namespace: Option<&str>) -> Result<Package> {
-        let functions = names(&self.function)?;
-        let records = names(&self.record)?;
-        let constants = names(&self.constant)?;
-        let count = functions.len() + records.len() + constants.len();
-        if count == 0 {
-            return Err("select at least one --function, --record or --constant".into());
+        let mut options = self.clone();
+        let link = options.resolve_libraries()?;
+        let mut package = options.translate(input, namespace, None)?;
+        if !link.libraries.is_empty() || !link.library_dirs.is_empty() {
+            package.manifest["link"] = json!(link);
+        }
+        Ok(package)
+    }
+
+    /// Translate with already resolved include paths. With dependency tracking,
+    /// also return the files read by Clang, including transitive system headers.
+    pub fn translate(
+        &self,
+        input: &Path,
+        namespace: Option<&str>,
+        dependencies: Option<&mut Vec<PathBuf>>,
+    ) -> Result<Package> {
+        let mut requests = Requests {
+            symbols: names(&self.symbol)?,
+            functions: BTreeSet::new(),
+            prefixes: BTreeSet::new(),
+            records: names(&self.record)?,
+            constants: names(&self.constant)?,
+            opaque: names(&self.opaque)?,
+        };
+        for entry in self.function.iter().flat_map(|s| s.split(',')) {
+            if let Some(prefix) = entry.strip_suffix('*')
+                && (prefix.is_empty() || identifier(prefix))
+            {
+                requests.prefixes.insert(prefix.to_owned());
+            } else if identifier(entry) {
+                requests.functions.insert(entry.to_owned());
+            } else {
+                return Err(format!("invalid C function selector {entry:?}"));
+            }
+        }
+        if dependencies.is_none()
+            && requests.symbols.is_empty()
+            && requests.functions.is_empty()
+            && requests.prefixes.is_empty()
+            && requests.records.is_empty()
+            && requests.constants.is_empty()
+            && requests.opaque.is_empty()
+        {
+            return Err(
+                "select at least one --symbol, --function, --record, --opaque or --constant".into(),
+            );
+        }
+        if let Some(name) = requests.records.intersection(&requests.opaque).next() {
+            return Err(format!("{name}: cannot select both --record and --opaque"));
         }
         let namespace = namespace
             .or_else(|| input.file_stem()?.to_str().filter(|s| identifier(s)))
@@ -102,19 +172,15 @@ impl Options {
         if !identifier(namespace) {
             return Err(format!("invalid C package name {namespace:?}"));
         }
-        let target = self
-            .target
-            .as_deref()
-            .filter(|t| *t != "native")
-            .map(Target::parse)
-            .transpose()?
-            .unwrap_or(HOST);
+        let target = self.target()?;
         let clang = Clang {
             options: self,
             header: input,
             target,
         };
-        let selected = clang.inspect(&functions, &records)?;
+        let selected = clang.inspect(&mut requests, dependencies)?;
+        let functions = requests.functions;
+        let constants = requests.constants;
         let nonnull = names(&self.nonnull_return)?;
         if let Some(name) = nonnull.difference(&functions).next() {
             return Err(format!("--nonnull-return requires --function {name}"));
@@ -138,8 +204,14 @@ impl Options {
             nullable.insert((name, n));
         }
         let probes = clang.probe(&selected, &constants, &nullable)?;
-        let mut types = Types::new(&selected)?;
+        let enums = clang.enum_types(&selected, &probes)?;
+        let mut types = Types::new(&selected, enums)?;
         let mut bindings = Bindings::default();
+        for name in selected.aliases.keys() {
+            let ty = types.render(probes.alias(name)?, Position::Input { nullable: false })?;
+            writeln!(bindings.code, "pub type {} = {ty};", dx_name(name)).unwrap();
+            bindings.exports.insert(name.clone(), json!({"alias":ty}));
+        }
         bindings.records(&mut types, &selected, &probes)?;
         bindings.functions(&mut types, &selected, &probes, &nonnull, &nullable)?;
         for name in constants {
@@ -148,9 +220,13 @@ impl Options {
             let canonical = node["type"]["desugaredQualType"]
                 .as_str()
                 .unwrap_or(spelling);
-            let ty = types
-                .scalar(canonical, Some(spelling))
-                .map_err(|e| format!("{name}: {e}"))?;
+            let ty = if let Some(key) = selected.enumerators.get(&name) {
+                types.enum_scalar(key)?
+            } else {
+                types
+                    .scalar(canonical, Some(spelling))
+                    .map_err(|e| format!("{name}: {e}"))?
+            };
             let public = dx_name(&name);
             writeln!(
                 bindings.code,
@@ -163,12 +239,14 @@ impl Options {
         }
         let source = bindings.source(&types);
         bindings.validate(&source, &types, target)?;
+        let count = bindings.exports.len() + selected.opaque.len();
         let manifest = json!({
             "generated_by":"deox-bindgen",
             "language":"C",
             "namespace":namespace,
             "target":target.rust,
             "opaque":types.opaque,
+            "enums":types.enums,
             "exports":bindings.exports,
         });
         Ok(Package {
