@@ -9,4 +9,5 @@ ar_archive_writer = "0.5.5"
 blake3.workspace = true
 deox-compiler.workspace = true
 object = { workspace = true, features = ["archive", "read_core"] }
+snafu.workspace = true
 usage-rs.workspace = true

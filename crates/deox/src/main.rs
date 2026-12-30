@@ -9,12 +9,33 @@ mod toolchain;
 use backend::Backend;
 use cli::Emit;
 use deox_compiler::Timer;
+use snafu::{ResultExt, Snafu};
 use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
+#[derive(Debug, Snafu)]
+enum FileError {
+    #[snafu(display("cannot read {}: {source}", path.display()))]
+    ReadSource { path: PathBuf, source: io::Error },
+    #[snafu(display("{}: E0001 invalid UTF-8 at byte {}", path.display(), source.utf8_error().valid_up_to()))]
+    Encoding {
+        path: PathBuf,
+        source: std::string::FromUtf8Error,
+    },
+    #[snafu(display("cannot resolve --link {}: {source}", path.display()))]
+    LinkInput { path: PathBuf, source: io::Error },
+    #[snafu(display("cannot write {}: {source}", path.display()))]
+    Output { path: PathBuf, source: io::Error },
+}
+
+fn read_source(path: &str) -> Result<String, FileError> {
+    let bytes = fs::read(path).context(ReadSourceSnafu { path })?;
+    String::from_utf8(bytes).context(EncodingSnafu { path })
+}
+
 struct Scratch(PathBuf);
 
 impl Drop for Scratch {
@@ -38,9 +59,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli::Command::Check(c) => (&c.file, c.timings, c.test_trace),
     };
     let src = src.as_str();
-    let bytes = fs::read(src)?;
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|e| format!("{src}: E0001 invalid UTF-8 at byte {}", e.valid_up_to()))?;
+    let text = read_source(src)?;
     let mut timer = Timer::new(timings);
     let (requested, format) = match &command {
         cli::Command::Build(b) => (b.target.as_deref(), b.emit.unwrap_or(Emit::Exe)),
@@ -80,7 +99,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let load = || {
         deox_compiler::Sources::with_options(
             src,
-            text,
+            &text,
             deox_compiler::SourceOptions {
                 debug,
                 all,
@@ -161,7 +180,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let inputs = b
         .link
         .iter()
-        .map(fs::canonicalize)
+        .map(|path| fs::canonicalize(path).context(LinkInputSnafu { path }))
         .collect::<Result<Vec<_>, _>>()?;
     let options = backend::Link {
         trace,
@@ -213,7 +232,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ))
         };
         if path.is_dir()
-            || normalized(path)? == normalized(&dest)?
+            || normalized(path).context(OutputSnafu { path })?
+                == normalized(&dest).context(OutputSnafu { path: &dest })?
             || path.canonicalize().ok() == Some(fs::canonicalize(src)?)
         {
             return Err("--rust-bindings requires a distinct output file".into());
@@ -223,7 +243,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .parent()
         .unwrap_or(Path::new("."))
         .join(format!(".deox-{}", std::process::id()));
-    fs::create_dir(&dir)?;
+    fs::create_dir(&dir).context(OutputSnafu { path: &dest })?;
     let tmp = Scratch(dir);
     let file = tmp.0.join("output");
     if dest.canonicalize().is_ok_and(|d| inputs.contains(&d)) {
@@ -276,11 +296,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Stage beside its destination so rename stays atomic.
             let parent = dest.parent().unwrap_or(Path::new("."));
             let staging = parent.join(format!(".deox-bindings-{}", std::process::id()));
-            fs::create_dir(&staging)?;
+            fs::create_dir(&staging).context(OutputSnafu { path: dest })?;
             let sidecar = Scratch(staging);
             let staged = sidecar.0.join("bindings.rs");
-            fs::write(&staged, data)?;
-            fs::rename(staged, dest)?;
+            fs::write(&staged, data).context(OutputSnafu { path: dest })?;
+            fs::rename(staged, dest).context(OutputSnafu { path: dest })?;
         }
     } else if emit == Emit::Exe {
         let ir = tmp.0.join("module.ll");
@@ -333,7 +353,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let code = emit_code(&mut timer)?;
         fs::write(&file, code)?
     }
-    fs::rename(file, dest)?;
+    fs::rename(file, &dest).context(OutputSnafu { path: &dest })?;
     Ok(())
 }
 

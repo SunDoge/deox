@@ -4,7 +4,7 @@ use std::{fs, process::Command};
 
 pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let mut timer = Timer::new(t.timings);
-    let text = fs::read_to_string(&t.file)?;
+    let text = crate::read_source(&t.file)?;
     let src = Sources::with_options(
         &t.file,
         &text,

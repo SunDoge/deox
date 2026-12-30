@@ -485,6 +485,37 @@ fn borrowed_callbacks_share_the_c_declaration_and_drop_captures() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn input_errors_name_the_source_library_or_destination() {
+    let root = temp("paths");
+    fs::write(root.join("app.dx"), "fn main()->i32{42}").unwrap();
+    fs::write(root.join("invalid.dx"), [b'a', 0xff]).unwrap();
+    for (args, message) in [
+        (vec!["check", "absent.dx"], "cannot read absent.dx"),
+        (
+            vec!["test", "invalid.dx"],
+            "invalid.dx: E0001 invalid UTF-8 at byte 1",
+        ),
+        (
+            vec!["build", "app.dx", "--link", "missing.a"],
+            "cannot resolve --link missing.a",
+        ),
+        (
+            vec!["build", "app.dx", "-o", "missing/app"],
+            "cannot write missing/app",
+        ),
+    ] {
+        let result = Command::new(DX)
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success() && err.contains(message), "{err}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn static_sdk_links_only_reachable_sections_from_the_same_member() {
