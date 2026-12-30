@@ -230,6 +230,7 @@ fn compile_module(
     trace: bool,
     bindings: Option<&mut String>,
 ) -> Result<String, String> {
+    sources.validate_abi()?;
     let src = sources.text.as_str();
     let report = |syntax::Error(span, msg): syntax::Error| {
         let (path, src, offset) = sources.location(span.start);

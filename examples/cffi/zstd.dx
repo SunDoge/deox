@@ -1,0 +1,23 @@
+// Import the package generated from zstd.h by scripts/cffi-check.sh.
+import zstd as z
+import std::ffi
+import std::io
+import std::str
+
+fn main() -> i32 {
+    let text = "Deox Deox Deox Deox Deox Deox Deox Deox"
+    let mut compressed = [0u8;256]
+    let mut restored = [0u8;64]
+    assert(z::ZSTD_compressBound(text.len()) <= compressed.len())
+    let dst = ffi::cast::<()>(ffi::as_mut_ptr(&mut compressed[0..256]))
+    let src = ffi::cast::<()>(ffi::as_ptr(text))
+    let size = z::ZSTD_compress(dst, compressed.len(), src, text.len(), z::ZSTD_CLEVEL_DEFAULT())
+    if z::ZSTD_isError(size) != 0 { return 1 }
+
+    let out = ffi::cast::<()>(ffi::as_mut_ptr(&mut restored[0..64]))
+    let count = z::ZSTD_decompress(out, restored.len(), ffi::as_ptr(dst), size)
+    if z::ZSTD_isError(count) != 0 { return 2 }
+    assert(str::eq(&restored[0..count], text))
+    io::println("Zstd round trip restored {} bytes", count)
+    0
+}

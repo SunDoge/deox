@@ -1,5 +1,7 @@
 # 把 Rust API 提供给 Deox
 
+只有 C 头文件时可用 [deox-bindgen --header](cffi.md#从-c-头文件生成绑定) 直接选取所需的声明。
+
 Rust 侧选出业务需要的接口，加上 `#[deox::export]`。宏生成 C 入口和接口描述。`deox-bindgen` 从编译产物中读取描述，生成普通 Deox 包。使用方只需导入包、链接对应库。无需加载 Rust 共享库来生成代码，也无需把 Rust 的类型布局、虚表或分配器交给 Deox。
 
 ## 从示例开始

@@ -1,0 +1,36 @@
+// Import the package generated from sqlite3.h by scripts/cffi-check.sh.
+import sqlite as sql
+import std::core
+import std::ffi
+import std::io
+
+struct Database { handle:*mut sql::sqlite3 }
+struct Statement { handle:*mut sql::sqlite3_stmt }
+impl Drop for Database {
+    fn drop(self) { let status=sql::sqlite3_close(self.handle) }
+}
+impl Drop for Statement {
+    fn drop(self) { let status=sql::sqlite3_finalize(self.handle) }
+}
+
+fn query() -> core::Option<i32> {
+    let mut conn:core::Option<*mut sql::sqlite3>=core::Option::None()
+    let opened=sql::sqlite3_open(c":memory:",ffi::as_mut_ptr(&mut conn))
+    let db=Database(conn?)
+    if opened!=sql::SQLITE_OK() { return core::Option::None() }
+
+    let mut prepared:core::Option<*mut sql::sqlite3_stmt>=core::Option::None()
+    let status=sql::sqlite3_prepare_v2(db.handle,c"SELECT 6 * 7",-1,
+                                      ffi::as_mut_ptr(&mut prepared),core::Option::None())
+    let stmt=Statement(prepared?)
+    if status!=sql::SQLITE_OK() || sql::sqlite3_step(stmt.handle)!=sql::SQLITE_ROW() {
+        return core::Option::None()
+    }
+    core::Option::Some(sql::sqlite3_column_int(stmt.handle,0))
+}
+
+fn main() -> i32 {
+    let core::Option::Some(answer)=query() else { return 1 }
+    io::println("SQLite returned {}",answer)
+    if answer==42 { 0 } else { 2 }
+}

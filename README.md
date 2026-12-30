@@ -77,7 +77,11 @@ PLICO_DIR=/path/to/plico pixi run plico-bridge-check
 
 使用 `#[export] fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
 
-[C 与系统 API](spec/cffi.md) 支持 `extern "C" { ... }`、不透明句柄和 `c"…"` 字符串。指针和引用都非空，C 的可空地址用 `core::Option<*mut T>` 或 `core::Option<*const T>` 表示，布局仍是一个指针。可用 `-L` 和 `-l` 查找系统库。[文件示例](examples/cffi/file.dx) 用 Deox 的 `?` 和 `Drop` 管理 libc 文件句柄。
+## C 与系统 API
+
+[C 接口](spec/cffi.md) 支持 `extern "C" { ... }`、不透明句柄和 `c"…"` 字符串。指针和引用都非空，C 的可空地址用 `core::Option<*mut T>` 或 `core::Option<*const T>` 表示，布局仍是一个指针。可用 `-L` 和 `-l` 查找系统库。[文件示例](examples/cffi/file.dx) 用 Deox 的 `?` 和 `Drop` 管理 libc 文件句柄。
+
+使用 `deox-bindgen --header` 从头文件生成普通 Deox 包，按需选取函数、结构体和整型常量。运行 `pixi run cffi-check` 验证[系统时钟](examples/cffi/clock.dx)、[SQLite 内存查询](examples/cffi/sqlite.dx)和 [Zstd 压缩解压](examples/cffi/zstd.dx)。
 
 CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出格式和链接选项。
 
@@ -129,7 +133,7 @@ fn main() -> i32 {
 
 - UTF-8 文件，ASCII 标识符和 // 行注释。入口为唯一的 fn main() -> i32。
 - 函数可前向调用和递归。参数和返回类型必写。let 从初值推断类型，let mut 允许重新赋值。
-- i32、i64、u8、u32、u64、usize、f32、f64、bool，支持数值运算、显式转换、同类型相等 ==、带 else 的 if 表达式和带值的 return。
+- i8、i16、i32、i64、isize、u8、u16、u32、u64、usize、f32、f64、bool，支持数值运算、显式转换、同类型相等 ==、带 else 的 if 表达式和带值的 return。
 - 分号或换行分隔语句。右花括号前无分号的尾表达式提供块值。详见[语义规则](spec/README.md)和[设计决定](spec/decisions.md)。
 
 [deox-compiler](crates/deox-compiler) 包含前端、MIR 和 LLVM IR 生成，构建这个库无需编译原生 LLVM 工具。[deox](crates/deox) 提供 CLI、缓存、后端工具和链接。标准库与 Deox 测试用例保留在根目录的 lib/ 和 tests/。[deox-ffi](crates/deox-ffi) 是 Rust SDK 入口，[deox-macros](crates/deox-macros) 和 [deox-bindgen](crates/deox-bindgen) 共享 [deox-abi](crates/deox-abi) 的接口描述。运行 `cargo test --workspace --all-features` 覆盖核心 crate 和异步适配器。Plico 宿主依赖本地 checkout，保留[独立工作区](crates/deox-plico)。

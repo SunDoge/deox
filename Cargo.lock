@@ -94,7 +94,9 @@ name = "deox-bindgen"
 version = "0.1.0"
 dependencies = [
  "deox-abi",
+ "deox-compiler",
  "object",
+ "serde",
  "serde_json",
  "snafu",
  "usage-rs",

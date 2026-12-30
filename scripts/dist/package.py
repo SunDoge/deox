@@ -121,6 +121,17 @@ def smoke(archive, tmp):
         "-o", "client", path="/usr/bin:/bin")
     if sp.run([tmp / "client"], env={}).returncode != 42:
         sys.exit("Relocated Rust SDK smoke test failed")
+    # Only the binding generation step uses the Clang frontend. Checking
+    # and compiling the generated declarations need just the distribution.
+    sp.run([gen, "--header", "time.h", "--record", "timespec",
+            "--function", "clock_gettime", "--constant", "CLOCK_MONOTONIC", "-o", "clock"],
+           cwd=tmp, check=True)
+    (app / "deox.toml").write_text('[dependencies]\nclock={path="../clock"}\n')
+    shutil.copy(ROOT / "examples/cffi/clock.dx", app / "src/main.dx")
+    run("check", app / "src/main.dx", "--all", "--borrow", "--strict")
+    run("build", app / "src/main.dx", "--emit", "obj", "-o", "clock.o")
+    run("build", app / "src/main.dx", "-o", "clock-client", path="/usr/bin:/bin")
+    sp.run([tmp / "clock-client"], env={}, check=True)
     print(f"Verified {archive} ({archive.stat().st_size / 2**20:.1f} MiB)")
 
 

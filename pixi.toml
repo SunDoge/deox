@@ -13,6 +13,8 @@ nodejs = "26.*"
 typescript = "7.*"
 python = "3.13.*"
 lld = "23.1.*"
+libsqlite = "3.*"
+zstd = "1.*"
 
 [tasks]
 build = "cargo build --workspace"
@@ -30,6 +32,7 @@ wasm-check = { cmd = "bash scripts/wasm-check.sh", depends-on = ["build"] }
 wasm-bench = "cargo build --release && python scripts/wasm-bench.py"
 ffi-lto-check = { cmd = "bash scripts/ffi-lto-check.sh", depends-on = ["build"] }
 bridge-check = { cmd = "bash scripts/bridge-check.sh", depends-on = ["build"] }
+cffi-check = { cmd = "bash scripts/cffi-check.sh", depends-on = ["build"] }
 plico-bridge-check = { cmd = "bash scripts/plico-bridge-check.sh", depends-on = ["build"] }
 plico-bridge-bench = "cargo build --locked --release -p deox -p deox-bindgen && python -B scripts/plico_bridge_bench.py"
 demand-bench = "cargo build --release && python scripts/demand-bench.py"

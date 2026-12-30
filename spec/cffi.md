@@ -57,6 +57,47 @@ fn main() -> i32 {
 
 标准库提供 `c_void`、`c_char`、`c_schar`、`c_uchar`、`c_short`、`c_ushort`、`c_int`、`c_uint`、`c_long`、`c_ulong`、`c_longlong`、`c_ulonglong`、`c_float`、`c_double`、`wchar_t`、`size_t`、`ssize_t`、`ptrdiff_t`。按编译目标选择宽度和符号，例如 64 位 Windows 的 `c_long` 是 `i32`。字符串指针使用字节视图，单个按值传入的 C `char` 使用 `ffi::c_char`。
 
+数值别名可以直接做显式转换，例如 `ffi::c_ulong(bytes.len())`。窄化前先按目标检查范围。
+
+## 从 C 头文件生成绑定
+
+在仓库根目录进入 `pixi shell`，运行下面的命令即可编译[单调时钟示例](../examples/cffi/clock.dx)。
+
+```sh
+cargo build --workspace
+mkdir -p target/clock-demo/app/src
+target/debug/deox-bindgen --header time.h --function clock_gettime \
+  --record timespec --constant CLOCK_MONOTONIC -o target/clock-demo/clock
+printf '[dependencies]\nclock = { path = "../clock" }\n' > target/clock-demo/app/deox.toml
+cp examples/cffi/clock.dx target/clock-demo/app/src/main.dx
+target/debug/deox build target/clock-demo/app/src/main.dx -o target/clock-demo/now
+target/clock-demo/now
+```
+
+`deox-bindgen` 在生成时调用 Clang 解析 C17 声明和常量表达式。交叉生成无需运行目标程序。产物包括可读的 `src/lib.dx`、带目标的 `deox.toml` 和记录符号、字段偏移、大小、对齐等信息的 `abi.json`。生成器用 Deox 的编译期求值检查布局，失败时不写入包。日常编译可以直接导入这个包。传入 `--check` 可以检查绑定是否过期。重新生成会保留内容相同的文件及修改时间。
+
+| 选项 | 行为 |
+| --- | --- |
+| `--function f,g` | 选择固定参数的 C 函数。未展开的结构体指针保留为不透明句柄。 |
+| `--record Name` | 展开有完整定义的结构体或别名，生成 `#[repr(C)]`、公开字段和 `Copy`。内嵌记录也需选择。 |
+| `--constant A,B` | 选取整型宏或枚举常量，生成为无参数的 `comptime fn`，用 `clock::CLOCK_MONOTONIC()` 调用。 |
+| `--nullable-arg f:2` | 允许对未标注的第二个指针参数传 `None`。编号从 1 开始。 |
+| `--nonnull-return f` | 根据库的契约，把未标注的指针结果声明为非空。 |
+| `-I DIR`、`-D NAME=VALUE` | 传入头文件搜索目录和预处理宏。选择项、路径和宏都可重复。 |
+| `--target TARGET`、`--sysroot DIR`、`--clang PATH` | 使用与目标库一致的架构、SDK 和 Clang。不同编译目标使用独立的输出目录。 |
+
+生成器逐层保留 `const`、`_Nonnull` 和 `_Nullable`。指针返回值、结构体指针字段和指针槽默认可空。直接传给 C 的指针实参默认要求非空。显式标注优先，互相矛盾的命令行覆盖会报错。未标注的契约仍需对照库文档核实。保留字改名时会用 `#[link_name]` 保留链接符号。
+
+例如 [SQLite 示例](../examples/cffi/sqlite.dx) 的 `sqlite3_open` 接收一个 `sqlite3 **` 输出参数。生成的签名要求槽位地址非空，槽位里的句柄可以为空。
+
+```deox
+let mut conn:core::Option<*mut sql::sqlite3> = core::Option::None()
+let status = sql::sqlite3_open(c":memory:", ffi::as_mut_ptr(&mut conn))
+let db = Database(conn?)
+```
+
+示例在检查状态码前就接管返回的非空句柄，失败分支同样能关闭数据库。调用 `sqlite3_prepare_v2` 时允许忽略 SQL 尾部地址，因此生成时指定 `--nullable-arg sqlite3_prepare_v2:5`。完整生成、链接和运行命令见 [cffi-check.sh](../scripts/cffi-check.sh)。在 Pixi 环境中可直接运行 `pixi run cffi-check`。
+
 ## 声明和链接
 
 ```deox

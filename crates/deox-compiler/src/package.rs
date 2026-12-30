@@ -9,6 +9,7 @@ pub struct Package {
     pub resolved: BTreeMap<String, usize>,
     pub root: PathBuf,
     pub deps: HashMap<String, PathBuf>,
+    pub abi_target: Option<crate::target::Target>,
 }
 impl Package {
     pub fn discover(entry: &Path) -> Result<Self, String> {
@@ -23,6 +24,7 @@ impl Package {
                 resolved: BTreeMap::new(),
                 root: dir.to_owned(),
                 deps: HashMap::new(),
+                abi_target: None,
             })
         }
     }
@@ -33,6 +35,16 @@ impl Package {
         let manifest = text
             .parse::<toml::Table>()
             .map_err(|e| fail(e.to_string()))?;
+        let abi_target = manifest
+            .get("abi")
+            .map(|abi| {
+                let name = abi
+                    .get("target")
+                    .and_then(toml::Value::as_str)
+                    .ok_or_else(|| fail("expected a string for abi.target".into()))?;
+                crate::target::Target::parse(name).map_err(fail)
+            })
+            .transpose()?;
         let mut deps = HashMap::new();
         if let Some(values) = manifest.get("dependencies") {
             for (name, def) in values
@@ -58,6 +70,7 @@ impl Package {
             resolved: BTreeMap::new(),
             root: root.canonicalize().map_err(|e| fail(e.to_string()))?,
             deps,
+            abi_target,
         })
     }
 }

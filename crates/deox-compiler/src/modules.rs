@@ -36,6 +36,23 @@ impl Sources {
         self.target = Some(target);
         self
     }
+    pub(crate) fn validate_abi(&self) -> Result<(), String> {
+        let target = self.target.unwrap_or(crate::target::HOST);
+        for package in &self.roots {
+            if let Some(abi) = package.abi_target
+                && abi.rust != target.rust
+            {
+                return Err(format!(
+                    "{}: E0508 package ABI targets {}, compiling for {}. Regenerate bindings for --target {}",
+                    package.root.display(),
+                    abi.rust,
+                    target.rust,
+                    target.zig,
+                ));
+            }
+        }
+        Ok(())
+    }
     pub fn load(path: &str, src: &str) -> Result<Self, String> {
         Self::configured(path, src, true, true)
     }
@@ -134,6 +151,13 @@ impl Sources {
         h.update(&[self.debug as u8, self.all as u8, self.testing as u8]);
         if let Some(target) = self.target {
             h.update(target.zig.as_bytes());
+        }
+        for (id, package) in self.roots.iter().enumerate() {
+            if let Some(target) = package.abi_target {
+                h.update(b"abi-target");
+                h.update(&id.to_le_bytes());
+                h.update(target.zig.as_bytes());
+            }
         }
         h.update(&self.files.len().to_le_bytes());
         for ((offset, path), owner) in self.files.iter().zip(&self.packages) {
