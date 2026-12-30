@@ -1,0 +1,4 @@
+fn main() -> i32 {
+    f(true)
+}
+fn f(n: i32) -> i32 { n }

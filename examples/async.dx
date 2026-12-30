@@ -1,0 +1,25 @@
+async fn child(x: i32) -> i32 {
+    let local = x + 1
+    let view = &local
+    yield_now()
+    *view
+}
+
+async fn parent() -> i32 {
+    let mut sum = 0
+    let mut i = 0
+    while i < 2 {
+        sum = sum + await(child(20))
+        i = i + 1
+    }
+    sum
+}
+
+fn main() -> i32 {
+    let mut task = parent()
+    let mut pending = 0
+    while poll(&mut task) == false {
+        pending = pending + 1
+    }
+    if pending == 2 { result(&task) } else { 1 }
+}

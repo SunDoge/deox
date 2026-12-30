@@ -1,0 +1,94 @@
+use std::path::PathBuf;
+use usage_rs::{Args, Cli, Subcommands};
+
+/// Compile Deox programs and libraries
+#[derive(Cli)]
+#[usage(bin = "deox", arg_required_else_help)]
+pub struct Cli {
+    #[usage(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommands)]
+pub enum Command {
+    Build(Build),
+    Check(Check),
+}
+
+/// Check types and report reference warnings
+#[derive(Args)]
+pub struct Check {
+    pub file: String,
+    /// Diagnose uses of conflicting direct borrows
+    #[usage(long)]
+    pub borrow: bool,
+    /// Treat warnings as errors
+    #[usage(long)]
+    pub strict: bool,
+    #[usage(long)]
+    pub timings: bool,
+    #[usage(long)]
+    pub test_trace: bool,
+}
+
+/// Compile a program or emit a library, Rust bindings or IR
+#[derive(Args)]
+pub struct Build {
+    pub file: String,
+    /// Destination file
+    #[usage(short = 'o', long)]
+    pub output: Option<PathBuf>,
+    /// Optimization level (0 or 2)
+    #[usage(short = 'O', choices("0", "2"))]
+    pub level: Option<u8>,
+    /// Output format
+    #[usage(long, value_enum)]
+    pub emit: Option<Emit>,
+    /// Link a native object or library (repeatable)
+    #[usage(long)]
+    pub link: Vec<PathBuf>,
+    /// Instrument an executable with runtime diagnostics
+    #[usage(long, value_enum)]
+    pub sanitize: Option<Sanitize>,
+    /// Code generation backend
+    #[usage(long, value_enum)]
+    pub backend: Option<crate::backend::Backend>,
+    #[usage(long)]
+    pub cache_dir: Option<PathBuf>,
+    #[usage(long)]
+    pub timings: bool,
+    #[usage(long)]
+    pub test_trace: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, usage_rs::ValueEnum)]
+pub enum Emit {
+    Exe,
+    Obj,
+    Staticlib,
+    Rust,
+    LlvmIr,
+    Mir,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, usage_rs::ValueEnum)]
+pub enum Sanitize {
+    Address,
+    Leak,
+    Memory,
+    Thread,
+    /// Lifetime plus null and alignment checks with UBSan for runtime C code
+    Undefined,
+    Lifetime,
+    Borrow,
+    /// Address, leak and Deox lifetime checks
+    All,
+}
+impl Sanitize {
+    pub fn lifetime(self) -> bool {
+        matches!(
+            self,
+            Self::Lifetime | Self::Borrow | Self::Undefined | Self::All
+        )
+    }
+}

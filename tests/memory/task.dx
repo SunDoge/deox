@@ -1,0 +1,25 @@
+mod memory;
+
+async fn task()->i32 {
+    let value=42
+    let view=&value
+    yield_now()
+    *view
+}
+
+fn main()->i32 {
+    let a=limited_allocator(usize(1024))
+    let mut owner=box_in(a,task())
+    assert(poll((&mut owner).get_mut())==false)
+    let mut queue=vec_inferred(owner,a)
+    (&mut queue).reserve(usize(16))
+    let item=(&mut queue).get_mut(usize(0))
+    assert(poll(item.get_mut()))
+    result((&queue).get(usize(0)).get())
+}
+
+fn vec_inferred<T:Move>(item:T,a:Allocator)->Vec<T>{
+    let mut queue=vec_in::<T>(a)
+    (&mut queue).push(item)
+    queue
+}

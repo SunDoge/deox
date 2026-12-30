@@ -1,0 +1,24 @@
+trait Hash {
+    fn hash(&self) -> u64
+}
+
+struct Image { id: i32 }
+struct Option<T> { value: T }
+struct Vec<T> { first: T }
+
+impl Hash for Image {
+    fn hash(&self) -> u64 { u64(self.id) }
+}
+impl<T: Hash> Hash for Option<T> {
+    fn hash(&self) -> u64 { (&self.value).hash() }
+}
+impl<T: Hash> Hash for Vec<T> {
+    fn hash(&self) -> u64 { (&self.first).hash() }
+}
+
+fn digest<T: Hash>(x: &T) -> u64 { x.hash() }
+
+fn main() -> i32 {
+    let values = Vec(Option(Image(42)))
+    i32(digest(&values))
+}

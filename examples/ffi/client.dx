@@ -1,0 +1,5 @@
+extern "C" fn rust_accept(value: u8) -> bool;
+fn main() -> i32 {
+    if rust_accept(u8(255)) { return 42 }
+    0
+}

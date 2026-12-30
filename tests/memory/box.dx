@@ -1,0 +1,9 @@
+mod memory;
+fn main()->i32{
+    let mut owner=boxed(1)
+    let view=(&owner).get()
+    let mut moved=owner
+    let write=(&mut moved).get_mut()
+    *write=42
+    *view
+}

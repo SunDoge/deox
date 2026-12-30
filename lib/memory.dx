@@ -1,0 +1,91 @@
+mod core;
+
+// A zero limit selects the system allocator without a per-allocation cap.
+struct Allocator { limit:usize }
+impl Copy for Allocator {}
+fn allocator()->Allocator { Allocator(usize(0)) }
+fn limited_allocator(bytes:usize)->Allocator {
+    assert(usize(0)<bytes)
+    Allocator(bytes)
+}
+
+#[storage] struct Allocation {}
+#[storage] struct Box<T> {}
+#[storage] struct Vec<T:Move> {}
+#[storage] struct String {}
+
+impl Allocator {
+    fn allocate(self,n:usize)->Option<Allocation> {
+        let block=mem_alloc(self.limit,n)
+        if mem_valid(&block) { Option::Some(block) }
+        else { Option::None::<Allocation>() }
+    }
+    fn deallocate(self,block:Allocation)->() {}
+}
+impl Allocation {
+    fn bytes(&self)->&[u8] { mem_view(self) }
+    fn bytes_mut(&mut self)->&mut [u8] { mem_view_mut(self) }
+}
+impl<T> Box<T> {
+    fn get(&self)->&T { mem_ref(self) }
+    fn get_mut(&mut self)->&mut T { mem_ref_mut(self) }
+}
+
+fn vec_in<T:Move>(a:Allocator)->Vec<T> { mem_vec::<T>(a.limit) }
+fn vec<T:Move>()->Vec<T> { vec_in::<T>(allocator()) }
+impl<T:Move> Vec<T> {
+    fn allocator(&self)->Allocator { Allocator(mem_limit(self)) }
+    fn capacity(&self)->usize { mem_capacity(self) }
+    fn as_slice(&self)->&[T] { mem_view(self) }
+    fn get(&self,i:usize)->&T { &mem_view(self)[i] }
+    fn get_mut(&mut self,i:usize)->&mut T { &mut mem_view_mut(self)[i] }
+    fn as_mut_slice(&mut self)->&mut [T] { mem_view_mut(self) }
+    fn try_reserve(&mut self,extra:usize)->bool { mem_reserve(self,extra) }
+    fn reserve(&mut self,extra:usize)->() { assert(mem_reserve(self,extra)) }
+    fn try_push(&mut self,x:T)->bool {
+        if mem_reserve(self,usize(1)) {
+            mem_push(self,x)
+            true
+        } else { false }
+    }
+    fn push(&mut self,x:T)->() { assert(self.try_push(x)) }
+    fn pop(&mut self)->Option<T> {
+        if self.len()==usize(0) {Option::None::<T>()}
+        else { Option::Some(mem_pop(self)) }
+    }
+    fn truncate(&mut self,n:usize)->() {
+        while n<self.len() { mem_pop(self); }
+    }
+    fn clear(&mut self)->() { self.truncate(usize(0)) }
+}
+
+fn string_in(a:Allocator)->String { mem_string(a.limit) }
+fn string(bytes:&[u8])->String {
+    let mut s=string_in(allocator())
+    (&mut s).push_str(bytes)
+    s
+}
+impl String {
+    fn allocator(&self)->Allocator { Allocator(mem_limit(self)) }
+    fn capacity(&self)->usize { mem_capacity(self) }
+    fn as_bytes(&self)->&[u8] { mem_view(self) }
+    fn try_reserve(&mut self,extra:usize)->bool { mem_reserve(self,extra) }
+    fn reserve(&mut self,extra:usize)->() { assert(mem_reserve(self,extra)) }
+    fn try_push_str(&mut self,bytes:&[u8])->bool { mem_append(self,bytes) }
+    fn push_str(&mut self,bytes:&[u8])->() { assert(mem_append(self,bytes)) }
+    fn clear(&mut self)->() { mem_clear(self) }
+}
+
+fn try_string_in(a:Allocator,bytes:&[u8])->Option<String>{
+    let mut text=string_in(a)
+    if (&mut text).try_push_str(bytes) {Option::Some(text)}
+    else {Option::None::<String>()}
+}
+
+// The block executes after the destination is available, including for !Move.
+#[trailing]
+fn init<T>(build:fn()->T)->T {build()}
+#[trailing]
+fn box_init_in<T>(a:Allocator,build:fn()->T)->Box<T>{box_in(a,build())}
+#[trailing]
+fn try_box_init_in<T>(a:Allocator,build:fn()->T)->Option<Box<T>>{try_box_in(a,build())}

@@ -1,0 +1,202 @@
+use deox::{Timer, check_source, compile};
+use std::{fs, os::unix::process::ExitStatusExt, process::Command};
+const IMAGE: &str = include_str!("../examples/image.dx");
+fn native(label: &str, src: &str, trap: bool) {
+    let dir = std::env::temp_dir().join(format!("deox-view-{label}-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("input.dx");
+    let exe = dir.join("image");
+    fs::write(&input, src).unwrap();
+    for opt in ["-O0", "-O2"] {
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_deox"))
+                .arg("build")
+                .arg(&input)
+                .args([opt, "-o"])
+                .arg(&exe)
+                .status()
+                .unwrap()
+                .success(),
+            "{label}"
+        );
+        let status = Command::new(&exe).current_dir(&dir).status().unwrap();
+        if trap {
+            assert_eq!(status.signal(), Some(4), "{label} {opt}")
+        } else {
+            assert_eq!(status.code(), Some(42))
+        }
+    }
+    fs::remove_dir_all(dir).unwrap()
+}
+#[test]
+fn padded_crop_and_ir() {
+    let build = || compile(IMAGE, "image.dx", false, &mut Timer::new(false)).unwrap();
+    let before = build();
+    native("before", IMAGE, false);
+    let warnings = check_source(IMAGE, "image.dx", &mut Timer::new(false), false).unwrap();
+    assert!(warnings.is_empty(), "{warnings}");
+    assert_eq!(before, build());
+    native("after", IMAGE, false);
+    assert!(
+        before.contains("llvm.umul.with.overflow.i64")
+            && before.contains("llvm.uadd.with.overflow.i64")
+    );
+    assert!(!before.contains("noalias"));
+    for (label, replace) in [
+        ("width", "crop(img, two, one, two, two)"),
+        ("origin", "crop(img, usize(4), one, two, two)"),
+        (
+            "overflow",
+            "crop(ImageView(img.pixels, img.width, img.height, usize(2147483647) * usize(2147483647) * usize(4)), one, one, two, two)",
+        ),
+    ] {
+        native(
+            label,
+            &IMAGE.replace("crop(img, one, one, two, two)", replace),
+            true,
+        )
+    }
+}
+#[test]
+fn bounds_and_writes() {
+    native(
+        "mut",
+        r#"fn main()->i32{
+ let mut a=[10,20]
+ let s=&mut a[0..2]
+ s[0]=22
+ let mut b=s[1]
+ let r=&mut b
+ *r=*r+s[0]
+ b
+}"#,
+        false,
+    );
+    for (label, expr) in [
+        ("empty", "a[0..0][0]"),
+        ("past", "a[2]"),
+        ("reverse", "a[1..0][0]"),
+        ("big", "a[0..3][0]"),
+        ("underflow", "i32(usize(0)-usize(1))"),
+        (
+            "mul",
+            "i32(usize(10000000)*usize(10000000)*usize(10000000))",
+        ),
+    ] {
+        native(
+            label,
+            &format!("fn main()->i32{{let a=[1,2];{expr}}}"),
+            true,
+        )
+    }
+}
+#[test]
+fn warnings_are_independent() {
+    let file = std::env::temp_dir().join(format!("deox-check-{}.dx", std::process::id()));
+    for (src, code) in [
+        (
+            "fn view()->&[i32]{let data=[1,2]; &data[0..2]} fn main()->i32{0}",
+            "W0301",
+        ),
+        ("fn main()->i32{let p=&(1+1); 0}", "W0302"),
+        (
+            "struct R{x:i32} fn main()->i32{let a=R(1);let v=&a.x;let b=a;*v}",
+            "W0303",
+        ),
+        (
+            "fn main()->i32{let p=if true {let a=1;&a}else{return 0}; *p}",
+            "W0303",
+        ),
+    ] {
+        fs::write(&file, src).unwrap();
+        for strict in [false, true] {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_deox"));
+            c.arg("check").arg(&file).env("PATH", "");
+            if strict {
+                c.arg("--strict");
+            }
+            let out = c.output().unwrap();
+            let msg = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.success(), !strict, "{msg}");
+            assert!(msg.contains(code), "{msg}")
+        }
+    }
+    fs::remove_file(file).unwrap();
+}
+#[test]
+fn reject_mutability_and_reference_moves() {
+    for body in [
+        "let x=1; let a=&mut x",
+        "let x=1;let a=&x;*a=2",
+        "let a=[1];a[0]=2",
+        "let x=R(1);let a=&x;let b=*a",
+        "let mut v=1;let a=&mut v;let b=a;*a=2",
+    ] {
+        let s = format!("struct R{{x:i32}} fn main()->i32{{{body};0}}");
+        assert!(
+            compile(&s, "bad", false, &mut Timer::new(false)).is_err(),
+            "{s}"
+        );
+        assert!(
+            check_source(&s, "bad", &mut Timer::new(false), false).is_err(),
+            "{s}"
+        )
+    }
+}
+#[test]
+fn borrowed_method_and_inline_storage() {
+    let src = r#"
+ struct Buffer { values:[i32;2] }
+ impl Buffer {fn view(&self)->&[i32] { &self.values[0..2] }}
+ fn main()->i32 {
+    let mut buf=Buffer([20,21])
+    let v=(&buf).view()
+    buf.values[1]=22
+    v[0]+v[1]
+ }
+ "#;
+    let warnings = check_source(src, "buf.dx", &mut Timer::new(false), false).unwrap();
+    assert!(warnings.is_empty(), "{warnings}");
+    native("inline", src, false);
+}
+#[test]
+fn freeze_pointer_and_project_writable_views() {
+    native(
+        "freeze",
+        r#"
+ fn main()->i32{
+ let mut a=0
+ let mut b=0
+ let mut p=&mut a
+ *p=if true {p=&mut b;42} else {0}
+ a
+ }
+ "#,
+        false,
+    );
+    native(
+        "writable",
+        r#"
+ struct View{pixels:&mut [i32]}
+ fn main()->i32{
+ let mut a=[0,0]
+ let view=View(&mut a[0..2])
+ view.pixels[1]=40
+ let r=&mut view.pixels[1]
+ let s=&mut *r
+ *s=*r+2
+ a[1]
+ }
+ "#,
+        false,
+    );
+    native(
+        "nested-field",
+        r#"
+ struct P{x:i32}
+ struct Q{p:&P}
+ fn main()->i32{let p=P(42);let q=Q(&p);q.p.x}
+ "#,
+        false,
+    )
+}

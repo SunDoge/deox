@@ -1,0 +1,274 @@
+use deox::{Timer, compile};
+use std::{fs, process::Command};
+const HASH: &str = include_str!("../examples/hash.dx");
+fn ir(src: &str) -> Result<String, String> {
+    compile(src, "test.dx", false, &mut Timer::new(false))
+}
+fn run(label: &str, src: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("dx-gen-{label}-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("test.dx");
+    let exe = dir.join("test");
+    fs::write(&input, src).unwrap();
+    let mut metrics = String::new();
+    for opt in ["-O0", "-O2"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_deox"))
+            .arg("build")
+            .arg(&input)
+            .args([opt, "--timings", "-o"])
+            .arg(&exe)
+            .output()
+            .unwrap();
+        metrics = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{metrics}");
+        assert_eq!(Command::new(&exe).status().unwrap().code(), Some(42));
+    }
+    fs::remove_dir_all(dir).unwrap();
+    metrics
+}
+#[test]
+fn nested_goals() {
+    run("hash", HASH);
+    let start = HASH.find("impl Hash for Image").unwrap();
+    let end = HASH.find("impl<T").unwrap();
+    let error = ir(&format!("{}{}", &HASH[..start], &HASH[end..])).unwrap_err();
+    assert!(
+        error.contains("Vec<Option<Image>>: Hash -> Option<Image>: Hash -> Image: Hash"),
+        "{error}"
+    );
+}
+#[test]
+fn conflict_and_well_formedness() {
+    for decl in [
+        "impl<T> Hash for Vec<T>{ fn hash(&self)->u64{u64(0)} }",
+        "impl<T> Hash for T {}",
+        "impl Hash for Vec<Image> {}",
+        "impl<T> Hash for Vec<Option<T>> {}",
+        "type A=B type B=A",
+        "fn unused<T>(x:&T)->u64{x.hash()}",
+        "trait Bad{fn a(self)->i32 fn a(self)->i32}",
+        "fn invalid<T>(x:T)->i32{let a=x;let b=x;0}",
+        "struct Pair<A,B>{a:A,b:B} impl<T> Hash for Pair<T,T>{}",
+        "trait Bad{fn a(&self)->i32} impl Bad for Image {fn a(self)->i32{0}}",
+    ] {
+        assert!(ir(&format!("{HASH}\n{decl}")).is_err(), "{decl}")
+    }
+}
+#[test]
+fn qualified_methods_and_priority() {
+    let base = r#"
+ struct Data{x:i32}
+ trait A{fn read(&self)->i32}
+ trait B{fn read(&self)->i32}
+ impl A for Data{fn read(&self)->i32{self.x}}
+ impl B for Data{fn read(&self)->i32{2}}
+ type Db=Data
+ fn get(x:&Db)->i32{x.read()}
+ fn main()->i32{let d=Data(40);get(&d)}
+ "#;
+    assert!(ir(base).unwrap_err().contains("E0403"));
+    run(
+        "qualified",
+        &base.replace("x.read()", "A::read(x)+B::read(x)"),
+    );
+    run(
+        "inherent",
+        &format!("{base} impl Data {{fn read(&self)->i32{{42}}}}"),
+    );
+}
+#[test]
+fn one_hundred_calls_one_body() {
+    let calls = "digest(&x);".repeat(99);
+    let src = format!(
+        "trait Hash{{fn hash(&self)->i32}} struct X{{n:i32}} impl Hash for X{{fn hash(&self)->i32{{self.n}}}} fn digest<T:Hash>(x:&T)->i32{{x.hash()}} fn main()->i32{{let x=X(42);{calls}digest::<X>(&x)}}"
+    );
+    let stats = run("count", &src);
+    for line in [
+        "generic bodies checked: 1",
+        "instances: 1",
+        "cache hits: 99",
+    ] {
+        assert!(stats.lines().any(|s| s == line), "{stats}")
+    }
+    assert_eq!(
+        ir(&src)
+            .unwrap()
+            .matches("define internal i32 @digest.")
+            .count(),
+        1
+    );
+}
+#[test]
+fn expansion_limit() {
+    let src = "struct Wrap<T>{x:T} fn f<T>(x:T)->i32{f(Wrap(x))} fn main()->i32{f(1)}";
+    assert!(ir(src).unwrap_err().contains("E0404"));
+}
+#[test]
+fn generic_copy_and_scalar_impl() {
+    let src = r#"
+ struct Pair<T>{left:T,right:T}
+ impl<T:Copy> Copy for Pair<T>{}
+ trait Count { fn count(&self)->i32 }
+ impl Count for i32 { fn count(&self)->i32{*self} }
+ fn twice<T:Copy>(x:T)->Pair<T>{Pair(x,x)}
+ fn main()->i32{
+ let a=twice(21)
+ let b=a
+ (&a.left).count()+b.right
+ }
+ "#;
+    run("copy", src);
+    assert!(ir(&src.replace("impl<T:Copy>", "impl<T>")).is_err());
+}
+#[test]
+fn generic_field_in_concrete_layout() {
+    run(
+        "layout",
+        "struct Wrap<T>{x:T} struct Concrete{w:Wrap<i32>} fn main()->i32{let a=Concrete(Wrap(42));a.w.x}",
+    );
+}
+
+#[test]
+fn trailing_calls() {
+    let example = include_str!("../examples/trailing.dx");
+    run("trailing", example);
+    let code = ir(example).unwrap();
+    assert!(!code.contains("@map(") && !code.contains("malloc"));
+    run(
+        "nested-trailing",
+        r#"
+#[trailing]
+fn pair(f:fn(i32,i32)->i32)->i32 { f(40, f(1,1)) }
+#[trailing]
+fn once(f:fn()->i32)->i32 { f() }
+#[trailing]
+fn forward(f:fn()->i32)->i32 { once { f() } }
+fn main()->i32 {
+    let x=10
+    forward { pair { x, y -> x+y } }
+}"#,
+    );
+    run(
+        "method-trailing",
+        r#"
+struct X{n:i32}
+impl X {
+    #[trailing]
+    fn map(&self, f:fn(i32)->i32)->i32{f(self.n)}
+}
+fn yes()->bool{true}
+fn main()->i32{
+    let x=X{n:40}
+    while yes() {break}
+    if yes() { (&x).map { v -> v+2 } } else { 0 }
+}"#,
+    );
+    run(
+        "infer-trailing",
+        r#"
+#[trailing]
+fn convert<T,U>(value:T,f:fn(T)->U)->U{f(value)}
+fn main()->i32{
+    if (convert(5) { x -> x==5 }) {42} else {0}
+}"#,
+    );
+}
+#[test]
+fn require_trailing_attribute() {
+    for src in [
+        "fn plain()->i32{1} fn main()->i32{plain() {42}}",
+        "fn plain(f:fn()->i32)->i32{f()} fn main()->i32{plain {42}}",
+        "#[trailing] fn bad()->i32{1} fn main()->i32{bad()}",
+        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(1)} fn main()->i32{f()}",
+        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(1)} fn main()->i32{f {42}}",
+        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(1)} fn main()->i32{f {v -> true}}",
+        "#[trailing] fn f(cb:fn(i32)->i32)->i32{cb(true)} fn main()->i32{42}",
+        "#[trailing] fn f(cb:fn()->i32)->i32{cb()} fn main()->i32{f {return 42}}",
+    ] {
+        let err = ir(src).unwrap_err();
+        assert!(err.contains("E08"), "{src}: {err}");
+    }
+}
+
+#[test]
+fn try_blocks() {
+    run("try-example", include_str!("../examples/try.dx"));
+    run(
+        "try-nested",
+        r#"
+mod core;
+fn pass<T,E>(r:Result<T,E>)->Result<T,E>{try {r?}}
+fn inc(v:Option<i32>)->Option<i32>{
+    let x=v?
+    Option::Some(x+1)
+}
+fn main()->i32{
+    let x=try {
+        let y=try { inc(Option::None::<i32>())? + 10 }
+        let a=unwrap_or(y,40)
+        pass(Result::Ok::<i32,i32>(a))?+2
+    }
+    match x { Ok(n)=>n, Err(_)=>0 }
+}"#,
+    );
+    run(
+        "try-inline",
+        r#"
+mod core;
+#[trailing]
+fn apply(cb:fn()->Result<i32,i32>)->Result<bool,i32>{
+    let n=cb()?
+    Result::Ok::<bool,i32>(n==42)
+}
+fn main()->i32{
+    let value=try {
+        let b=apply { try {Result::Err::<i32,i32>(42)?} }?
+        if b {1} else {0}
+    }
+    match value {Err(e)=>e, Ok(_)=>0}
+}"#,
+    );
+    run(
+        "try-async",
+        r#"
+mod core;
+async fn task()->i32{
+    let answer=try {
+        let x=Option::Some(41)?
+        yield_now()
+        x+1
+    }
+    unwrap_or(answer,0)
+}
+fn main()->i32{
+    let mut t=task()
+    poll(&mut t)
+    poll(&mut t)
+    result(&t)
+}"#,
+    );
+    run(
+        "try-hint",
+        r#"
+mod core;
+fn main()->i32{
+    let ok=try::<Result<(),i32>> {}
+    let x=try::<Option<i32>> {42}
+    match ok {Ok=>unwrap_or(x,0), Err(_)=>0}
+}"#,
+    );
+}
+#[test]
+fn try_type_errors() {
+    for body in [
+        "let x=try {1}",
+        "let x=try {1?}",
+        "let x=Option::Some(0)?",
+        "let x=try {Option::Some(1)?+Result::Ok::<i32,i32>(0)?}",
+        "let x=try {Result::Ok::<i32,bool>(1)?+Result::Ok::<i32,i32>(0)?}",
+        "let x=try::<Option<bool>> {42}",
+    ] {
+        let e = ir(&format!("mod core;fn main()->i32{{{body};42}}")).unwrap_err();
+        assert!(e.contains("E0901"), "{body}: {e}");
+    }
+}

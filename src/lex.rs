@@ -1,0 +1,106 @@
+use crate::syntax::*;
+
+#[derive(Clone, Copy)]
+pub struct Token<'a> {
+    pub text: &'a str,
+    pub span: Span,
+    pub newline: bool,
+}
+
+pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
+    let b = src.as_bytes();
+    let mut out = vec![];
+    let (mut i, mut depth, mut newline) = (0, 0usize, false);
+    loop {
+        let start = i;
+        let span = |end| Span {
+            file: 0,
+            start,
+            end,
+        };
+        match b.get(i) {
+            None => {
+                out.push(Token {
+                    text: "",
+                    span: span(i),
+                    newline,
+                });
+                break;
+            }
+            Some(b' ' | b'\t' | b'\r') => {
+                i += 1;
+                continue;
+            }
+            Some(b'\n') => {
+                newline |= depth == 0;
+                i += 1;
+                continue;
+            }
+            Some(b'/') if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1
+                }
+                continue;
+            }
+            Some(b'a'..=b'z' | b'A'..=b'Z' | b'_') => {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1
+                }
+            }
+            Some(b'0'..=b'9') => {
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1
+                }
+            }
+            Some(b'"') => {
+                i += 1;
+                loop {
+                    match b.get(i) {
+                        Some(b'"') => {
+                            i += 1;
+                            break;
+                        }
+                        Some(b'\\') => {
+                            i += 1;
+                            if !matches!(b.get(i), Some(b'\\' | b'"' | b'n' | b'r' | b't' | b'0')) {
+                                return Err(span(i).error("E0001 invalid string escape"));
+                            }
+                            i += 1;
+                        }
+                        Some(b'\n' | b'\r') | None => {
+                            return Err(span(i).error("E0001 unterminated string"));
+                        }
+                        _ => i += 1,
+                    }
+                }
+            }
+            Some(b'(') => {
+                depth += 1;
+                i += 1
+            }
+            Some(b')') => {
+                depth = depth.saturating_sub(1);
+                i += 1
+            }
+            Some(b'#') if b.get(i + 1) == Some(&b'[') => i += 1,
+            Some(b':') if b.get(i + 1) == Some(&b':') => i += 2,
+            Some(b'.') if b.get(i + 1) == Some(&b'.') => i += 2,
+            Some(b'<') if b.get(i + 1) == Some(&b'=') => i += 2,
+            Some(b'-') if b.get(i + 1) == Some(&b'>') => i += 2,
+            Some(b'>' | b'[' | b']' | b'&' | b'*' | b'-' | b'<') => i += 1,
+            Some(b'=') if matches!(b.get(i + 1), Some(b'=' | b'>')) => i += 2,
+            Some(b'?' | b'.' | b'{' | b'}' | b',' | b':' | b';' | b'+' | b'=') => i += 1,
+            _ => {
+                return Err(span(i + src[i..].chars().next().unwrap().len_utf8())
+                    .error("E0001 invalid character"));
+            }
+        }
+        out.push(Token {
+            text: &src[start..i],
+            span: span(i),
+            newline,
+        });
+        newline = false;
+    }
+    Ok(out)
+}

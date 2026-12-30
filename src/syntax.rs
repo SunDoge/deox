@@ -1,0 +1,394 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Span {
+    pub file: u32,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Span {
+    pub fn to(self, last: Self) -> Self {
+        Self {
+            end: last.end,
+            ..self
+        }
+    }
+
+    pub fn error(self, msg: impl Into<String>) -> Error {
+        Error(self, msg.into())
+    }
+}
+
+pub struct Error(pub Span, pub String);
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Hash, Eq)]
+pub enum Ty {
+    I32,
+    Bool,
+    Never,
+    Unit,
+    Param(usize),
+    // Only legal in a specialization argument list, never in storage.
+    Const(Value),
+    App(usize, usize),
+    Struct(usize),
+    U8,
+    Usize,
+    U64,
+    Ref(usize, bool),
+    Slice(usize, bool),
+    Array(usize, Length),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Mul,
+    Sub,
+    Lt,
+    Le,
+    Add,
+    Eq,
+}
+
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
+pub enum Value {
+    Unit,
+    Int(i32),
+    Usize(u64),
+    Bool(bool),
+}
+
+impl Value {
+    // Shared by mandatory CTFE and optional MIR folding. None preserves
+    // a runtime trap when the expression is not a mandatory constant.
+    pub fn binary(self, op: Op, rhs: Self) -> Option<Self> {
+        if op == Op::Eq {
+            return Some(Self::Bool(self == rhs));
+        }
+        match (self, rhs) {
+            (Self::Int(a), Self::Int(b)) => Some(match op {
+                Op::Add => Self::Int(a.wrapping_add(b)),
+                Op::Sub => Self::Int(a.wrapping_sub(b)),
+                Op::Mul => Self::Int(a.wrapping_mul(b)),
+                Op::Lt => Self::Bool(a < b),
+                Op::Le => Self::Bool(a <= b),
+                Op::Eq => unreachable!(),
+            }),
+            (Self::Usize(a), Self::Usize(b)) => Some(match op {
+                Op::Add => Self::Usize(a.checked_add(b)?),
+                Op::Sub => Self::Usize(a.checked_sub(b)?),
+                Op::Mul => Self::Usize(a.checked_mul(b)?),
+                Op::Lt => Self::Bool(a < b),
+                Op::Le => Self::Bool(a <= b),
+                Op::Eq => unreachable!(),
+            }),
+            _ => None,
+        }
+    }
+    pub fn ty(self) -> Ty {
+        match self {
+            Self::Unit => Ty::Unit,
+            Self::Int(_) => Ty::I32,
+            Self::Usize(_) => Ty::Usize,
+            Self::Bool(_) => Ty::Bool,
+        }
+    }
+}
+
+// Parsed expressions carry a tree height. Resolution replaces it with the type.
+pub type Height = usize;
+
+pub struct Program {
+    pub functions: Vec<Function>,
+    pub types: Types,
+}
+#[derive(Default, Debug)]
+pub struct Types {
+    pub record_params: Vec<Vec<Option<Ty>>>,
+    pub literals: Vec<Vec<u8>>,
+    pub storage: std::collections::HashMap<usize, Storage>,
+    pub fixed: std::collections::HashSet<usize>,
+    pub move_bounds: std::collections::HashMap<usize, Vec<usize>>,
+    pub coroutines: std::collections::BTreeMap<String, usize>,
+    pub imports: std::collections::HashSet<String>,
+    pub exports: std::collections::HashSet<String>,
+    pub c_records: std::collections::BTreeSet<usize>,
+    pub externals: std::collections::HashSet<String>,
+    pub app_index: std::cell::RefCell<std::collections::HashMap<Vec<Ty>, usize>>,
+    pub apps: std::cell::RefCell<Vec<Vec<Ty>>>,
+    pub traits: std::collections::BTreeMap<String, Trait>,
+    pub implementations: std::collections::HashMap<(String, Ty), Implementation>,
+    pub env: std::cell::RefCell<Generics>,
+    pub elements: std::cell::RefCell<Vec<Ty>>,
+    pub records: Vec<Record>,
+    pub trace: bool,
+    pub lifetime: bool,
+}
+#[derive(Debug)]
+pub struct Record {
+    pub enumeration: bool,
+    pub arity: usize,
+    pub name: Name,
+    pub fields: Vec<(Name, Ty)>,
+    pub copy: bool,
+    pub hook: Option<usize>,
+}
+impl Types {
+    pub fn intern(&self, t: Ty) -> usize {
+        let mut v = self.elements.borrow_mut();
+        if let Some(i) = v.iter().position(|x| *x == t) {
+            return i;
+        }
+        v.push(t);
+        v.len() - 1
+    }
+    pub fn elem(&self, id: usize) -> Ty {
+        self.elements.borrow()[id]
+    }
+    pub fn references(&self, t: Ty) -> bool {
+        match t {
+            Ty::Ref(..) | Ty::Slice(..) => true,
+            Ty::Array(i, _) => self.references(self.elem(i)),
+            Ty::Struct(i) => self.records[i].fields.iter().any(|f| self.references(f.1)),
+            _ => false,
+        }
+    }
+
+    pub fn reflected_fields(&self, t: Ty, s: Span) -> Result<&[(Name, Ty)]> {
+        if let Some(i) = t.head()
+            && !self.records[i].enumeration
+            && !self.storage.contains_key(&i)
+        {
+            return Ok(&self.records[i].fields);
+        }
+        Err(s.error("E0604 fields requires a non-opaque struct"))
+    }
+
+    pub fn frame(&self, t: Ty) -> bool {
+        matches!(t,Ty::Struct(i) if self.coroutines.values().any(|&id|id==i))
+    }
+    pub fn copy(&self, t: Ty) -> bool {
+        match t {
+            Ty::Param(i) => self
+                .env
+                .borrow()
+                .get(i)
+                .is_some_and(|g| g.bounds.iter().any(|b| b.0 == "Copy")),
+            Ty::App(..) => crate::traits::Solver::default()
+                .prove(self, &self.env.borrow(), "Copy", t)
+                .is_ok(),
+            Ty::Struct(i) => self.records[i].copy,
+            Ty::Ref(_, true) | Ty::Slice(_, true) => false,
+            Ty::Array(i, _) => self.copy(self.elem(i)),
+            _ => true,
+        }
+    }
+    pub fn record(&self, name: &str) -> Option<usize> {
+        self.records.iter().position(|r| r.name.0 == name)
+    }
+}
+#[derive(Clone)]
+pub struct Callback {
+    pub name: Name,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+pub struct Function {
+    pub callback: Option<Callback>,
+    pub attrs: Vec<Expr<Name, Name, Height>>,
+    pub constant: bool,
+    pub generics: Generics,
+    pub name: Name,
+    pub params: Vec<(Name, Ty)>,
+    pub ret: Ty,
+    pub body: Block<Name, Name, Height>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Name(pub String, pub Span);
+
+#[derive(Clone)]
+pub struct Block<L, D, T> {
+    pub stmts: Vec<Stmt<L, D, T>>,
+    pub tail: Option<Box<Expr<L, D, T>>>,
+    pub end: Span,
+}
+
+#[derive(Clone)]
+pub enum Stmt<L, D, T> {
+    While(Expr<L, D, T>, Block<L, D, T>),
+    Jump(bool, Span),
+    Let(L, bool, Expr<L, D, T>),
+    Set(L, Expr<L, D, T>),
+    Return(Expr<L, D, T>),
+    Discard(Expr<L, D, T>),
+}
+
+#[derive(Clone)]
+pub struct Expr<L, D, T> {
+    pub kind: Kind<L, D, T>,
+    pub span: Span,
+    pub info: T,
+}
+
+#[derive(Clone)]
+pub enum Kind<L, D, T> {
+    Try(Block<L, D, T>, Option<Ty>),
+    // Whether the propagation target is the function instead of a local try.
+    Question(Box<Expr<L, D, T>>, bool),
+    Lambda(Vec<L>, Block<L, D, T>),
+    Invoke(Vec<Expr<L, D, T>>),
+    Inline(Vec<(L, Expr<L, D, T>)>, Block<L, D, T>),
+    Match(Box<Expr<L, D, T>>, Vec<Arm<L, D, T>>),
+    Builtin(Builtin, Vec<Expr<L, D, T>>),
+    Field(Box<Expr<L, D, T>>, String, usize),
+    Construct(usize, Vec<(usize, Expr<L, D, T>)>),
+    Trace(Box<Expr<L, D, T>>),
+    Lit(Value),
+    Read(L),
+    Call(D, Vec<Expr<L, D, T>>, Vec<Ty>),
+    Binary(Op, Box<Expr<L, D, T>>, Box<Expr<L, D, T>>),
+    If(Box<Expr<L, D, T>>, Block<L, D, T>, Block<L, D, T>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Builtin {
+    Text(usize),
+    Heap(Heap, Ty),
+    Eval,
+    Param(usize),
+    Property(Property, Ty),
+    Fields(Ty),
+    FieldName(Ty, usize),
+    FieldSize(Ty, usize),
+    Size(Ty),
+    Same(Ty, Ty),
+    Chosen(bool),
+    Array,
+    Borrow(bool),
+    Reborrow(bool),
+    Load,
+    Store,
+    Slice(bool),
+    IndexRef(bool),
+    Index,
+    SetIndex,
+    Len,
+    Cast(Ty),
+    Assert,
+    Arithmetic(Op),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storage {
+    Allocation,
+    Box,
+    Vec,
+    String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heap {
+    Alloc,
+    AllocBox,
+    Valid,
+    NewVec,
+    NewString,
+    View(bool),
+    Ref(bool),
+    Capacity,
+    Limit,
+    Reserve,
+    Push,
+    Pop,
+    Append,
+    Clear,
+    BoxInit(bool),
+    Commit,
+}
+
+impl Ty {
+    pub fn check_kind(&mut self, expected: Option<Ty>, env: &Generics, span: Span) -> Result<()> {
+        if let (Some(Ty::Usize), Ty::Const(Value::Int(n))) = (expected, *self)
+            && n >= 0
+        {
+            *self = Ty::Const(Value::Usize(n as u64));
+        }
+        let actual = match *self {
+            Ty::Const(v) => Some(v.ty()),
+            Ty::Param(i) => env.get(i).and_then(|g| g.value),
+            _ => None,
+        };
+        if actual != expected {
+            return Err(span.error("E0604 type/comptime argument mismatch"));
+        }
+        Ok(())
+    }
+    pub fn numeric(self) -> bool {
+        matches!(self, Self::I32 | Self::Usize | Self::U8 | Self::U64)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Property {
+    Copy,
+    Move,
+    Align,
+    Fields,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Length {
+    Fixed(u64),
+    Param(usize),
+}
+impl Length {
+    pub fn arg(self) -> Ty {
+        match self {
+            Self::Fixed(n) => Ty::Const(Value::Usize(n)),
+            Self::Param(i) => Ty::Param(i),
+        }
+    }
+    pub fn get(self) -> u64 {
+        let Self::Fixed(n) = self else {
+            unreachable!("unspecialized length")
+        };
+        n
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Generic {
+    pub name: Name,
+    pub bounds: Vec<Name>,
+    pub value: Option<Ty>,
+    // Position in the source call for a parameter written inside parentheses.
+    pub position: Option<usize>,
+}
+pub type Generics = Vec<Generic>;
+#[derive(Debug)]
+pub struct Trait {
+    pub span: Span,
+    pub methods: std::collections::BTreeMap<String, Prototype>,
+}
+#[derive(Debug)]
+pub struct Prototype {
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+#[derive(Debug)]
+pub struct Implementation {
+    pub span: Span,
+    pub generics: Generics,
+    pub permutation: Vec<usize>,
+    pub methods: std::collections::BTreeMap<String, usize>,
+}
+
+#[derive(Clone)]
+pub struct Arm<L, D, T> {
+    pub name: Name,
+    pub index: usize,
+    pub binding: Option<L>,
+    pub borrow: bool,
+    pub body: Block<L, D, T>,
+}

@@ -1,0 +1,20 @@
+comptime fn sum(n:i32)->i32 {
+    let mut i=0
+    let mut total=0
+    while i<n {
+        i=i+1
+        total=total+i
+    }
+    total
+}
+
+#[size_of::<T>() <= 8]
+fn adjust<T>(x:i32)->i32 {
+    comptime if same_type::<T,i32>() { x+1 } else { x }
+}
+
+#[sum(6)==21]
+fn main()->i32 {
+    let x=comptime(sum(6))
+    adjust::<i32>(x)+adjust::<bool>(20)
+}

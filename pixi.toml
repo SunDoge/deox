@@ -1,0 +1,19 @@
+[workspace]
+name = "deox"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+llvmdev = "23.1.*"
+clang = "23.1.*"
+llvm-tools = "23.1.*"
+
+[tasks]
+build = "cargo build --workspace"
+test = "cargo test --workspace"
+verify = { cmd = "bash scripts/verify.sh", depends-on = ["build", "test"] }
+bench = "cargo build --release && python3 scripts/bench.py"
+tpde = "bash scripts/build-tpde.sh"
+compare = { cmd = "cargo build --release && python3 scripts/compare.py", depends-on = ["tpde"] }
+incremental = "cargo build --release && python3 scripts/incremental.py"
+memory-check = { cmd = "bash scripts/memory-check.sh", depends-on = ["build"] }

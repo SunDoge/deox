@@ -1,0 +1,1318 @@
+mod type_fn;
+use crate::{
+    lex::{Token, lex},
+    syntax::*,
+};
+
+type Ast = Expr<Name, Name, Height>;
+
+pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
+    let mut tokens = lex(src)?;
+    for t in &mut tokens {
+        t.span.file = file(t.span.start)
+    }
+    let mut names = vec![];
+    let mut record_params = vec![];
+    let mut aliases = std::collections::HashMap::new();
+    for (idx, w) in tokens.windows(2).enumerate() {
+        if matches!(w[0].text, "struct" | "enum") || w[0].text == "type" {
+            if w[0].text == "type" && idx > 0 && matches!(tokens[idx - 1].text, ":" | "->") {
+                continue;
+            }
+            let name = w[1].text;
+            if names.contains(&name) || aliases.contains_key(name) {
+                return Err(w[1].span.error("E0107 duplicate type"));
+            }
+
+            if w[0].text == "type" {
+                aliases.insert(name, idx + 3);
+                continue;
+            }
+            names.push(name);
+            let mut kinds = vec![];
+            if tokens.get(idx + 2).is_some_and(|t| t.text == "<") {
+                let mut start = true;
+                for (j, t) in tokens.iter().enumerate().skip(idx + 3) {
+                    if t.text == ">" {
+                        break;
+                    }
+                    if start {
+                        kinds.push(
+                            if t.text == "comptime"
+                                && tokens.get(j + 3).is_none_or(|t| t.text != "type")
+                            {
+                                Some(scalar(tokens.get(j + 3).copied().unwrap_or(*t))?)
+                            } else {
+                                None
+                            },
+                        );
+                    }
+                    start = t.text == ",";
+                }
+            }
+            record_params.push(kinds)
+        }
+    }
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        names,
+        type_fns: Default::default(),
+        ct: Default::default(),
+        aliases,
+        expanding: vec![],
+        generics: vec![],
+        types: Types {
+            record_params,
+            ..Types::default()
+        },
+    };
+    let mut functions = vec![];
+    let mut async_bodies = vec![];
+
+    while !p.at("") {
+        p.generics.clear();
+        if p.type_function()? {
+            continue;
+        }
+        if p.at("#")
+            && p.tokens
+                .get(p.pos + 2)
+                .is_some_and(|t| t.text == "immovable")
+            && p.tokens.get(p.pos + 4).is_some_and(|t| t.text == "struct")
+        {
+            p.need("#")?;
+            p.need("[")?;
+            p.need("immovable")?;
+            p.need("]")?;
+            p.types.fixed.insert(p.types.records.len());
+        }
+        let storage = p.at("#")
+            && p.tokens.get(p.pos + 2).is_some_and(|t| t.text == "storage")
+            && p.tokens.get(p.pos + 4).is_some_and(|t| t.text == "struct");
+        if storage {
+            p.need("#")?;
+            p.need("[")?;
+            p.need("storage")?;
+            p.need("]")?;
+        }
+        if p.at("#") && p.tokens.get(p.pos + 2).is_some_and(|t| t.text == "repr") {
+            for token in ["#", "[", "repr", "(", "C", ")", "]"] {
+                p.need(token)?;
+            }
+            if storage || !p.at("struct") {
+                return Err(p.cur().span.error("E0504 expected C struct"));
+            }
+            p.types.c_records.insert(p.types.records.len());
+        }
+        if p.eat("export") {
+            p.eat("\"C\"");
+            if !p.at("fn") {
+                return Err(p.cur().span.error("E0504 expected export fn"));
+            }
+            let f = p.function(None, false)?;
+            if !f.generics.is_empty() || f.name.0 == "main" {
+                return Err(f
+                    .name
+                    .1
+                    .error("E0504 expected non-generic library function"));
+            }
+            p.types.exports.insert(f.name.0.clone());
+            functions.push(f);
+        } else if p.eat("extern") {
+            p.eat("\"C\"");
+            let span = p.cur().span;
+            p.need("fn")?;
+            let name = p.name()?;
+            let (params, ret) = p.signature(None, false, None, false)?;
+            p.need(";")?;
+            if name.0 == "main" {
+                return Err(span.error("E0504 cannot import main"));
+            }
+            p.types.imports.insert(name.0.clone());
+            p.types.externals.insert(name.0.clone());
+            functions.push(Function {
+                callback: None,
+                constant: false,
+                attrs: vec![],
+                name,
+                params,
+                ret,
+                generics: vec![],
+                body: Block {
+                    stmts: vec![],
+                    tail: None,
+                    end: span,
+                },
+            });
+        } else if p.eat("enum") {
+            let name = p.name()?;
+            p.parameters(false)?;
+            p.need("{")?;
+            let mut fields = vec![(Name("$tag".into(), name.1), Ty::I32)];
+            while !p.eat("}") {
+                let v = p.name()?;
+                if fields.iter().any(|f| f.0.0 == v.0) {
+                    return Err(v.1.error("E0501 duplicate variant"));
+                }
+                let t = if p.eat("(") {
+                    let ty = p.ty()?;
+                    p.need(")")?;
+                    ty
+                } else {
+                    Ty::Unit
+                };
+                fields.push((v, t));
+                if !p.eat(",") {
+                    p.need("}")?;
+                    break;
+                }
+            }
+            if fields.len() == 1 {
+                return Err(name.1.error("E0501 empty enum"));
+            }
+            p.types.records.push(Record {
+                name,
+                arity: p.generics.len(),
+                fields,
+                copy: false,
+                hook: None,
+                enumeration: true,
+            })
+        } else if p.eat("type") {
+            p.name()?;
+            p.need("=")?;
+            p.ty()?;
+            p.eat(";");
+        } else if p.eat("trait") {
+            let name = p.name()?;
+            p.need("{")?;
+            let mut methods = std::collections::BTreeMap::new();
+            while !p.eat("}") {
+                p.need("fn")?;
+                let method = p.name()?;
+                let (params, ret) = p.signature(Some(Ty::Param(0)), false, None, false)?;
+                let proto = Prototype {
+                    params: params.into_iter().map(|a| a.1).collect(),
+                    ret,
+                };
+                if methods.insert(method.0, proto).is_some() {
+                    return Err(method.1.error("E0401 duplicate method"));
+                }
+                p.eat(";");
+            }
+            if matches!(name.0.as_str(), "Copy" | "Drop" | "Move")
+                || p.types
+                    .traits
+                    .insert(
+                        name.0,
+                        Trait {
+                            methods,
+                            span: name.1,
+                        },
+                    )
+                    .is_some()
+            {
+                return Err(name.1.error("E0401 duplicate trait"));
+            }
+        } else if p.eat("struct") {
+            let name = p.name()?;
+            p.parameters(true)?;
+            for (i, g) in p.generics.iter().enumerate() {
+                for b in &g.bounds {
+                    if b.0 != "Move" {
+                        return Err(b.1.error("E0401 only Move bounds supported on records"));
+                    }
+                    p.types
+                        .move_bounds
+                        .entry(p.types.records.len())
+                        .or_default()
+                        .push(i);
+                }
+            }
+            p.need("{")?;
+            let mut fields: Vec<(Name, Ty)> = vec![];
+            while !p.eat("}") {
+                let n = p.name()?;
+                if fields.iter().any(|f| f.0.0 == n.0) {
+                    return Err(n.1.error("E0107 duplicate field"));
+                }
+                p.need(":")?;
+                fields.push((n, p.ty()?));
+                if !p.eat(",") {
+                    p.need("}")?;
+                    break;
+                }
+            }
+            if storage {
+                if !fields.is_empty() {
+                    return Err(name.1.error("E1001 storage has opaque fields"));
+                }
+                fields = p.types.storage_fields(&name, p.generics.len())?;
+            }
+            p.types.records.push(Record {
+                enumeration: false,
+                name,
+                arity: p.generics.len(),
+                fields,
+                copy: false,
+                hook: None,
+            })
+        } else if p.eat("impl") {
+            p.parameters(true)?;
+            let tr = if p.tokens.get(p.pos + 1).is_some_and(|t| t.text == "for") {
+                let t = p.name()?;
+                p.need("for")?;
+                Some(t.0)
+            } else {
+                None
+            };
+            let span = p.cur().span;
+            let owner = p.ty()?;
+            let id = owner.constructor();
+            if owner.head().is_none()
+                && (!matches!(owner, Ty::I32 | Ty::U8 | Ty::Usize | Ty::U64 | Ty::Bool)
+                    || tr.is_none()
+                    || matches!(tr.as_deref(), Some("Copy" | "Drop")))
+            {
+                return Err(span.error("E0401 invalid implementation target"));
+            }
+            let mut permutation = vec![];
+            for a in p.types.args(owner) {
+                let Ty::Param(i) = a else {
+                    return Err(span.error("E0401 specialized implementation"));
+                };
+                if permutation.contains(&i) {
+                    return Err(span.error("E0401 repeated parameter"));
+                }
+                permutation.push(i)
+            }
+            if permutation.len() != p.generics.len() {
+                return Err(span.error("E0401 unused implementation parameter"));
+            }
+            let mut imp = Implementation {
+                span,
+                generics: p.generics.clone(),
+                permutation,
+                methods: Default::default(),
+            };
+            p.need("{")?;
+            match tr.as_deref() {
+                Some("Copy") => (),
+                Some("Drop") => {
+                    let mut f = p.function(Some(owner), true)?;
+                    if f.name.0 != "drop" || f.params.len() != 1 || f.ret != Ty::Unit {
+                        return Err(span.error("E0203 expected fn drop(self)"));
+                    }
+                    f.name.0 = format!("drop.{}", owner.head().unwrap());
+                    imp.methods.insert("drop".into(), functions.len());
+                    functions.push(f)
+                }
+                name => {
+                    while !p.at("}") {
+                        let mut f = p.function(Some(owner), false)?;
+                        if f.callback.is_some() && name.is_some() {
+                            return Err(f.name.1.error("E0801 trailing callback on trait method"));
+                        }
+                        if imp
+                            .methods
+                            .insert(f.name.0.clone(), functions.len())
+                            .is_some()
+                        {
+                            return Err(f.name.1.error("E0401 duplicate method"));
+                        }
+                        f.name.0 = if let Some(n) = name {
+                            format!("impl.{n}.{}.{}", functions.len(), f.name.0)
+                        } else {
+                            format!("method.{}.{}", owner.head().unwrap(), f.name.0)
+                        };
+                        functions.push(f)
+                    }
+                }
+            }
+            if let Some(n) = tr
+                && p.types.implementations.insert((n, id), imp).is_some()
+            {
+                return Err(span.error("E0401 conflicting implementation"));
+            }
+            p.need("}")?;
+        } else {
+            if p.eat("async") {
+                async_bodies.push(functions.len())
+            }
+            functions.push(p.function(None, false)?)
+        }
+    }
+    let mut types = p.types;
+    crate::coroutine::expand(&mut types, &mut functions, async_bodies)?;
+    for ((name, head), imp) in &types.implementations {
+        if let Ty::Struct(id) = *head
+            && matches!(name.as_str(), "Copy" | "Drop")
+        {
+            if types.storage.contains_key(&id) {
+                return Err(imp
+                    .span
+                    .error("E1001 storage owns its destructor and cannot be Copy"));
+            }
+            let r = &mut types.records[id];
+            if r.copy || r.hook.is_some() {
+                return Err(imp.span.error("E0203 conflicting implementation"));
+            }
+            r.copy = name == "Copy";
+            r.hook = imp.methods.get("drop").copied()
+        }
+    }
+    Ok(Program { functions, types })
+}
+fn scalar(t: Token) -> Result<Ty> {
+    match t.text {
+        "i32" => Ok(Ty::I32),
+        "bool" => Ok(Ty::Bool),
+        "usize" => Ok(Ty::Usize),
+        _ => Err(t
+            .span
+            .error("E0604 expected i32, usize or bool comptime parameter")),
+    }
+}
+struct Parser<'a> {
+    type_fns: std::collections::HashMap<String, type_fn::TypeFn>,
+    ct: crate::comptime::State,
+    generics: Generics,
+
+    aliases: std::collections::HashMap<&'a str, usize>,
+    expanding: Vec<&'a str>,
+    types: Types,
+    tokens: Vec<Token<'a>>,
+    pos: usize,
+    names: Vec<&'a str>,
+}
+impl<'a> Parser<'a> {
+    fn cur(&self) -> Token<'a> {
+        self.tokens[self.pos]
+    }
+
+    fn at(&self, s: &str) -> bool {
+        self.cur().text == s
+    }
+
+    fn eat(&mut self, s: &str) -> bool {
+        if self.at(s) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn need(&mut self, s: &str) -> Result<()> {
+        if self.eat(s) {
+            Ok(())
+        } else {
+            Err(self.cur().span.error(format!("E0002 expected '{s}'")))
+        }
+    }
+
+    fn name(&mut self) -> Result<Name> {
+        let t = self.cur();
+        if !t
+            .text
+            .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || matches!(
+                t.text,
+                "match"
+                    | "enum"
+                    | "mod"
+                    | "trait"
+                    | "extern"
+                    | "type"
+                    | "while"
+                    | "break"
+                    | "continue"
+                    | "struct"
+                    | "impl"
+                    | "for"
+                    | "fn"
+                    | "let"
+                    | "mut"
+                    | "return"
+                    | "if"
+                    | "else"
+                    | "true"
+                    | "false"
+                    | "i32"
+                    | "bool"
+            )
+        {
+            return Err(t.span.error("E0002 expected identifier"));
+        }
+        self.pos += 1;
+        Ok(Name(t.text.into(), t.span))
+    }
+
+    fn parameters(&mut self, bounds: bool) -> Result<()> {
+        if self.eat("<") {
+            loop {
+                let ct = self.eat("comptime");
+                let n = self.name()?;
+                if self.generics.iter().any(|a| a.name.0 == n.0) {
+                    return Err(n.1.error("E0401 duplicate type parameter"));
+                }
+                let mut constraints = vec![];
+                let mut value = None;
+                if ct {
+                    self.need(":")?;
+                    if !self.eat("type") {
+                        value = Some(scalar(self.cur())?);
+                        self.pos += 1;
+                    }
+                } else if bounds && self.eat(":") {
+                    loop {
+                        constraints.push(self.name()?);
+                        if !self.eat("+") {
+                            break;
+                        }
+                    }
+                }
+                self.generics.push(Generic {
+                    name: n,
+                    bounds: constraints,
+                    value,
+                    position: None,
+                });
+                if self.eat(">") {
+                    break;
+                }
+                self.need(",")?;
+            }
+        }
+        Ok(())
+    }
+    fn argument(&mut self, d: usize) -> Result<Ty> {
+        let t = self.cur();
+        let arg = if self.eat("true") || self.eat("false") {
+            Ty::Const(Value::Bool(t.text == "true"))
+        } else if self.eat("-") {
+            let n = self
+                .cur()
+                .text
+                .parse::<i64>()
+                .ok()
+                .and_then(|n| i32::try_from(-n).ok())
+                .ok_or_else(|| t.span.error("E0604 expected i32 constant"))?;
+            self.pos += 1;
+            Ty::Const(Value::Int(n))
+        } else if let Ok(v) = t.text.parse::<i32>() {
+            self.pos += 1;
+            Ty::Const(Value::Int(v))
+        } else if let Some(i) = self
+            .generics
+            .iter()
+            .position(|g| g.name.0 == t.text && g.value.is_some())
+        {
+            self.pos += 1;
+            Ty::Param(i)
+        } else {
+            self.nested_ty(d + 1)?
+        };
+        Ok(arg)
+    }
+    fn arguments(&mut self, d: usize) -> Result<Vec<Ty>> {
+        self.need("<")?;
+        let mut args = vec![];
+        loop {
+            let arg = self.argument(d)?;
+            args.push(arg);
+            if self.eat(">") {
+                return Ok(args);
+            }
+            self.need(",")?
+        }
+    }
+    fn ty(&mut self) -> Result<Ty> {
+        self.nested_ty(0)
+    }
+    fn nested_ty(&mut self, d: usize) -> Result<Ty> {
+        if d > 64 {
+            return Err(self.cur().span.error("E0002 type too deep"));
+        }
+        if self.eat("&") {
+            let m = self.eat("mut");
+            if self.at("[") {
+                let pos = self.pos;
+                self.pos += 1;
+                let t = self.nested_ty(d + 1)?;
+                if self.eat("]") {
+                    return Ok(Ty::Slice(self.types.intern(t), m));
+                }
+                self.pos = pos
+            }
+            let t = self.nested_ty(d + 1)?;
+            return Ok(Ty::Ref(self.types.intern(t), m));
+        }
+        if self.eat("[") {
+            let t = self.nested_ty(d + 1)?;
+            self.need(";")?;
+            let tok = self.cur();
+            let n = if let Some(i) = self
+                .generics
+                .iter()
+                .position(|g| g.name.0 == tok.text && g.value == Some(Ty::Usize))
+            {
+                Length::Param(i)
+            } else {
+                Length::Fixed(tok.text.parse::<u32>().map_err(|_| {
+                    tok.span
+                        .error("E0002 expected array length or comptime usize")
+                })? as u64)
+            };
+            self.pos += 1;
+            self.need("]")?;
+            return Ok(Ty::Array(self.types.intern(t), n));
+        }
+        let tok = self.cur();
+        if let Some(i) = self
+            .generics
+            .iter()
+            .position(|a| a.name.0 == tok.text && a.value.is_none())
+        {
+            self.pos += 1;
+            return Ok(Ty::Param(i));
+        }
+        if self.type_fns.contains_key(tok.text) {
+            return self.type_call(d);
+        }
+        if let Some(&idx) = self.aliases.get(tok.text) {
+            if self.expanding.contains(&tok.text) || idx >= self.tokens.len() {
+                return Err(tok.span.error("E0401 recursive type alias"));
+            }
+            let resume = self.pos + 1;
+            self.expanding.push(tok.text);
+            self.pos = idx;
+            let env = std::mem::take(&mut self.generics);
+            let t = self.nested_ty(d + 1)?;
+            self.generics = env;
+            self.expanding.pop();
+            self.pos = resume;
+            return Ok(t);
+        }
+        if self.eat("u8") {
+            return Ok(Ty::U8);
+        }
+        if self.eat("usize") {
+            return Ok(Ty::Usize);
+        }
+        if self.eat("u64") {
+            return Ok(Ty::U64);
+        }
+
+        if self.eat("(") {
+            self.need(")")?;
+            Ok(Ty::Unit)
+        } else if let Some(i) = self
+            .names
+            .iter()
+            .position(|n| *n == self.cur().text && !n.is_empty())
+        {
+            self.pos += 1;
+            let mut args = if self.at("<") {
+                self.arguments(d)?
+            } else {
+                vec![]
+            };
+            let kinds = &self.types.record_params[i];
+            if args.len() != kinds.len() {
+                return Err(tok.span.error("E0401 incorrect number of type arguments"));
+            }
+            for (arg, kind) in args.iter_mut().zip(kinds) {
+                arg.check_kind(*kind, &self.generics, tok.span)?;
+            }
+            Ok(self.types.app(i, args))
+        } else if self.eat("i32") {
+            Ok(Ty::I32)
+        } else if self.eat("bool") {
+            Ok(Ty::Bool)
+        } else {
+            Err(self.cur().span.error("E0002 expected type"))
+        }
+    }
+
+    fn list<T>(&mut self, mut f: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
+        self.need("(")?;
+        let mut v = vec![];
+        while !self.eat(")") {
+            v.push(f(self)?);
+            if !self.eat(",") {
+                self.need(")")?;
+                break;
+            }
+        }
+        Ok(v)
+    }
+
+    fn signature(
+        &mut self,
+        owner: Option<Ty>,
+        hook: bool,
+        mut trailing: Option<&mut Option<Callback>>,
+        allow_ct: bool,
+    ) -> Result<(Vec<(Name, Ty)>, Ty)> {
+        let mut first = true;
+        let mut position = 0;
+        let params = self.list(|p| {
+            let index = position;
+            position += 1;
+            if p.eat("comptime") {
+                let name = p.name()?;
+                if !allow_ct || p.generics.iter().any(|g| g.name.0 == name.0) {
+                    return Err(name
+                        .1
+                        .error("E0604 invalid or duplicate comptime parameter"));
+                }
+                p.need(":")?;
+                if p.eat("type") {
+                    if p.generics.iter().any(|g| g.position.is_some()) {
+                        return Err(name
+                            .1
+                            .error("E0604 declare type parameters before positional values"));
+                    }
+                    // Type parameters have the same call syntax and inference as <T>.
+                    position -= 1;
+                    p.generics.push(Generic {
+                        name,
+                        bounds: vec![],
+                        value: None,
+                        position: None,
+                    });
+                    return Ok(None);
+                }
+                let value = Some(scalar(p.cur())?);
+                p.pos += 1;
+                p.generics.push(Generic {
+                    name,
+                    bounds: vec![],
+                    value,
+                    position: Some(index),
+                });
+                return Ok(None);
+            }
+            let borrow = owner.is_some() && first && !hook && p.eat("&");
+            let mutable = borrow && p.eat("mut");
+            let n = p.name()?;
+            if let Some(id) = owner.filter(|_| first) {
+                first = false;
+                if n.0 != "self" {
+                    return Err(n.1.error("E0203 expected self"));
+                }
+                let t = id;
+                return Ok(Some((
+                    n,
+                    if borrow {
+                        Ty::Ref(p.types.intern(t), mutable)
+                    } else {
+                        t
+                    },
+                )));
+            }
+            p.need(":")?;
+            if p.eat("fn") {
+                let slot = trailing
+                    .as_deref_mut()
+                    .ok_or_else(|| n.1.error("E0801 add #[trailing] to enable a callback"))?;
+                let args = p.list(|p| p.ty())?;
+                p.need("->")?;
+                let ret = p.ty()?;
+                if !p.at(")") {
+                    return Err(n.1.error("E0801 callback must be last"));
+                }
+                *slot = Some(Callback {
+                    name: n,
+                    params: args,
+                    ret,
+                });
+                return Ok(None);
+            }
+            Ok(Some((n, p.ty()?)))
+        })?;
+        let params: Vec<_> = params.into_iter().flatten().collect();
+        if trailing.is_some_and(|slot| slot.is_none()) {
+            return Err(self
+                .cur()
+                .span
+                .error("E0801 expected final callback parameter"));
+        }
+        if owner.is_some() && params.is_empty() {
+            return Err(self.cur().span.error("E0203 expected self"));
+        }
+        let ret = if hook && self.at("{") {
+            Ty::Unit
+        } else {
+            self.need("->")?;
+            self.ty()?
+        };
+        Ok((params, ret))
+    }
+    fn function(&mut self, owner: Option<Ty>, hook: bool) -> Result<Function> {
+        let mut attrs = vec![];
+        let mut saved = vec![];
+        let mut trailing = false;
+        while self.eat("#") {
+            self.need("[")?;
+            if self.at("trailing") && self.tokens[self.pos + 1].text == "]" {
+                if trailing {
+                    return Err(self.cur().span.error("E0801 duplicate #[trailing]"));
+                }
+                trailing = true;
+                self.pos += 2;
+                continue;
+            }
+            let start = self.pos;
+            let mut depth = 1;
+            while depth > 0 {
+                if self.at("") {
+                    return Err(self.cur().span.error("E0601 missing attribute delimiter"));
+                }
+                if self.at("[") {
+                    depth += 1
+                } else if self.at("]") {
+                    depth -= 1
+                }
+                self.pos += 1
+            }
+            saved.push((start, self.pos))
+        }
+        let constant = self.eat("comptime");
+        self.need("fn")?;
+        let name = self.name()?;
+        if owner.is_none() {
+            self.parameters(true)?
+        }
+        let mut callback = None;
+        let (params, ret) = self.signature(
+            owner,
+            hook,
+            trailing.then_some(&mut callback),
+            owner.is_none(),
+        )?;
+        let resume = self.pos;
+        for (start, end) in saved {
+            self.pos = start;
+            attrs.push(self.expr(0, 0)?);
+            self.need("]")?;
+            if self.pos != end {
+                return Err(self.cur().span.error("E0601 invalid attribute"));
+            }
+        }
+        self.pos = resume;
+        if trailing && (hook || constant || name.0 == "main" || !attrs.is_empty()) {
+            return Err(name
+                .1
+                .error("E0801 expected ordinary function or inherent method"));
+        }
+        let body = self.block(0)?;
+        Ok(Function {
+            callback,
+            attrs,
+            constant,
+            generics: self.generics.clone(),
+            name,
+            params,
+            ret,
+            body,
+        })
+    }
+
+    fn block(&mut self, d: usize) -> Result<Block<Name, Name, Height>> {
+        if d >= 96 {
+            return Err(self.cur().span.error("E0002 nesting too deep"));
+        }
+        self.need("{")?;
+        self.block_contents(d)
+    }
+    fn block_contents(&mut self, d: usize) -> Result<Block<Name, Name, Height>> {
+        let mut stmts = vec![];
+        let mut tail = None;
+        while !self.at("}") {
+            let tok = self.cur();
+            let stmt = if self.eat("while") {
+                let c = self.expr_mode(0, d + 1, true)?;
+                Stmt::While(c, self.block(d + 1)?)
+            } else if self.eat("break") || self.eat("continue") {
+                Stmt::Jump(tok.text == "break", tok.span)
+            } else if self.eat("let") {
+                let m = self.eat("mut");
+                let n = self.name()?;
+                if self.cur().newline {
+                    return Err(self.cur().span.error("E0002 expected '=' on same line"));
+                }
+                self.need("=")?;
+                Stmt::Let(n, m, self.expr(0, d)?)
+            } else if self.eat("return") {
+                if self.cur().newline {
+                    return Err(self.cur().span.error("E0002 expected return value"));
+                }
+                Stmt::Return(self.expr(0, d)?)
+            } else if self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| t.text == "=" && !t.newline)
+            {
+                let n = self.name()?;
+                self.need("=")?;
+                Stmt::Set(n, self.expr(0, d)?)
+            } else {
+                let e = self.expr(0, d)?;
+                if self.at("=") && !self.cur().newline {
+                    self.pos += 1;
+                    let rhs = self.expr(0, d)?;
+                    let info = e.info.max(rhs.info) + 1;
+                    let (op, mut args) = match e.kind {
+                        Kind::Builtin(Builtin::Load, a) => (Builtin::Store, a),
+                        Kind::Builtin(Builtin::Index, a) => (Builtin::SetIndex, a),
+                        _ => return Err(e.span.error("E0002 invalid assignment target")),
+                    };
+                    args.push(rhs);
+                    Stmt::Discard(Expr {
+                        span: e.span,
+                        info,
+                        kind: Kind::Builtin(op, args),
+                    })
+                } else {
+                    if self.at("}") {
+                        tail = Some(Box::new(e));
+                        break;
+                    }
+                    Stmt::Discard(e)
+                }
+            };
+            stmts.push(stmt);
+            if !self.eat(";") && !self.cur().newline && !self.at("}") {
+                return Err(self.cur().span.error("E0002 expected newline or ';'"));
+            }
+        }
+        let end = self.cur().span;
+        self.need("}")?;
+        Ok(Block { stmts, tail, end })
+    }
+
+    fn expr(&mut self, min: u8, d: usize) -> Result<Ast> {
+        self.expr_mode(min, d, false)
+    }
+
+    fn lambda(&mut self, d: usize) -> Result<Ast> {
+        let start = self.cur().span;
+        self.need("{")?;
+        let saved = self.pos;
+        let mut params = vec![];
+        if !self.eat("->") {
+            while self
+                .cur()
+                .text
+                .starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            {
+                let token = self.cur();
+                if !matches!(self.tokens[self.pos + 1].text, "," | "->") {
+                    break;
+                }
+                params.push(self.name()?);
+                if self.eat("->") {
+                    break;
+                }
+                self.need(",")?;
+                if self.at("->") {
+                    return Err(token.span.error("E0801 expected lambda parameter"));
+                }
+            }
+            if !params.is_empty() && self.tokens[self.pos - 1].text != "->" {
+                return Err(self.tokens[saved].span.error("E0801 expected ->"));
+            }
+        }
+        let body = self.block_contents(d + 1)?;
+        Ok(Expr {
+            info: 1 + block_height(&body),
+            span: start.to(body.end),
+            kind: Kind::Lambda(params, body),
+        })
+    }
+
+    // Unparenthesized conditions leave their opening brace for the control block.
+    fn expr_mode(&mut self, min: u8, d: usize, before_block: bool) -> Result<Ast> {
+        let t = self.cur();
+        if d >= 96 {
+            return Err(t.span.error("E0002 expression too deep"));
+        }
+        let mut height = 1;
+        let kind = if self.at("comptime") && self.tokens[self.pos + 1].text == "for" {
+            self.pos += 2;
+            let label = self.name()?;
+            self.need("in")?;
+            self.need("fields")?;
+            self.need("(")?;
+            let ty = self.ty()?;
+            self.need(")")?;
+            let body = self.block(d + 1)?;
+            height += block_height(&body);
+            Kind::Builtin(
+                Builtin::Fields(ty),
+                vec![Expr {
+                    info: height,
+                    span: t.span.to(body.end),
+                    kind: Kind::Lambda(vec![label], body),
+                }],
+            )
+        } else if self.at("comptime") && self.tokens[self.pos + 1].text == "{" {
+            self.pos += 1;
+            let body = self.block(d + 1)?;
+            height += block_height(&body);
+            Kind::Builtin(
+                Builtin::Eval,
+                vec![Expr {
+                    span: t.span.to(body.end),
+                    info: height,
+                    kind: Kind::Inline(vec![], body),
+                }],
+            )
+        } else if self.eat("comptime") {
+            let is_if = self.at("if");
+            let mut e = self.expr_mode(4, d + 1, before_block)?;
+            height += e.info;
+            if is_if {
+                if let Kind::If(c, _, _) = &mut e.kind {
+                    let placeholder = Expr {
+                        kind: Kind::Lit(Value::Bool(false)),
+                        span: c.span,
+                        info: 1,
+                    };
+                    let cond = std::mem::replace(c, Box::new(placeholder));
+                    c.info = cond.info + 1;
+                    c.kind = Kind::Builtin(Builtin::Eval, vec![*cond]);
+                }
+                e.kind
+            } else {
+                Kind::Builtin(Builtin::Eval, vec![e])
+            }
+        } else if self.at("try") && matches!(self.tokens[self.pos + 1].text, "{" | "::") {
+            self.pos += 1;
+            let hint = if self.eat("::") {
+                self.need("<")?;
+                let t = self.ty()?;
+                self.need(">")?;
+                Some(t)
+            } else {
+                None
+            };
+            let body = self.block(d + 1)?;
+            height += block_height(&body);
+            Kind::Try(body, hint)
+        } else if self.eat("match") {
+            let scrutinee = self.expr_mode(0, d + 1, true)?;
+            height += scrutinee.info;
+            self.need("{")?;
+            let mut arms = vec![];
+            while !self.eat("}") {
+                let mut name = self.name()?;
+                if self.eat("::") {
+                    name.0 = format!("{}::{}", name.0, self.name()?.0)
+                }
+                let mut borrow = false;
+                let binding = if self.eat("(") {
+                    borrow = self.eat("ref");
+                    let n = self.name()?;
+                    self.need(")")?;
+                    Some(n)
+                } else {
+                    None
+                };
+                self.need("=>")?;
+                let body = if self.at("{") {
+                    self.block(d + 1)?
+                } else {
+                    let expr = self.expr(0, d + 1)?;
+                    Block {
+                        stmts: vec![],
+                        end: expr.span,
+                        tail: Some(Box::new(expr)),
+                    }
+                };
+                height = height.max(1 + block_height(&body));
+                arms.push(Arm {
+                    name,
+                    index: 0,
+                    binding,
+                    borrow,
+                    body,
+                });
+                if !self.eat(",") && !self.cur().newline {
+                    self.need("}")?;
+                    break;
+                }
+            }
+            Kind::Match(Box::new(scrutinee), arms)
+        } else if self.eat("&") || self.eat("*") {
+            let m = t.text == "&" && self.eat("mut");
+            let base = self.expr_mode(4, d + 1, before_block)?;
+            height += base.info;
+            if t.text == "&" {
+                match base.kind {
+                    Kind::Builtin(Builtin::Load, args) => Kind::Builtin(Builtin::Reborrow(m), args),
+                    Kind::Builtin(Builtin::Index, args) => {
+                        Kind::Builtin(Builtin::IndexRef(m), args)
+                    }
+                    Kind::Builtin(Builtin::Slice(_), args) => {
+                        Kind::Builtin(Builtin::Slice(m), args)
+                    }
+                    _ => Kind::Builtin(Builtin::Borrow(m), vec![base]),
+                }
+            } else {
+                Kind::Builtin(Builtin::Load, vec![base])
+            }
+        } else if self.eat("[") {
+            let mut args = vec![];
+            while !self.eat("]") {
+                let a = self.expr(0, d + 1)?;
+                height = height.max(1 + a.info);
+                args.push(a);
+                if !self.eat(",") {
+                    self.need("]")?;
+                    break;
+                }
+            }
+            Kind::Builtin(Builtin::Array, args)
+        } else if self.eat("if") {
+            let cond = self.expr_mode(0, d + 1, true)?;
+            let yes = self.block(d + 1)?;
+            let no = if self.eat("else") {
+                self.block(d + 1)?
+            } else {
+                Block {
+                    stmts: vec![],
+                    tail: None,
+                    end: yes.end,
+                }
+            };
+            height += cond.info.max(block_height(&yes)).max(block_height(&no));
+            Kind::If(Box::new(cond), yes, no)
+        } else if self.eat("(") {
+            if self.eat(")") {
+                Kind::Lit(Value::Unit)
+            } else {
+                let e = self.expr(0, d + 1)?;
+                self.need(")")?;
+                height = e.info;
+                e.kind
+            }
+        } else if t.text.starts_with('"') {
+            self.pos += 1;
+            let mut bytes = vec![];
+            let mut input = t.text[1..t.text.len() - 1].bytes();
+            while let Some(c) = input.next() {
+                bytes.push(if c == b'\\' {
+                    match input.next().unwrap() {
+                        b'n' => b'\n',
+                        b'r' => b'\r',
+                        b't' => b'\t',
+                        b'0' => 0,
+                        other => other,
+                    }
+                } else {
+                    c
+                });
+            }
+            let id = self.types.literals.len();
+            self.types.literals.push(bytes);
+            Kind::Builtin(Builtin::Text(id), vec![])
+        } else if self.eat("true") || self.eat("false") {
+            Kind::Lit(Value::Bool(t.text == "true"))
+        } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
+            self.pos += 1;
+            Kind::Lit(Value::Int(
+                t.text
+                    .parse()
+                    .map_err(|_| t.span.error("E0003 i32 literal out of range"))?,
+            ))
+        } else {
+            let mut n = if self.eat("i32") {
+                Name("i32".into(), t.span)
+            } else {
+                self.name()?
+            };
+            let mut explicit = vec![];
+            if self.eat("::") {
+                if self.at("<") {
+                    explicit = self.arguments(0)?
+                } else {
+                    let method = self.name()?;
+                    n.0 = format!("{}::{}", n.0, method.0);
+                    if self.eat("::") {
+                        explicit = self.arguments(0)?
+                    }
+                }
+            }
+            if !explicit.is_empty() && !self.at("(") && !self.at("{") {
+                return Err(n.1.error("E0401 expected generic call"));
+            }
+            if self.at("{") && self.names.contains(&n.0.as_str()) && !self.cur().newline {
+                self.pos += 1;
+                let mut args = vec![];
+                while !self.eat("}") {
+                    let field = self.name()?;
+                    self.need(":")?;
+                    let a = self.expr(0, d + 1)?;
+                    height = height.max(1 + a.info);
+                    args.push(Expr {
+                        span: field.1,
+                        info: a.info,
+                        kind: Kind::Field(Box::new(a), field.0, 0),
+                    });
+                    if !self.eat(",") {
+                        self.need("}")?;
+                        break;
+                    }
+                }
+                Kind::Call(Name(format!("record.{}", n.0), n.1), args, explicit)
+            } else if self.at("(") && !self.cur().newline {
+                let args = self.list(|p| p.expr(0, d + 1))?;
+                height += args.iter().map(|a| a.info).max().unwrap_or(0);
+                Kind::Call(n, args, explicit)
+            } else if self.at("{") && !before_block && !self.cur().newline {
+                Kind::Call(n, vec![], explicit)
+            } else {
+                Kind::Read(n)
+            }
+        };
+        if height > 128 {
+            return Err(t.span.error("E0002 expression too deep"));
+        }
+        let mut left = Expr {
+            kind,
+            span: t.span.to(self.tokens[self.pos - 1].span),
+            info: height,
+        };
+        let mut eq = false;
+
+        while !self.cur().newline {
+            if self.eat("?") {
+                height += 1;
+                if height > 128 {
+                    return Err(t.span.error("E0002 expression too deep"));
+                }
+                left = Expr {
+                    span: left.span.to(self.tokens[self.pos - 1].span),
+                    info: height,
+                    kind: Kind::Question(Box::new(left), false),
+                };
+                continue;
+            }
+            if !before_block
+                && self.at("{")
+                && let Kind::Call(callee, args, _) = &mut left.kind
+            {
+                if callee.0.starts_with("record.")
+                    || args
+                        .last()
+                        .is_some_and(|e| matches!(e.kind, Kind::Lambda(..)))
+                {
+                    return Err(self.cur().span.error("E0801 unexpected trailing block"));
+                }
+                let lambda = self.lambda(d)?;
+                height = height.max(1 + lambda.info);
+                if height > 128 {
+                    return Err(t.span.error("E0002 expression too deep"));
+                }
+                left.span = left.span.to(lambda.span);
+                left.info = height;
+                args.push(lambda);
+                continue;
+            }
+            if self.eat("[") {
+                let mut args = vec![left, self.expr(0, d + 1)?];
+                let op = if self.eat("..") {
+                    args.push(self.expr(0, d + 1)?);
+                    Builtin::Slice(false)
+                } else {
+                    Builtin::Index
+                };
+                self.need("]")?;
+                height = 1 + args.iter().map(|a| a.info).max().unwrap();
+                if height > 128 {
+                    return Err(t.span.error("E0002 expression too deep"));
+                }
+                left = Expr {
+                    kind: Kind::Builtin(op, args),
+                    span: t.span.to(self.tokens[self.pos - 1].span),
+                    info: height,
+                };
+                continue;
+            }
+            if self.eat(".") {
+                let mut field = self.name()?;
+                height += 1;
+                let kind = if (self.at("(") || self.at("{") && !before_block) && !self.cur().newline
+                {
+                    let mut args = if self.at("(") {
+                        self.list(|p| p.expr(0, d + 1))?
+                    } else {
+                        vec![]
+                    };
+                    height = height.max(1 + args.iter().map(|a| a.info).max().unwrap_or(0));
+                    args.insert(0, left);
+                    field.0.insert(0, '.');
+                    Kind::Call(field, args, vec![])
+                } else {
+                    Kind::Field(Box::new(left), field.0, 0)
+                };
+                if height > 128 {
+                    return Err(t.span.error("E0002 expression too deep"));
+                }
+                left = Expr {
+                    kind,
+                    span: t.span.to(self.tokens[self.pos - 1].span),
+                    info: height,
+                };
+                continue;
+            }
+            let (op, bp) = match self.cur().text {
+                "*" => (Op::Mul, 3),
+                "-" => (Op::Sub, 2),
+                "<" => (Op::Lt, 1),
+                "<=" => (Op::Le, 1),
+                "+" => (Op::Add, 2),
+                "==" => (Op::Eq, 1),
+                _ => break,
+            };
+            if bp < min {
+                break;
+            }
+            if eq {
+                return Err(self.cur().span.error("E0002 chained equality"));
+            }
+
+            eq = bp == 1;
+            self.pos += 1;
+            let right = self.expr_mode(bp + 1, d + 1, before_block)?;
+            height = 1 + left.info.max(right.info);
+            if height > 128 {
+                return Err(self.cur().span.error("E0002 expression too deep"));
+            }
+            left = Expr {
+                span: t.span.to(right.span),
+                kind: Kind::Binary(op, Box::new(left), Box::new(right)),
+                info: height,
+            };
+        }
+        Ok(left)
+    }
+}
+
+fn block_height(block: &Block<Name, Name, Height>) -> Height {
+    block
+        .stmts
+        .iter()
+        .map(|stmt| match stmt {
+            Stmt::While(c, body) => c.info.max(block_height(body)),
+            Stmt::Jump(..) => 0,
+            Stmt::Let(_, _, e) | Stmt::Set(_, e) | Stmt::Discard(e) | Stmt::Return(e) => e.info,
+        })
+        .chain(block.tail.iter().map(|e| e.info))
+        .max()
+        .unwrap_or(0)
+}

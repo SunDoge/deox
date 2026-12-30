@@ -1,0 +1,106 @@
+use crate::syntax::*;
+impl Builtin {
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "usize" => Self::Cast(Ty::Usize),
+            "i32" => Self::Cast(Ty::I32),
+            "u8" => Self::Cast(Ty::U8),
+            "u64" => Self::Cast(Ty::U64),
+            ".len" | "len" => Self::Len,
+            "assert" => Self::Assert,
+            _ => return None,
+        })
+    }
+    pub fn views_first(self) -> bool {
+        matches!(
+            self,
+            Self::Heap(
+                Heap::Ref(_)
+                    | Heap::View(_)
+                    | Heap::Capacity
+                    | Heap::Limit
+                    | Heap::Reserve
+                    | Heap::Push
+                    | Heap::Pop
+                    | Heap::Append
+                    | Heap::Clear
+                    | Heap::Valid,
+                _
+            ) | Self::Reborrow(_)
+                | Self::Borrow(_)
+                | Self::IndexRef(_)
+                | Self::Index
+                | Self::SetIndex
+                | Self::Load
+                | Self::Store
+                | Self::Len
+                | Self::Slice(_)
+        )
+    }
+    pub fn result(self, args: &[Ty], types: &Types) -> std::result::Result<Ty, &'static str> {
+        use Builtin::*;
+        if args.contains(&Ty::Never) {
+            return Ok(Ty::Never);
+        }
+        match (self, args) {
+            (Text(i), []) if i < types.literals.len() => Ok(Ty::Slice(types.intern(Ty::U8), false)),
+            (Heap(op, t), args) => types.heap_result(op, t, args),
+            (Len, [ty])
+                if matches!(
+                    types.storage_of(*ty),
+                    Some(Storage::Vec | Storage::String | Storage::Allocation)
+                ) =>
+            {
+                Ok(Ty::Usize)
+            }
+            (Len, [Ty::Ref(i, _)])
+                if matches!(
+                    types.storage_of(types.elem(*i)),
+                    Some(Storage::Vec | Storage::String | Storage::Allocation)
+                ) =>
+            {
+                Ok(Ty::Usize)
+            }
+            (Eval, [t @ (Ty::I32 | Ty::Usize | Ty::Bool | Ty::Unit)]) => Ok(*t),
+            (Reborrow(m), [Ty::Ref(i, writable)]) if !m || *writable => Ok(Ty::Ref(*i, m)),
+            (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),
+            (Load, [Ty::Ref(i, _)]) if types.copy(types.elem(*i)) => Ok(types.elem(*i)),
+            (Store, [Ty::Ref(i, true), v]) if types.elem(*i) == *v && types.copy(*v) => {
+                Ok(Ty::Unit)
+            }
+            (Array, [first, ..]) if types.copy(*first) && args.iter().all(|a| a == first) => Ok(
+                Ty::Array(types.intern(*first), Length::Fixed(args.len() as u64)),
+            ),
+            (Cast(t), [from]) if from.numeric() && t.numeric() => Ok(t),
+            (Assert, [Ty::Bool]) => Ok(Ty::Unit),
+            (Arithmetic(op), [a, b]) if a == b && a.numeric() => {
+                Ok(if matches!(op, Op::Lt | Op::Le | Op::Eq) {
+                    Ty::Bool
+                } else {
+                    *a
+                })
+            }
+            (Len, [Ty::Array(..) | Ty::Slice(..)]) => Ok(Ty::Usize),
+            (IndexRef(_) | Index | Slice(_) | SetIndex, [base, Ty::Usize, rest @ ..]) => {
+                let (i, writable) = match base {
+                    Ty::Array(i, _) => (*i, true),
+                    Ty::Ref(id, m) => match types.elem(*id) {
+                        Ty::Array(i, _) => (i, *m),
+                        _ => return Err("not an array reference"),
+                    },
+                    Ty::Slice(i, m) => (*i, *m),
+                    _ => return Err("expected array or slice"),
+                };
+                let t = types.elem(i);
+                match (self, rest) {
+                    (IndexRef(m), []) if !m || writable => Ok(Ty::Ref(i, m)),
+                    (Index, []) if types.copy(t) => Ok(t),
+                    (SetIndex, [v]) if writable && *v == t && types.copy(t) => Ok(Ty::Unit),
+                    (Slice(m), [Ty::Usize]) if !m || writable => Ok(Ty::Slice(i, m)),
+                    _ => Err("invalid slice range, element or mutability"),
+                }
+            }
+            _ => Err("invalid operand types or argument count"),
+        }
+    }
+}

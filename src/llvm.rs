@@ -1,0 +1,744 @@
+mod coroutine;
+mod lifetime;
+mod memory;
+use crate::{
+    mir::*,
+    syntax::{Builtin, Op, Ty, Types, Value},
+    typed::Local,
+};
+use std::fmt::Write;
+
+impl Ty {
+    fn c_return(self, types: &Types) -> String {
+        match self {
+            Ty::Unit => "void".into(),
+            Ty::Bool | Ty::U8 => format!("zeroext {}", self.ir(types)),
+            _ => self.ir(types),
+        }
+    }
+    fn c_param(self, types: &Types) -> String {
+        match self {
+            Ty::Bool | Ty::U8 => format!("{} zeroext", self.ir(types)),
+            Ty::Slice(..) => "ptr, i64".into(),
+            _ => self.ir(types),
+        }
+    }
+    fn ir(self, types: &Types) -> String {
+        match self {
+            Ty::Usize | Ty::U64 => "i64".into(),
+            Ty::U8 => "i8".into(),
+            Ty::Ref(..) => "ptr".into(),
+            Ty::Slice(..) => "{ptr, i64}".into(),
+            Ty::Array(i, n) => format!("[{} x {}]", n.get(), types.elem(i).ir(types)),
+            Ty::Bool => "i1".into(),
+            Ty::Unit => "i8".into(),
+            Ty::Struct(i) => format!("%S{i}"),
+            Ty::I32 => "i32".into(),
+            Ty::Const(_) | Ty::Param(_) | Ty::App(..) => unreachable!("generic type in LLVM"),
+            Ty::Never => unreachable!("no storage for diverging expressions"),
+        }
+    }
+}
+
+struct Writer<'a> {
+    sources: Option<&'a crate::Sources>,
+    sites: String,
+    addressed: Vec<bool>,
+    current: Option<crate::syntax::Span>,
+    types: &'a Types,
+    out: String,
+    projections: Vec<Option<Projection>>,
+    registers: Vec<String>,
+    id: usize,
+}
+
+impl Writer<'_> {
+    fn reg(&mut self) -> String {
+        self.id += 1;
+        format!("%v{}", self.id)
+    }
+
+    fn line(&mut self, s: String) {
+        writeln!(self.out, "  {s}").unwrap()
+    }
+
+    // Resolve addresses at the point of use: a heap allocation might only
+    // exist on one branch or have been created during an earlier poll.
+    fn slot(&mut self, i: usize) -> String {
+        match self.projections.get(i).copied().flatten() {
+            None => format!("%l{i}"),
+            Some(Projection::Heap(raw)) => self.instruction(format!("load ptr, ptr %l{raw}")),
+            Some(Projection::Field(base, id, index)) => {
+                let base = self.slot(base);
+                self.instruction(format!(
+                    "getelementptr %S{id}, ptr {base}, i32 0, i32 {index}"
+                ))
+            }
+        }
+    }
+    fn operand(&mut self, m: &Mir, op: Operand) -> (String, String) {
+        match op {
+            Operand::Const(Value::Bool(v)) => ("i1".into(), v.to_string()),
+            Operand::Const(Value::Usize(v)) => ("i64".into(), v.to_string()),
+            Operand::Const(Value::Int(v)) => ("i32".into(), v.to_string()),
+            Operand::Const(Value::Unit) => ("i8".into(), "0".into()),
+            Operand::Move(Local(i), _)
+            | Operand::Inspect(Local(i), _)
+            | Operand::Copy(Local(i)) => {
+                let ty = m.locals[i].ir(self.types);
+                if !self.registers.is_empty() {
+                    return (ty, self.registers[i].clone());
+                }
+                let v = self.reg();
+                let p = self.slot(i);
+                self.line(format!("{v} = load {ty}, ptr {p}"));
+                if self.types.lifetime && matches!(op, Operand::Move(..)) {
+                    self.expire(m, i, 2)
+                }
+                (ty, v)
+            }
+        }
+    }
+
+    fn instruction(&mut self, op: String) -> String {
+        let v = self.reg();
+        self.line(format!("{v} = {op}"));
+        v
+    }
+    fn guard(&mut self, valid: String) {
+        self.id += 1;
+        let id = self.id;
+        self.line(format!("br i1 {valid}, label %ok{id}, label %trap{id}"));
+        writeln!(
+            self.out,
+            "trap{id}:\n  call void @llvm.trap()\n  unreachable\nok{id}:"
+        )
+        .unwrap();
+    }
+    fn arithmetic(&mut self, op: Op, t: Ty, a: String, b: String) -> String {
+        let ty = t.ir(self.types);
+        let name = match op {
+            Op::Lt | Op::Le => {
+                let sign = if t == Ty::I32 { "s" } else { "u" };
+                let cmp = if op == Op::Lt { "lt" } else { "le" };
+                return self.instruction(format!("icmp {sign}{cmp} {ty} {a}, {b}"));
+            }
+            Op::Add => "add",
+            Op::Sub => "sub",
+            Op::Mul => "mul",
+            Op::Eq => unreachable!(),
+        };
+        if t != Ty::Usize {
+            return self.instruction(format!("{name} {ty} {a}, {b}"));
+        }
+        let pair = self.instruction(format!(
+            "call {{i64, i1}} @llvm.u{name}.with.overflow.i64(i64 {a}, i64 {b})"
+        ));
+        let flag = self.instruction(format!("extractvalue {{i64, i1}} {pair}, 1"));
+        let ok = self.instruction(format!("xor i1 {flag}, true"));
+        self.guard(ok);
+        self.instruction(format!("extractvalue {{i64, i1}} {pair}, 0"))
+    }
+    fn builtin(&mut self, m: &Mir, op: Builtin, args: &[Operand], dst: Ty) -> String {
+        use Builtin::*;
+        if let Text(i) = op {
+            return format!("{{ptr @text.{i}, i64 {}}}", self.types.literals[i].len());
+        }
+        if let Heap(kind, t) = op {
+            return self.heap(m, kind, t, args, dst);
+        }
+        let base = args[0].ty(m);
+        if op == Len {
+            if let Ty::Ref(i, _) = base
+                && self.types.storage_of(self.types.elem(i)).is_some()
+            {
+                let ptr = self.access(m, args[0]).1;
+                let t = self.types.elem(i).ir(self.types);
+                let lp = self.instruction(format!("getelementptr {t}, ptr {ptr}, i32 0, i32 1"));
+                return self.instruction(format!("load i64, ptr {lp}"));
+            }
+            if self.types.storage_of(base).is_some() {
+                let (t, v) = self.access(m, args[0]);
+                return self.instruction(format!("extractvalue {t} {v}, 1"));
+            }
+        }
+        let result = dst.ir(self.types);
+        if op == Array {
+            let mut v = "zeroinitializer".to_string();
+            for (i, a) in args.iter().enumerate() {
+                let (t, x) = self.operand(m, *a);
+                v = self.instruction(format!("insertvalue {result} {v}, {t} {x}, {i}"))
+            }
+            return v;
+        }
+        if matches!(op, IndexRef(_) | Len | Slice(_) | Index | SetIndex) {
+            let (ptr, len, id) = match base {
+                Ty::Ref(i, _) => {
+                    let Ty::Array(id, n) = self.types.elem(i) else {
+                        unreachable!()
+                    };
+                    (self.access(m, args[0]).1, n.get().to_string(), id)
+                }
+                Ty::Array(id, n) => (
+                    format!("%l{}", args[0].local().unwrap().0),
+                    n.get().to_string(),
+                    id,
+                ),
+                Ty::Slice(id, _) => {
+                    let (t, v) = self.access(m, args[0]);
+                    (
+                        self.instruction(format!("extractvalue {t} {v}, 0")),
+                        self.instruction(format!("extractvalue {t} {v}, 1")),
+                        id,
+                    )
+                }
+                _ => unreachable!(),
+            };
+            if op == Len {
+                return len;
+            }
+            let lo = self.operand(m, args[1]).1;
+            let elem = self.types.elem(id).ir(self.types);
+            let size = if matches!(op, Slice(_)) {
+                let hi = self.operand(m, args[2]).1;
+                let order = self.instruction(format!("icmp ule i64 {lo}, {hi}"));
+                let bound = self.instruction(format!("icmp ule i64 {hi}, {len}"));
+                let valid = self.instruction(format!("and i1 {order}, {bound}"));
+                self.guard(valid);
+                Some(self.instruction(format!("sub i64 {hi}, {lo}")))
+            } else {
+                let ok = self.instruction(format!("icmp ult i64 {lo}, {len}"));
+                self.guard(ok);
+                None
+            };
+            let addr = self.instruction(format!("getelementptr {elem}, ptr {ptr}, i64 {lo}"));
+            if let Some(n) = size {
+                let first = self.instruction(format!("insertvalue {result} poison, ptr {addr}, 0"));
+                return self.instruction(format!("insertvalue {result} {first}, i64 {n}, 1"));
+            }
+            if matches!(op, IndexRef(_)) {
+                return addr;
+            }
+            if op == SetIndex {
+                let v = self.operand(m, args[2]).1;
+                self.line(format!("store {elem} {v}, ptr {addr}"));
+                return "0".into();
+            }
+            return self.instruction(format!("load {elem}, ptr {addr}"));
+        }
+        let (t, x) = if matches!(op, Reborrow(_)) {
+            self.operand(m, args[0])
+        } else {
+            self.access(m, args[0])
+        };
+        match op {
+            Assert => {
+                self.guard(x);
+                "0".into()
+            }
+            Arithmetic(bin) => {
+                let y = self.operand(m, args[1]).1;
+                self.arithmetic(bin, base, x, y)
+            }
+            Cast(to) => {
+                let bits = |t| match t {
+                    Ty::U8 => 8,
+                    Ty::I32 => 32,
+                    _ => 64,
+                };
+                if base == Ty::I32 && to != Ty::I32 {
+                    let valid = self.instruction(format!("icmp sge i32 {x}, 0"));
+                    self.guard(valid)
+                }
+                if bits(base) == bits(to) {
+                    return x;
+                }
+                if bits(base) > bits(to) {
+                    let max = if to == Ty::U8 { 255 } else { i32::MAX };
+                    let valid = self.instruction(format!("icmp ule {t} {x}, {max}"));
+                    self.guard(valid);
+                    self.instruction(format!("trunc {t} {x} to {result}"))
+                } else {
+                    self.instruction(format!("zext {t} {x} to {result}"))
+                }
+            }
+            Reborrow(_) => x,
+            Load => self.instruction(format!("load {result}, ptr {x}")),
+            Store => {
+                let (ty, v) = self.operand(m, args[1]);
+                self.line(format!("store {ty} {v}, ptr {x}"));
+                "0".into()
+            }
+            _ => unreachable!(),
+        }
+    }
+    fn destroy(&mut self, m: &Mir, i: usize, flag: Option<Local>) {
+        let Ty::Struct(id) = m.locals[i] else {
+            unreachable!()
+        };
+        let label = self.id;
+        if let Some(l) = flag {
+            let bit = self.operand(m, Operand::Copy(l)).1;
+            self.line(format!(
+                "br i1 {bit}, label %drop{label}, label %done{label}"
+            ));
+            writeln!(self.out, "drop{label}:").unwrap();
+        }
+        if !self.types.movable(m.locals[i]) {
+            let p = self.slot(i);
+            self.line(format!("call void @destroy.{id}(ptr {p})"));
+        } else {
+            let value = self.operand(m, Operand::Copy(Local(i))).1;
+            self.line(format!("call void @destroy.{id}(%S{id} {value})"));
+        }
+        if self.types.lifetime {
+            self.expire(m, i, 1)
+        }
+        if flag.is_some() {
+            self.line(format!("br label %done{label}"));
+            writeln!(self.out, "done{label}:").unwrap();
+        }
+    }
+    // Each immovable initializer owns a unique temporary in MIR. Bind it
+    // to the field address from the start, including across suspension.
+    fn slots(&mut self, m: &Mir, frame: Option<usize>) {
+        self.projections.clear();
+        if self.types.fixed.is_empty() && self.types.storage.is_empty() {
+            for (i, &t) in m.locals.iter().enumerate() {
+                if t != Ty::Never {
+                    self.line(format!("%l{i} = alloca {}", t.ir(self.types)))
+                }
+            }
+            return;
+        }
+        self.projections = m.projections(self.types);
+        for (i, &t) in m.locals.iter().enumerate() {
+            if self.projections[i].is_some() {
+                continue;
+            }
+            if let Some(id) = frame {
+                self.line(format!(
+                    "%l{i} = getelementptr %S{id}, ptr %frame, i32 0, i32 {}",
+                    i + 1
+                ));
+            } else if t != Ty::Never
+                && !(i == 0 && !self.types.movable(m.sig.ret)
+                    || i == 1 && m.sig.name.starts_with("drop.") && !self.types.movable(t))
+            {
+                self.line(format!("%l{i} = alloca {}", t.ir(self.types)));
+            }
+        }
+    }
+    fn store(&mut self, i: usize, ty: Ty, value: String) {
+        if self.registers.is_empty() {
+            let ptr = self.slot(i);
+            self.line(format!("store {} {value}, ptr {ptr}", ty.ir(self.types)))
+        } else {
+            self.registers[i] = value;
+        }
+    }
+    fn function(&mut self, module: &[Mir], m: &Mir, optimize: bool) {
+        if self.types.lifetime {
+            self.find_borrowed_slots(m);
+        }
+        let name = &m.sig.name;
+        let export = self.types.exports.contains(name);
+        let linkage = if export || name == "main" {
+            ""
+        } else {
+            "internal "
+        };
+        let mut params = m
+            .sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if export && matches!(t, Ty::Slice(..)) {
+                    format!("ptr %data{i}, i64 %len{i}")
+                } else if export {
+                    format!("{} %a{i}", t.c_param(self.types))
+                } else {
+                    format!("{} %a{i}", t.ir(self.types))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let frame = self.types.coroutines.get(name).copied();
+        // A single chain of scalar operations has neither address aliases
+        // nor joins. Carry the latest SSA operand instead of spilling each
+        // temporary and asking LLVM to run mem2reg, even in debug builds.
+        let direct = optimize
+            && !self.types.lifetime
+            && frame.is_none()
+            && m.linear()
+            && m.locals
+                .iter()
+                .all(|t| t.numeric() || matches!(t, Ty::Unit | Ty::Bool));
+        self.registers.clear();
+        if let Some(id) = frame {
+            self.coroutine(module, m, id, &params);
+        } else {
+            let hook = name.starts_with("drop.") && !self.types.movable(m.sig.params[0]);
+            if hook {
+                params = "ptr %l1".into();
+            }
+            let ret = if export {
+                m.sig.ret.c_return(self.types)
+            } else if self.types.movable(m.sig.ret) {
+                m.sig.ret.ir(self.types)
+            } else {
+                let sep = if params.is_empty() { "" } else { ", " };
+                params = format!("ptr %l0{sep}{params}");
+                "void".into()
+            };
+            writeln!(
+                self.out,
+                "define {linkage}{ret} @{name}({params}) {{\nentry:"
+            )
+            .unwrap();
+            if direct {
+                self.registers.resize(m.locals.len(), String::new())
+            } else {
+                self.slots(m, None);
+            }
+            if !hook {
+                for (i, t) in m.sig.params.iter().enumerate() {
+                    if export && matches!(t, Ty::Slice(..)) {
+                        let ty = t.ir(self.types);
+                        let data =
+                            self.instruction(format!("insertvalue {ty} poison, ptr %data{i}, 0"));
+                        self.line(format!("%a{i} = insertvalue {ty} {data}, i64 %len{i}, 1"));
+                    }
+                    self.store(i + 1, *t, format!("%a{i}"))
+                }
+            }
+            if !direct {
+                self.line("br label %bb0".into());
+            }
+        }
+        for (b, bb) in m.blocks.iter().enumerate() {
+            if !direct {
+                writeln!(self.out, "bb{b}:").unwrap();
+            }
+            for Assign(Local(i), r) in &bb.assigns {
+                if self.types.lifetime {
+                    self.current = match r {
+                        Rvalue::Builtin(_, _, s) => Some(*s),
+                        _ => None,
+                    };
+                }
+                let value = match *r {
+                    Rvalue::Builtin(op, ref args, _) => self.builtin(m, op, args, m.locals[*i]),
+                    Rvalue::Address(op, ref path, _, _) => {
+                        let base = op.local().unwrap().0;
+                        if path.is_empty() {
+                            self.slot(base)
+                        } else {
+                            let (t, ptr) = match m.locals[base] {
+                                Ty::Ref(id, _) => {
+                                    (self.types.elem(id).ir(self.types), self.access(m, op).1)
+                                }
+                                ty => (ty.ir(self.types), self.slot(base)),
+                            };
+                            let indices = path
+                                .iter()
+                                .map(|i| format!(", i32 {i}"))
+                                .collect::<String>();
+                            self.instruction(format!(
+                                "getelementptr {t}, ptr {ptr}, i32 0{indices}"
+                            ))
+                        }
+                    }
+                    Rvalue::End => {
+                        self.expire(m, *i, 1);
+                        continue;
+                    }
+                    Rvalue::Clean => unreachable!(),
+                    Rvalue::Drop(flag) => {
+                        self.destroy(m, *i, flag);
+                        continue;
+                    }
+                    Rvalue::Trace(a) => {
+                        let v = self.operand(m, a).1;
+                        self.line(format!("call void @trace(i32 {v})"));
+                        "0".into()
+                    }
+                    Rvalue::Aggregate(id, ref fields) if !self.types.movable(Ty::Struct(id)) => {
+                        for &(index, op) in fields {
+                            if self.types.movable(op.ty(m)) {
+                                let (t, v) = self.operand(m, op);
+                                let base = self.slot(*i);
+                                let ptr = self.instruction(format!(
+                                    "getelementptr %S{id}, ptr {base}, i32 0, i32 {index}"
+                                ));
+                                self.line(format!("store {t} {v}, ptr {ptr}"));
+                            }
+                        }
+                        continue;
+                    }
+                    Rvalue::Aggregate(id, ref fields) => {
+                        let mut current = String::from("zeroinitializer");
+                        for (index, a) in fields {
+                            let (ty, x) = self.operand(m, *a);
+                            let next = self.reg();
+                            self.line(format!(
+                                "{next} = insertvalue %S{id} {current}, {ty} {x}, {index}"
+                            ));
+                            current = next
+                        }
+                        current
+                    }
+                    Rvalue::Field(a, ref path) => {
+                        // Project before loading. Reading a scalar field must not
+                        // require a whole-object load of its (possibly fixed) owner.
+                        let (root, ptr) = match a.ty(m) {
+                            Ty::Ref(id, _) => (self.types.elem(id), self.access(m, a).1),
+                            t => (t, self.slot(a.local().unwrap().0)),
+                        };
+                        let ty = root.ir(self.types);
+                        let indices = path
+                            .iter()
+                            .map(|i| format!(", i32 {i}"))
+                            .collect::<String>();
+                        let field = self
+                            .instruction(format!("getelementptr {ty}, ptr {ptr}, i32 0{indices}"));
+                        self.instruction(format!(
+                            "load {}, ptr {field}",
+                            m.locals[*i].ir(self.types)
+                        ))
+                    }
+                    Rvalue::Use(a) => self.operand(m, a).1,
+                    Rvalue::Add(a, c) | Rvalue::Eq(a, c) => {
+                        let (ty, x) = self.operand(m, a);
+                        let (_, y) = self.operand(m, c);
+                        let v = self.reg();
+                        let op = if matches!(r, Rvalue::Add(..)) {
+                            "add"
+                        } else {
+                            "icmp eq"
+                        };
+                        self.line(format!("{v} = {op} {ty} {x}, {y}"));
+                        v
+                    }
+                };
+                let value = if self.types.lifetime {
+                    self.track(m, r, m.locals[*i], value)
+                } else {
+                    value
+                };
+                self.store(*i, m.locals[*i], value)
+            }
+            match bb.term.as_ref().unwrap() {
+                Term::Goto(_) if direct => (),
+                Term::Goto(n) => self.line(format!("br label %bb{n}")),
+                Term::Branch(c, y, n) => {
+                    let (_, v) = self.operand(m, *c);
+                    self.line(format!("br i1 {v}, label %bb{y}, label %bb{n}"))
+                }
+                Term::Call(id, args, Local(i), n) => {
+                    let f = &module[id.0].sig;
+                    if frame.is_some() && (f.name == "yield_now" || f.name.starts_with("await.")) {
+                        self.suspend(m, b, args, *i, *n);
+                        continue;
+                    }
+                    let c = self.types.imports.contains(&f.name)
+                        || self.types.exports.contains(&f.name);
+                    let args = args
+                        .iter()
+                        .zip(&f.params)
+                        .map(|(a, param)| {
+                            let (t, v) = if c
+                                || f.name.starts_with("poll.")
+                                || f.name.starts_with("result.")
+                            {
+                                self.access(m, *a)
+                            } else {
+                                self.operand(m, *a)
+                            };
+                            if c && matches!(param, Ty::Slice(..)) {
+                                let ptr = self.instruction(format!("extractvalue {t} {v}, 0"));
+                                let len = self.instruction(format!("extractvalue {t} {v}, 1"));
+                                format!("ptr {ptr}, i64 {len}")
+                            } else if c {
+                                format!("{} {v}", param.c_param(self.types))
+                            } else {
+                                format!("{t} {v}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let v = self.reg();
+                    let t = if c {
+                        f.ret.c_return(self.types)
+                    } else {
+                        f.ret.ir(self.types)
+                    };
+                    if !self.types.movable(f.ret) {
+                        let ptr = self.slot(*i);
+                        let sep = if args.is_empty() { "" } else { ", " };
+                        self.line(format!("call void @{}(ptr {ptr}{sep}{args})", f.name));
+                    } else if c && f.ret == Ty::Unit {
+                        self.line(format!("call void @{}({args})", f.name));
+                        self.store(*i, f.ret, "0".into());
+                    } else {
+                        self.line(format!("{v} = call {t} @{}({args})", f.name));
+                        self.store(*i, f.ret, v);
+                    }
+                    if !direct {
+                        self.line(format!("br label %bb{n}"))
+                    }
+                }
+                Term::Return
+                    if (export && m.sig.ret == Ty::Unit) || !self.types.movable(m.sig.ret) =>
+                {
+                    self.line("ret void".into())
+                }
+                Term::Return if frame.is_some() => self.line("br label %ready".into()),
+                Term::Return => {
+                    let ret = Operand::Copy(Local(0));
+                    let (t, v) = if export {
+                        self.access(m, ret)
+                    } else {
+                        self.operand(m, ret)
+                    };
+                    self.line(format!("ret {t} {v}"))
+                }
+            }
+        }
+        self.out.push_str("}\n\n")
+    }
+}
+
+pub fn emit(
+    module: &[Mir],
+    types: &Types,
+    live: Option<&[bool]>,
+    sources: Option<&crate::Sources>,
+) -> String {
+    let mut w = Writer {
+        sources,
+        sites: String::new(),
+        addressed: vec![],
+        current: None,
+        out: String::new(),
+        projections: vec![],
+        registers: vec![],
+        id: 0,
+        types,
+    };
+    w.out.push_str("declare void @llvm.trap()\n");
+    for name in ["add", "sub", "mul"] {
+        writeln!(
+            w.out,
+            "declare {{i64, i1}} @llvm.u{name}.with.overflow.i64(i64, i64)"
+        )
+        .unwrap()
+    }
+    if types.lifetime {
+        w.out.push_str(concat!(
+            "declare ptr @dx_borrow(ptr, i64, ptr, i32)\n",
+            "declare ptr @dx_access(ptr, ptr, i64, i64)\n",
+            "declare void @dx_expire(ptr, i64, i32)\n",
+            "@dx.unknown = private constant [8 x i8] c\"unknown\\00\"\n"
+        ));
+    }
+    w.memory_globals();
+    if types.trace {
+        w.out.push_str("declare void @trace(i32)\n")
+    }
+    for (id, r) in types.records.iter().enumerate() {
+        if r.arity > 0 {
+            continue;
+        }
+        let fields = r
+            .fields
+            .iter()
+            .map(|f| f.1.ir(types))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(w.out, "%S{id} = type {{ {fields} }}").unwrap();
+    }
+    for (id, r) in types.records.iter().enumerate() {
+        if r.arity > 0 {
+            continue;
+        }
+        if r.copy || types.frame(Ty::Struct(id)) {
+            continue;
+        }
+        if let Some(&kind) = types.storage.get(&id) {
+            w.storage_drop(id, kind);
+            continue;
+        }
+        let fixed = !types.movable(Ty::Struct(id));
+        let arg = if fixed {
+            "ptr".into()
+        } else {
+            format!("%S{id}")
+        };
+        writeln!(w.out, "define internal void @destroy.{id}({arg} %self) {{").unwrap();
+        if let Some(hook) = r.hook {
+            w.line(format!("call i8 @{}({arg} %self)", module[hook].sig.name));
+        }
+        for (i, (_, t)) in r.fields.iter().enumerate() {
+            if let Ty::Struct(child) = *t
+                && !types.copy(*t)
+            {
+                if r.enumeration {
+                    if fixed {
+                        w.line(format!("%tag{i} = load i32, ptr %self"))
+                    } else {
+                        w.line(format!("%tag{i} = extractvalue %S{id} %self, 0"));
+                    }
+                    w.line(format!("%is{i} = icmp eq i32 %tag{i}, {i}"));
+                    w.line(format!("br i1 %is{i}, label %active{i}, label %skip{i}"));
+                    writeln!(w.out, "active{i}:").unwrap();
+                }
+                let field = if fixed {
+                    let p =
+                        w.instruction(format!("getelementptr %S{id}, ptr %self, i32 0, i32 {i}"));
+                    if types.movable(*t) {
+                        let v = w.instruction(format!("load %S{child}, ptr {p}"));
+                        format!("%S{child} {v}")
+                    } else {
+                        format!("ptr {p}")
+                    }
+                } else {
+                    w.line(format!("%f{i} = extractvalue %S{id} %self, {i}"));
+                    format!("%S{child} %f{i}")
+                };
+                w.line(format!("call void @destroy.{child}({field})"));
+                if r.enumeration {
+                    w.line(format!("br label %skip{i}"));
+                    writeln!(w.out, "skip{i}:").unwrap()
+                }
+            }
+        }
+        w.out.push_str("  ret void\n}\n");
+    }
+    for (i, m) in module.iter().enumerate() {
+        if live.is_some_and(|used| !used[i]) {
+            continue;
+        }
+        if types.externals.contains(&m.sig.name) {
+            if !types.imports.contains(&m.sig.name) {
+                continue;
+            }
+            let params = m
+                .sig
+                .params
+                .iter()
+                .map(|t| t.c_param(types))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let ret = m.sig.ret.c_return(types);
+            writeln!(w.out, "declare {ret} @{}({params})", m.sig.name).unwrap()
+        } else {
+            // SSA identifiers are local to a function. Edits must not renumber later units.
+            w.id = 0;
+            w.function(module, m, live.is_some())
+        }
+    }
+    w.out.push_str(&w.sites);
+    w.out
+}

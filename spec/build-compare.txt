@@ -1,0 +1,37 @@
+Linux-6.12.116+deb13-amd64-x86_64-with-glibc2.41
+model name	: Intel(R) Core(TM) Ultra 9 285K
+rustc 1.101.0 (4fe83d837 2026-12-22)
+binary: rustc
+commit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25
+commit-date: 2026-12-22
+host: x86_64-unknown-linux-gnu
+release: 1.101.0
+LLVM version: 23.1.8
+Pixi LLVM 23.1.7
+Median ms, 11 rounds after 2 warmups
+case       mode    before    after    rustc  old/new rust/new
+pick LLVM IR bytes 1512 241
+pick target/release/deox-a96dc9b O0 stage ms codegen=19.169 link=7.653
+pick target/release/deox O0 stage ms codegen=5.497 link=4.665
+pick       O0      29.994   10.544   46.532   2.84x   4.41x
+pick       O2      33.897   28.680   50.809   1.18x   1.77x
+pick       warm     9.093    1.206   42.064   7.54x  34.89x
+owners LLVM IR bytes 27938 17947
+owners target/release/deox-a96dc9b O0 stage ms codegen=25.252 link=7.979
+owners target/release/deox O0 stage ms codegen=8.790 link=4.324
+owners     O0      34.772   14.698   51.821   2.37x   3.53x
+owners     O2      46.116   42.082   70.131   1.10x   1.67x
+owners     warm    10.053    1.650   51.755   6.09x  31.37x
+generic LLVM IR bytes 217665 241
+generic target/release/deox-a96dc9b O0 stage ms codegen=36.740 link=8.654
+generic target/release/deox O0 stage ms codegen=4.824 link=4.232
+generic    O0      46.548   11.957   75.485   3.89x   6.31x
+generic    O2      53.366   27.241   70.692   1.96x   2.60x
+generic    warm     9.084    1.469   51.351   6.18x  34.95x
+dynamic LLVM IR bytes 247149 47917
+dynamic target/release/deox-a96dc9b O0 stage ms codegen=35.058 link=8.082
+dynamic target/release/deox O0 stage ms codegen=17.961 link=4.789
+dynamic    O0      46.524   26.018   72.809   1.79x   2.80x
+dynamic    O2      59.836   49.721   65.467   1.20x   1.32x
+dynamic    warm     9.269    2.052   53.714   4.52x  26.18x
+dynamic    edit    46.985   15.003   67.910   3.13x   4.53x

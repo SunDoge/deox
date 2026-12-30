@@ -1,0 +1,29 @@
+mod arena;
+extern fn abs(value:i32) -> i32;
+
+fn digit(c:u8) -> Result<i32,i32> {
+    if c < u8(48) { return Result::Err::<i32,i32>(1) }
+    if u8(57) < c { return Result::Err::<i32,i32>(2) }
+    Result::Ok::<i32,i32>(i32(c) - 48)
+}
+
+fn main() -> i32 {
+    let mut pool = arena()
+    let input = [u8(52), u8(32), u8(50)]
+    let mut i = usize(0)
+    let mut last = Option::None::<&Node>()
+    while i < input.len() {
+        let c = input[i]
+        i = i + usize(1)
+        if c == u8(32) { continue }
+        let n = match digit(c) { Ok(x) => x, Err(code) => { return code } }
+        last = Option::Some((&mut pool).push(n,last))
+    }
+    match last {
+        Some(b) => match b.prev {
+            Some(a) => abs(0 - (a.value * 10 + b.value)),
+            None => 1
+        },
+        None => 0
+    }
+}

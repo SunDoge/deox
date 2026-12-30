@@ -1,0 +1,39 @@
+struct ImageView {
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+impl Copy for ImageView {}
+
+fn crop(img: ImageView, x: usize, y: usize, w: usize, h: usize) -> ImageView {
+    assert(x <= img.width)
+    assert(y <= img.height)
+    assert(w <= img.width - x)
+    assert(h <= img.height - y)
+    assert(img.width <= img.stride)
+    let zero = usize(0)
+    if w == zero { return ImageView(img.pixels[0..0], w, h, img.stride) }
+    if h == zero { return ImageView(img.pixels[0..0], w, h, img.stride) }
+    let start = y * img.stride + x
+    let end = start + (h - usize(1)) * img.stride + w
+    ImageView(img.pixels[start..end], w, h, img.stride)
+}
+
+fn main() -> i32 {
+    let data = [u8(0),u8(1),u8(2),u8(255),
+                u8(3),u8(4),u8(5),u8(255),
+                u8(6),u8(7),u8(42),u8(255)]
+    let img = ImageView(&data[0..12], usize(3), usize(3), usize(4))
+    let one = usize(1)
+    let two = usize(2)
+    let v = crop(img, one, one, two, two)
+    assert(v.pixels[0] == u8(4))
+    assert(v.pixels.len() == usize(6))
+    assert(v.stride == img.stride)
+    let right = crop(img, img.width, one, usize(0), two)
+    let bottom = crop(img, one, img.height, two, usize(0))
+    assert(right.pixels.len() == usize(0))
+    assert(bottom.pixels.len() == usize(0))
+    i32(v.pixels[v.stride + one])
+}

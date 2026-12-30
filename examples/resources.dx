@@ -1,0 +1,27 @@
+struct R { id: i32 }
+
+impl Drop for R {
+    fn drop(self) { trace(self.id) }
+}
+
+fn take(value: R) -> () {}
+
+fn conditional(flag: bool) -> () {
+    let a = R { id: 1 }
+    if flag { take(a) }
+    trace(9)
+}
+
+fn main() -> i32 {
+    conditional(true)
+    conditional(false)
+    let outer = R(8)
+    let mut i = 0
+    while true {
+        i = i + 1
+        let local = R(i)
+        if i == 1 { continue }
+        break
+    }
+    42
+}

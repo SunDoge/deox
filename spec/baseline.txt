@@ -1,0 +1,21 @@
+Deox 0.1.0 (release), examples/pick.dx
+Linux 6.12.116+deb13-amd64 x86_64
+Intel(R) Core(TM) Ultra 9 285K
+rustc 1.101.0 (4fe83d837 2026-12-22)
+clang version 23.1.7 (https://github.com/conda-forge/clangdev-feedstock cd9c8ad0adf2df63cc4dc1af6b42442fb303bcb6)
+x86_64-conda-linux-gnu
+mode sample total_ms
+-O0 first 35.503
+-O0 1 34.963
+-O0 2 37.471
+-O0 3 34.307
+-O0 4 35.162
+-O0 5 39.805
+-O0 repeat_median 35.162
+-O2 first 36.331
+-O2 1 36.134
+-O2 2 37.998
+-O2 3 37.474
+-O2 4 36.269
+-O2 5 37.140
+-O2 repeat_median 37.140

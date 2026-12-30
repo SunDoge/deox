@@ -1,0 +1,279 @@
+mod builtin;
+mod check;
+mod comptime;
+mod coroutine;
+mod ffi;
+mod flow;
+mod lex;
+mod llvm;
+mod lower;
+mod memory;
+pub mod mir;
+mod mobility;
+mod modules;
+pub use modules::Sources;
+mod mono;
+mod optimize;
+mod parse;
+pub mod syntax;
+mod traits;
+mod typed;
+pub mod verify;
+use std::time::Instant;
+pub use typed::{Def, Local, Sig};
+
+pub struct Timer {
+    pub enabled: bool,
+    last: Instant,
+}
+
+impl Timer {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            last: Instant::now(),
+        }
+    }
+
+    pub fn mark(&mut self, stage: &str) {
+        if self.enabled {
+            eprintln!(
+                "{stage}: {:.3} ms",
+                self.last.elapsed().as_secs_f64() * 1000.0
+            )
+        }
+        self.last = Instant::now()
+    }
+}
+
+pub fn compile(src: &str, path: &str, mir_only: bool, timer: &mut Timer) -> Result<String, String> {
+    compile_with(src, path, mir_only, timer, false)
+}
+pub fn compile_with(
+    src: &str,
+    path: &str,
+    mir_only: bool,
+    timer: &mut Timer,
+    trace: bool,
+) -> Result<String, String> {
+    pipeline(
+        &Sources::load(path, src)?,
+        if mir_only { Output::Mir } else { Output::Raw },
+        timer,
+        trace,
+    )
+}
+pub fn check_source(
+    src: &str,
+    path: &str,
+    timer: &mut Timer,
+    trace: bool,
+) -> Result<String, String> {
+    pipeline(&Sources::load(path, src)?, Output::Check, timer, trace)
+}
+pub fn check_borrows(
+    src: &str,
+    path: &str,
+    timer: &mut Timer,
+    trace: bool,
+) -> Result<String, String> {
+    pipeline(
+        &Sources::load(path, src)?,
+        Output::BorrowCheck,
+        timer,
+        trace,
+    )
+}
+impl Sources {
+    pub fn lifetime_ir(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
+        pipeline(self, Output::Lifetime, timer, trace)
+    }
+    pub fn rust_bindings(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
+        pipeline(self, Output::Rust, timer, trace)
+    }
+    pub fn native_ir(
+        &self,
+        timer: &mut Timer,
+        trace: bool,
+        library: bool,
+    ) -> Result<String, String> {
+        pipeline(
+            self,
+            if library {
+                Output::Library
+            } else {
+                Output::Exe
+            },
+            timer,
+            trace,
+        )
+    }
+    pub fn llvm_ir(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
+        pipeline(self, Output::Build, timer, trace)
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Output {
+    Check,
+    BorrowCheck,
+    Mir,
+    Raw,
+    Build,
+    Rust,
+    Exe,
+    Library,
+    Lifetime,
+}
+fn pipeline(
+    sources: &Sources,
+    output: Output,
+    timer: &mut Timer,
+    trace: bool,
+) -> Result<String, String> {
+    // Debug builds have large unoptimized parser and checker frames. Give
+    // library clients the same stack budget regardless of the caller thread.
+    #[cfg(debug_assertions)]
+    {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(16 * 1024 * 1024)
+                .spawn_scoped(scope, || compile_module(sources, output, timer, trace))
+                .map_err(|err| err.to_string())?
+                .join()
+                .unwrap()
+        })
+    }
+    #[cfg(not(debug_assertions))]
+    compile_module(sources, output, timer, trace)
+}
+
+fn compile_module(
+    sources: &Sources,
+    output: Output,
+    timer: &mut Timer,
+    trace: bool,
+) -> Result<String, String> {
+    let src = sources.text.as_str();
+    let report = |syntax::Error(span, msg): syntax::Error| {
+        let (path, src, offset) = sources.location(span.start);
+        let before = &src[..offset];
+        let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
+        let col = before.rsplit('\n').next().unwrap().chars().count() + 1;
+        let code = src.split('\n').nth(line - 1).unwrap_or("");
+        format!(
+            "{path}:{line}:{col}: {msg}\n{code}\n{}^",
+            " ".repeat(col - 1)
+        )
+    };
+    let ast = parse::parse(src, |offset| sources.file(offset)).map_err(report)?;
+    timer.mark("parse");
+    let mut types = ast.types;
+    for ((name, head), imp) in &types.implementations {
+        let local = |s: syntax::Span| {
+            sources.packages[s.file as usize] == sources.packages[imp.span.file as usize]
+        };
+        let owns_trait = types.traits.get(name).is_some_and(|tr| local(tr.span));
+        let owns_type = head
+            .head()
+            .is_some_and(|id| local(types.records[id].name.1));
+        if !owns_type && !owns_trait {
+            return Err(report(imp.span.error("E0401 orphan implementation")));
+        }
+    }
+    types.trace = trace;
+    types.lifetime = output == Output::Lifetime;
+    ffi::validate(&types, &ast.functions).map_err(report)?;
+    let main = ast.functions.iter().any(|f| f.name.0 == "main");
+    if matches!(output, Output::Exe | Output::Lifetime) && !main {
+        return Err("E0108 executable requires main".into());
+    }
+    if output == Output::Library && (main || types.exports.is_empty()) {
+        return Err("E0504 library requires export fn and no main".into());
+    }
+    let solver = traits::Solver::default();
+    let templates = typed::check(ast.functions, &types, &solver).map_err(report)?;
+    for t in templates.iter().filter(|f| f.generic || f.trailing) {
+        *types.env.borrow_mut() = t.env.clone();
+        let mir = lower::lower(t.instantiate(), &types);
+        flow::analyze(&mir, src).map_err(report)?;
+    }
+    types.env.borrow_mut().clear();
+    timer.mark("resolve + type");
+    let hir = mono::collect(&templates, &mut types, timer.enabled).map_err(report)?;
+    if timer.enabled {
+        eprintln!(
+            "constraint queries: {}\ncache hits: {}\ngeneric bodies checked: {}\ninstances: {}",
+            solver.queries.get(),
+            solver.hits.get(),
+            solver.bodies.get(),
+            hir.iter().filter(|f| f.generic).count()
+        )
+    }
+    timer.mark("monomorphization + comptime");
+    comptime::validate_layouts(&types).map_err(report)?;
+    timer.mark("layout validation");
+    let mut module: Vec<_> = hir.into_iter().map(|f| lower::lower(f, &types)).collect();
+    timer.mark("MIR");
+    let plans = module
+        .iter()
+        .filter(|m| !types.externals.contains(&m.sig.name))
+        .map(|m| flow::analyze(m, src))
+        .collect::<syntax::Result<Vec<_>>>()
+        .map_err(report)?;
+    timer.mark("Move analysis");
+    mobility::check(&module, &types).map_err(report)?;
+    if matches!(output, Output::Check | Output::BorrowCheck) {
+        coroutine::layout(&module, &mut types).map_err(report)?;
+        let warnings = module
+            .iter()
+            .filter(|m| !types.externals.contains(&m.sig.name))
+            .flat_map(|m| check::analyze(m, &types, output == Output::BorrowCheck))
+            .map(report)
+            .collect::<Vec<_>>()
+            .join("\n");
+        timer.mark("reference check");
+        return Ok(warnings);
+    }
+    for (m, p) in module
+        .iter_mut()
+        .filter(|m| !types.externals.contains(&m.sig.name))
+        .zip(plans)
+    {
+        flow::elaborate(m, p, types.lifetime)
+    }
+    timer.mark("Drop elaboration");
+    if !types.coroutines.is_empty() {
+        coroutine::layout(&module, &mut types).map_err(report)?;
+    }
+    verify::verify_types(&module, &types)?;
+    timer.mark("MIR verify");
+    if output == Output::Rust {
+        return Ok(ffi::bindings(&types, &module));
+    }
+    if output == Output::Mir {
+        return Ok(format!("{module:#?}\n"));
+    }
+    let live = if matches!(
+        output,
+        Output::Build | Output::Exe | Output::Library | Output::Lifetime
+    ) {
+        let live = optimize::simplify(&mut module, &types, timer.enabled);
+        #[cfg(debug_assertions)]
+        verify::verify_types(&module, &types)?;
+        timer.mark("MIR simplify");
+        Some(live)
+    } else {
+        None
+    };
+    let ir = llvm::emit(
+        &module,
+        &types,
+        live.as_deref(),
+        types.lifetime.then_some(sources),
+    );
+    timer.mark("LLVM IR");
+    if timer.enabled {
+        eprintln!("IR bytes: {}", ir.len())
+    }
+    Ok(ir)
+}

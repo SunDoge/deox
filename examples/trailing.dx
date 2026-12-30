@@ -1,0 +1,21 @@
+#[trailing]
+fn repeat(n: i32, action: fn(i32) -> ()) -> () {
+    let mut i = 0
+    while i < n {
+        action(i)
+        i = i + 1
+    }
+}
+
+#[trailing]
+fn map<T, U>(value: T, transform: fn(T) -> U) -> U {
+    transform(value)
+}
+
+fn main() -> i32 {
+    let mut total = 0
+    repeat(4) { i ->
+        total = total + i
+    }
+    map(total) { x -> x * 7 }
+}

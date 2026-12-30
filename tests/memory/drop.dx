@@ -1,0 +1,36 @@
+mod memory;
+struct R{n:i32}
+impl Drop for R {fn drop(self){trace(self.n)}}
+#[immovable]
+struct P{r:R}
+impl Drop for P {fn drop(self){trace(self.r.n+10)}}
+fn create(n:i32)->P{trace(n+20);P(R(n))}
+fn errors()->Option<Box<P>>{
+    let v=boxed(P(R(Option::None::<i32>()?)))
+    Option::Some(v)
+}
+async fn cancel()->i32 {
+    let memory=boxed(P(R(if true {yield_now();7} else {8})))
+    (&memory).get().r.n
+}
+fn main()->i32{
+    let mut v=vec_in::<R>(limited_allocator(usize(12)))
+    (&mut v).push(R(1))
+    (&mut v).push(R(2))
+    (&mut v).push(R(3))
+    assert((&mut v).try_push(R(4))==false)
+    (&mut v).truncate(usize(2))
+    let popped=(&mut v).pop()
+    let short=try_box_init_in(limited_allocator(usize(1))) { create(5) }
+    assert(match short {None=>true,Some(_)=>false})
+    let p=box_in(allocator(),create(6))
+    let q=p
+    let c=errors()
+    let mut task=cancel()
+    poll(&mut task)
+    let mut task2=cancel()
+    poll(&mut task2)
+    poll(&mut task2)
+    trace(9)
+    result(&task2)+35
+}

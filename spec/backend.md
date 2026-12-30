@@ -1,0 +1,11 @@
+# M7 原生后端
+
+- BE-01 显式 --backend=llvm 使用 Clang。默认 O0 优先使用 BE-04，O2 使用 Clang。--backend=tpde 把相同的 LLVM 模块交给 tpde-llc。--backend=auto 优先 TPDE，工具不存在或目标、指令不支持时报告具体原因并整模块回退 LLVM。严格模式失败时不替换原有产物。目标为 x86-64 Linux ELF。TPDE 使用固定源码提交，见 scripts/build-tpde.sh。
+- BE-02 使用 TPDE 前先运行 LLVM verifier，非法 IR 一律失败。-O2 模式使用 opt 的 default<O2> 流水线，-O0 使用原 IR。TPDE 仅生成目标文件，直接链接或交给 Clang 驱动链接。链接失败不回退。
+- BE-03 不为可写引用生成 noalias，不引入未经证明的对齐和 assume。未支持的属性必须报错。后端不得改变求值、移动和析构语义。
+
+测试见 tests/backend.rs、src/backend.rs 和 scripts/compare.py。
+
+
+- BE-04 在 x86-64 Linux 的固定 Pixi 环境，build.rs 用主机 C 编译器和 Pixi LLVM 23 静态库生成独立 deox-llc。一个进程复用目标机器，逐个解析、验证并生成 PIC 目标文件。主机缺少开发库或工具不可用时回到 Clang。已执行的 LLVM 验证或代码生成失败会中止构建。
+- BE-05 原生构建和 CLI 的 --emit=llvm-ir 在 Move、Drop 和 MIR 验证后做有预算的常量折叠和可达性筛选。显式保留析构钩子和协程入口。直线标量函数直接生成 SSA。遇到循环回边、未知调用、可能失败的算术或副作用时不求值该路径。--emit=mir 和库接口 compile 仍保留优化前的诊断视图，Sources::llvm_ir 提供实际构建使用的 IR。

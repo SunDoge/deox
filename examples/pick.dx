@@ -1,0 +1,9 @@
+fn pick(flag: bool, a: i32, b: i32) -> i32 {
+    if flag { a } else { b }
+}
+
+fn main() -> i32 {
+    let mut x = 40
+    x = x + 2
+    pick(x == 42, x, 1)
+}

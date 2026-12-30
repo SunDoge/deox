@@ -1,0 +1,7 @@
+fn pair(a: i32, b: i32) -> i32 { a + b }
+fn main() -> i32 {
+    let mut x = 10
+    let a = x + if true { x = x + 1; x } else { return 0 }
+    let b = pair(x, if false { return 0 } else { x = 10; x })
+    if x == 10 { a + b } else { 0 }
+}

@@ -1,0 +1,21 @@
+mod core;
+
+struct Node { value:i32, prev: Option<&Node> }
+impl Copy for Node {}
+struct Arena { storage:[Node;8], used:usize }
+
+fn arena() -> Arena {
+    let z = Node(0, Option::None::<&Node>())
+    Arena([z,z,z,z,z,z,z,z], usize(0))
+}
+
+impl Arena {
+    fn push(&mut self, value:i32, prev:Option<&Node>) -> &Node {
+        let i = self.used
+        assert(i < self.storage.len())
+        self.storage[i] = Node(value,prev)
+        let cursor = &mut self.used
+        *cursor = i + usize(1)
+        &self.storage[i]
+    }
+}

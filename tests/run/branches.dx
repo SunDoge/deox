@@ -1,0 +1,18 @@
+fn both(b: bool) -> i32 {
+    if b { return 10 } else { return 11 }
+}
+fn one(b: bool) -> i32 {
+    let x = if b { return 10 } else { 1 }
+    x + 10
+}
+fn nested(x: bool, y: bool) -> i32 {
+    if x {
+        if y { both(true) } else { one(false) }
+    } else {
+        if y { both(false) } else { one(true) }
+    }
+}
+fn main() -> i32 {
+    nested(true, true) + nested(true, false) +
+    nested(false, true) + nested(false, false)
+}

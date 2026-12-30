@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+llvm-config --version
+clang --version
+for input in examples/pick.dx tests/run/*.dx; do
+    echo "Verifying $input"
+    target/debug/deox build "$input" --emit=llvm-ir | opt -passes=verify -disable-output
+done
+target/debug/deox build examples/pick.dx --emit=mir -o target/pick.mir
+grep -q Branch target/pick.mir
+grep -q Call target/pick.mir
+target/debug/deox build examples/pick.dx --timings -o target/pick
+status=0
+./target/pick || status=$?
+echo "pick exited with $status"
+test "$status" -eq 42
+target/debug/deox build examples/resources.dx --test-trace --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox check examples/image.dx --strict
+target/debug/deox build examples/image.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox build examples/hash.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox check examples/tokens.dx --strict
+target/debug/deox build examples/tokens.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox build examples/comptime.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox build examples/async.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox check examples/trailing.dx --strict
+target/debug/deox build examples/trailing.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox check examples/try.dx --strict
+target/debug/deox build examples/try.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox check examples/owners.dx --strict
+target/debug/deox build examples/owners.dx --emit=llvm-ir | opt -passes=verify -disable-output
+target/debug/deox check examples/specialize.dx --strict
+target/debug/deox build examples/specialize.dx --emit=llvm-ir | opt -passes=verify -disable-output

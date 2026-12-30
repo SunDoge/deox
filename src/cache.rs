@@ -1,0 +1,216 @@
+//! Module object cache. Keys refer to the actual backend, never the requested
+//! fallback policy. Source indices store ordered object digests only.
+use deox::Timer;
+use std::{
+    env,
+    ffi::OsStr,
+    fs,
+    io::{self, Write},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+fn resolve(exe: &OsStr) -> Option<PathBuf> {
+    let path = Path::new(exe);
+    if path.components().count() > 1 {
+        return path.canonicalize().ok();
+    }
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|dir| dir.join(path))
+        .find(|p| p.is_file())?
+        .canonicalize()
+        .ok()
+}
+pub fn entry(
+    dir: &Path,
+    kind: &str,
+    tool: &OsStr,
+    opt: &str,
+    ir: &blake3::Hash,
+) -> Option<PathBuf> {
+    let path = resolve(tool)?;
+    let metadata = path.metadata().ok()?;
+    let mut hash = blake3::Hasher::new();
+    for val in [
+        "deox-object-v2",
+        env!("CARGO_PKG_VERSION"),
+        env::consts::ARCH,
+        env::consts::OS,
+        kind,
+        opt,
+    ] {
+        hash.update(val.as_bytes());
+        hash.update(&[0]);
+    }
+    hash.update(include_bytes!("../pixi.lock"));
+    hash.update(path.as_os_str().as_encoded_bytes());
+    for number in [
+        metadata.dev(),
+        metadata.ino(),
+        metadata.size(),
+        metadata.ctime() as u64,
+        metadata.ctime_nsec() as u64,
+    ] {
+        hash.update(&number.to_le_bytes());
+    }
+    for name in [
+        "CONDA_PREFIX",
+        "LD_LIBRARY_PATH",
+        "CLANG_CONFIG_FILE_SYSTEM_DIR",
+        "CLANG_CONFIG_FILE_USER_DIR",
+        "CCC_OVERRIDE_OPTIONS",
+        "DEOX_CACHE_EPOCH",
+    ] {
+        hash.update(&[0]);
+        hash.update(env::var_os(name).unwrap_or_default().as_encoded_bytes());
+    }
+    hash.update(ir.as_bytes());
+    Some(dir.join(format!("{}.dxo", hash.finalize().to_hex())))
+}
+fn checksum(path: &Path, data: &[u8]) -> blake3::Hash {
+    let mut h = blake3::Hasher::new();
+    h.update(path.file_name().unwrap().as_encoded_bytes());
+    h.update(data);
+    h.finalize()
+}
+pub fn read_entry(entry: &Path) -> Option<Vec<u8>> {
+    let mut bytes = fs::read(entry).ok()?;
+    let (digest, data) = bytes.split_at_checked(32)?;
+    if checksum(entry, data).as_bytes() != digest {
+        return None;
+    }
+    bytes.drain(..32);
+    Some(bytes)
+}
+pub fn restore(entry: &Path, obj: &Path) -> bool {
+    read_entry(entry)
+        .is_some_and(|data| data.starts_with(b"\x7fELF") && fs::write(obj, data).is_ok())
+}
+pub fn publish(entry: &Path, data: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(entry.parent().unwrap())?;
+    let tmp = entry.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = fs::File::create_new(&tmp)?;
+    let result = (|| {
+        file.write_all(checksum(entry, data).as_bytes())?;
+        file.write_all(data)?;
+        fs::rename(&tmp, entry)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+pub struct Objects<'a> {
+    pub dir: Option<&'a Path>,
+    pub opt: &'a str,
+    pub obj: &'a Path,
+}
+impl Objects<'_> {
+    pub fn codegen(
+        &self,
+        kind: &str,
+        tool: &OsStr,
+        ir: &Path,
+        timer: &mut Timer,
+        generate: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let key = self.dir.and_then(|dir| {
+            entry(
+                dir,
+                kind,
+                tool,
+                self.opt,
+                &blake3::hash(&fs::read(ir).ok()?),
+            )
+        });
+        if let Some(k) = &key {
+            if restore(k, self.obj) {
+                timer.mark("object cache hit");
+                return Ok(());
+            }
+            timer.mark("object cache miss")
+        }
+        generate()?;
+        timer.mark(kind);
+        if let Some(k) = key {
+            if let Err(e) = fs::read(self.obj).and_then(|data| publish(&k, &data)) {
+                eprintln!("cache write skipped: {e}")
+            }
+            timer.mark("object cache write")
+        }
+        Ok(())
+    }
+}
+
+// The index contains only a validated IR digest, never paths or executables.
+// Tool, optimization, epoch and object checksum checks still apply on hits.
+pub struct Index {
+    path: PathBuf,
+}
+impl Index {
+    pub fn new(dir: &Path, sources: &deox::Sources, trace: bool, backend: &str) -> Option<Self> {
+        let meta = fs::metadata("/proc/self/exe").ok()?;
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"deox-sources-v2");
+        hash.update(backend.as_bytes());
+        for n in [
+            meta.dev(),
+            meta.ino(),
+            meta.size(),
+            meta.ctime() as u64,
+            meta.ctime_nsec() as u64,
+        ] {
+            hash.update(&n.to_le_bytes());
+        }
+        hash.update(&[trace as u8]);
+        hash.update(sources.fingerprint().as_bytes());
+        Some(Self {
+            path: dir.join(format!("{}.dxi", hash.finalize().to_hex())),
+        })
+    }
+    pub fn restore(&self, opt: &str, obj: &Path) -> bool {
+        let Some(digest) = read_entry(&self.path).and_then(|d| blake3::Hash::from_slice(&d).ok())
+        else {
+            return false;
+        };
+        entry(
+            self.path.parent().unwrap(),
+            "LLVM codegen",
+            OsStr::new("clang"),
+            opt,
+            &digest,
+        )
+        .is_some_and(|k| restore(&k, obj))
+    }
+    pub fn restore_all(
+        &self,
+        opt: &str,
+        ir: &Path,
+        kind: &str,
+        tool: &OsStr,
+    ) -> Option<Vec<PathBuf>> {
+        let keys = read_entry(&self.path)?;
+        if keys.is_empty() || !keys.len().is_multiple_of(32) || keys.len() > 16 * 32 {
+            return None;
+        }
+        keys.as_chunks::<32>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(i, bytes)| {
+                let digest = blake3::Hash::from_slice(bytes).ok()?;
+                let k = entry(self.path.parent()?, kind, tool, opt, &digest)?;
+                let obj = ir.with_extension(format!("{i}.o"));
+                restore(&k, &obj).then_some(obj)
+            })
+            .collect()
+    }
+    pub fn save(&self, ir: &str) {
+        self.save_keys(blake3::hash(ir.as_bytes()).as_bytes())
+    }
+    pub fn save_keys(&self, keys: &[u8]) {
+        if let Err(e) = publish(&self.path, keys) {
+            eprintln!("source index write skipped: {e}")
+        }
+    }
+}

@@ -1,0 +1,248 @@
+# Deox 0.1
+
+用稳定版 Rust 实现的 Deox 原生编译器，支持多文件源码包，当前推进至 M8。运行平台为 Linux x86-64。
+
+## Rust 互操作
+
+使用 `export fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
+
+CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出格式和链接选项。
+
+## 开发与验收
+
+主机需有 Pixi 和Rust 稳定版工具链（本次使用 1.101.0）。Pixi 根据锁文件安装 LLVM 开发库、Clang 和 LLVM 工具 23.1.7。编译器从 PATH 调用 clang，在 Pixi 环境内可确保版本一致。
+
+```sh
+pixi install --locked
+pixi run verify
+```
+
+verify 执行 Cargo 构建和测试，再用 opt 验证示例目录和 tests/run 中的成功样例的 LLVM IR，检查 MIR 输出和 pick 的退出码。也可以进入开发环境逐步执行。
+
+```sh
+pixi shell
+llvm-config --version
+cargo test --workspace
+cargo build --workspace
+target/debug/deox build examples/pick.dx -o target/pick
+status=0
+./target/pick || status=$?
+test "$status" -eq 42
+```
+
+## 编译选项
+
+```sh
+target/debug/deox build examples/pick.dx -O2 --timings -o target/pick
+target/debug/deox build examples/pick.dx --emit=mir
+target/debug/deox build examples/pick.dx --emit=llvm-ir -o target/pick.ll
+```
+
+默认使用 -O0，原生程序默认写入 a.out。调试输出省略 -o 时写到标准输出。输出目录须已存在，成功后才替换文件。--timings 将解析、名称和类型检查、MIR 构建与验证、LLVM IR 生成以及机器码和链接各自耗时写到标准错误。
+
+## 语言子集
+
+```rust
+fn pick(flag: bool, a: i32, b: i32) -> i32 {
+    if flag { a } else { b }
+}
+
+fn main() -> i32 {
+    let mut x = 40
+    x = x + 2
+    pick(x == 42, x, 1)
+}
+```
+
+- UTF-8 文件，ASCII 标识符和 // 行注释。入口为唯一的 fn main() -> i32。
+- 函数可前向调用和递归。参数和返回类型必写。let 从初值推断类型，let mut 允许重新赋值。
+- i32 非负十进制字面量、true、false、括号、调用、回绕加法 +、同类型相等 ==、带 else 的 if 表达式和带值的 return。
+- 分号或换行分隔语句。右花括号前无分号的尾表达式提供块值。详见[语义规则](spec/README.md)和[设计决定](spec/decisions.md)。
+
+src/lex.rs 和 parse.rs 解析源码，typed.rs 完成名称解析和类型检查。lower.rs 把带类型的表达式降为非 SSA MIR，verify.rs 校验控制流和初始化，llvm.rs 生成文本 IR，backend.rs 调用后端并链接。当前主要后端为 LLVM。
+
+## 结构体和资源
+
+支持结构体、具名和位置构造、字段读取、按值方法、while、break、continue、单元结果和显式 Copy、Drop。移动和初始化检查在 build 中强制执行。详见[资源规则](spec/resources.md)。下面的示例在测试模式下打印析构顺序和分支标记，输出为逐行的 1、9、9、1、1、2、8，退出码为 42。
+
+```sh
+pixi run build
+pixi run target/debug/deox build examples/resources.dx --test-trace --timings -o target/resources
+target/resources
+```
+
+## 基准
+
+主机有 Python 3 时运行 `pixi run bench`。使用 release 版 deox 编译 pick，分别记录 O0 和 O2 的首次进程启动和随后五次独立进程的端到端耗时及中位数。每次检查退出码，计时不包括 Cargo 构建、Pixi 启动或运行产物。没有清空操作系统文件缓存。[原始样本和机器信息](spec/baseline.txt)仅供同环境对照。
+
+## 可选内存诊断
+
+默认构建不承诺完整内存安全。开发时可用 `deox check FILE.dx --borrow --strict` 检查冲突借用，用 `deox build FILE.dx --sanitize=lifetime` 检查存储和容器视图失效，或用 `--sanitize=all` 同时启用 AddressSanitizer 与泄漏检查。见[模式、错误码与实测开销](spec/sanitizers.md)。
+
+## 引用和切片
+
+支持 &T、&mut T、数组、切片、索引和借用接收者。数组元素当前须可复制。见[二维裁剪](examples/image.dx)和[失效规则](spec/views.md)。
+
+```sh
+pixi run build
+pixi run target/debug/deox check --strict examples/image.dx --timings
+pixi run target/debug/deox build examples/image.dx -O2 -o target/image
+target/image
+```
+
+check 分析函数内的引用来源，无需 Clang。它对聚合体字段和调用结果保守合并来源，可能误报或漏报。--strict 把 W0301 至 W0303 提升为失败。build 不运行这项分析，也不保证内存安全。
+
+## Trait 和泛型
+
+[嵌套约束示例](examples/hash.dx) 包含泛型结构体、显式实现和带约束函数。示例中的 Vec 和 Option 是用于验证类型求解的单字段结构体。支持普通方法、Trait::method 显式限定、透明别名、类型推断和显式类型实参。详见[泛型规则](spec/generics.md)。
+
+```sh
+pixi run target/debug/deox build examples/hash.dx -o target/hash --timings
+target/hash
+```
+
+实现表及正负缓存按单次编译隔离。依赖源码在同一次编译中合并。泛型体检查、约束查询、缓存命中、实例化和 IR 字节数分别统计。
+
+## 模块和标准库
+
+`mod foo;` 读入同目录的 foo.dx，`dep foo;` 将文件作为独立包合并，并检查实现归属。当前同一构建共享声明名字空间。找不到同目录模块时可使用内置的 core、stack 和 arena。core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
+
+[分词样例](examples/tokens.dx) 使用 Arena 保存两个数字节点，用跨节点引用重建数值，再调用 C 库 abs。支持的 C 签名和限制见[模块规范](spec/modules.md)。
+
+```sh
+pixi run target/debug/deox build examples/tokens.dx -O2 -o target/tokens
+target/tokens
+```
+
+## 编译期求值
+
+[基础示例](examples/comptime.dx) 展示 `comptime fn`、`comptime(expr)`、`comptime if` 和编译期断言。`comptime { ... }` 允许局部绑定和循环，结果可以是 i32、usize、bool 或 ()。
+
+[混合特化示例](examples/specialize.dx) 演示数组长度推导、类型函数和字段反射。普通泛型与编译期值共用实例缓存。下面两次调用只生成一个 `adjust` 实例，运行时只传入 `x`。
+
+```deox
+fn adjust<T>(x: i32, comptime delta: i32) -> i32 {
+    comptime if is_copy::<T>() { x + delta } else { x }
+}
+
+fn main() -> i32 {
+    assert(adjust::<i32>(0, 1 + 1) == 2)
+    adjust::<i32>(40, 2)
+}
+```
+
+运行 `pixi run target/debug/deox check examples/specialize.dx --timings` 可查看实例数、编译期求值步数和缓存命中。详见[编译期规范](spec/comptime.md)。
+
+## LLVM 和 TPDE
+
+默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
+
+```sh
+pixi run tpde
+pixi run build
+pixi run target/debug/deox build examples/pick.dx --backend=tpde -o target/pick
+pixi run target/debug/deox build examples/image.dx --backend=auto -o target/image
+pixi run compare
+```
+
+也可用 DEOX_TPDE_LLC 指定已构建的 tpde-llc。auto 先用 opt 校验 IR，只在 TPDE 不可用或不支持模块时回退并打印原因。tpde 严格模式直接失败。测试时有些聚合值返回指令不被 TPDE 支持。compare 验证退出码、析构日志及严格模式和自动模式的一致性，打印首次、重复样本及中位数。见[后端规则](spec/backend.md)。
+
+## Debug 构建和增量缓存
+
+```sh
+pixi run target/debug/deox build examples/pick.dx --cache-dir target/objects --timings -o target/pick
+pixi run incremental
+```
+
+默认关闭缓存。请使用可信的本地目录。LLVM 构建会读取全部依赖，源码快照命中时跳过前端和代码生成。直接链接时可复用已校验的可执行文件，省去链接。较大的 O0 模块按函数分组缓存，局部修改只重新生成受影响组的机器码。自定义工具配置或运行库变化时可更换目录或设置 DEOX_CACHE_EPOCH。损坏的条目会重新生成。
+
+[后端比较](spec/backends.txt)和[增量基准](spec/incremental.txt)包含机器信息和原始样本。早期版本在本机 11 个小模块在 O0、O2 下共 22 组对照，缓存命中后重复构建耗时降幅的中位数为 43.00%。[M8 决策](spec/incremental.md)优先实施目标文件缓存。泛型代码共享、自举和跨平台 ABI 仍待后续评估。
+
+在同一 Pixi 环境内编译、运行 deox 可直接启动链接器。构建时如发现 `$CARGO_HOME/bin/wild` 0.10.x，会优先使用它。设置 `DEOX_USE_BFD=1` 可切换到 Pixi GNU ld。设置 `DEOX_USE_CLANG_LINK=1` 可强制使用 Clang 驱动。[优化前后对比和复测方法](spec/speed.md)包含全量、重复、注释修改和依赖逻辑修改四组结果。
+
+[最新编译速度对比与复测说明](spec/build-compare.md)覆盖常量泛型、运行时调用链、修改一个函数和直接调用 rustc 的对照。
+
+## 无栈协程
+
+[示例](examples/async.dx) 中，父任务循环等待两个子任务，暂停两次后返回 42。
+
+```sh
+pixi run cargo build --release
+pixi run target/release/deox build examples/async.dx -O2 -o target/async
+target/async
+echo $?
+```
+
+- `async fn` 调用只在目标地址初始化任务。第一次 `poll(&mut task)` 开始执行，遇到 `yield_now()` 返回 false。完成后再轮询也返回 true。`result(&task)` 可重复读取标量或单元结果，提前读取或重入轮询会触发 trap。
+- `await(child())` 在父帧内构造子任务。`await(&mut child_task)` 等待已有任务。每次恢复只重试待完成的轮询，参数表达式只执行一次。
+- 帧包含状态、参数、局部槽和析构标记，不需要独立调用栈或堆分配。退出作用域会取消未完成的任务，按逆序清理仍持有的资源。见 [取消与恢复测试](tests/resources.rs)。
+- 当前支持非泛型异步函数，返回标量或 ()，入口 main 保持同步。帧按值递归会报布局错误。采用手动轮询，尚无事件循环、唤醒器或外部 I/O 取消协议。借用的外部存储必须活到任务停止使用它，check 只提供有限的引用诊断。
+
+## 地址稳定性
+
+`#[immovable] struct Fixed { id: i32 }` 和协程帧不具备内置能力 Move。内嵌这类字段的值也不可移动，引用仍可移动。Copy 蕴含 Move。函数和结构体可声明 `T: Move`，只借用的泛型函数可接受 `&T`。未声明约束的泛型体在具体化后也会检查移动。
+
+构造表达式和返回它的函数可直接初始化最终槽位，包括嵌套字段。已命名的不可移动值不能按值传参、返回、转移或覆盖。析构钩子接收原地址。此规则不保证引用的存活期，也没有引入 Forget 或完整借用检查。
+
+## 尾随 lambda
+
+用 `#[trailing]` 在函数或固有方法的声明处显式开启。最后一个参数写成 `fn(参数类型...) -> 返回类型`。未标记的函数不能接收尾随代码块。
+
+```rust
+#[trailing]
+fn map<T, U>(value: T, transform: fn(T) -> U) -> U {
+    transform(value)
+}
+
+fn main() -> i32 {
+    let offset = 2
+    map(40) { x -> x + offset }
+}
+```
+
+- 左花括号与调用写在同一行。多个参数写成 `{ x, y -> x + y }`。零参数可写成 `{ 42 }`。没有普通实参时可以省略空括号，例如 `once { 42 }`。
+- 输入类型从回调签名和普通实参推断。最后一个表达式给出结果，可用于推断返回类型。lambda 内不支持显式 return 或跳到外层循环。
+- 在 if、while 条件或 match 被匹配的表达式中，用括号包住整个调用，例如 `if (map(1) { x -> x == 1 }) { 42 } else { 0 }`。
+- 调用在编译时展开，直接访问外层绑定。可修改可变绑定，移动资源仍受 Move 检查。回调不能存储或返回，也不能作为独立函数指针使用。暂不支持在异步函数、comptime 函数或 trait 方法声明上开启此属性。异步函数体内可以调用已标记的同步函数。
+
+[完整示例](examples/trailing.dx) 演示了循环调用、修改捕获变量和泛型推断。
+
+## try 块与错误传播
+
+`mod core;` 提供 `Result<T,E>` 和 `Option<T>`。[示例](examples/try.dx) 中的 `checked` 返回 `Result<i32,i32>`。
+
+```rust
+let value = try {
+    let x = checked(a)?
+    let y = checked(b)?
+    x + y
+}
+match value { Ok(sum) => sum, Err(code) => code }
+```
+
+- `?` 只求值一次。成功时取出负载，失败时清理当前作用域并将 Err 或 None 交给最近的 try 块。成功执行到块末尾时，自动将最后的表达式包装成 Ok 或 Some。return、break 和 continue 仍指向原来的函数或循环。
+- 第一个 `?` 确定使用 Result 还是 Option。同一层的 Result 必须有相同的错误类型。无 `?` 时可从函数返回类型确定，或写成 `try::<Option<i32>> { 42 }`。
+- 没有外层 try 块时，`?` 可从返回兼容类型的函数提前返回。尾随 lambda 里需要自己的 try 块。协程可以在块内暂停和恢复。
+- 允许转移可移动资源的所有权。暂不支持带自定义析构钩子的外层枚举、自动错误转换或自定义 Try 实现。
+
+## 分配器和容器
+
+```rust
+mod memory;
+
+fn main() -> i32 {
+    let a = limited_allocator(usize(128))
+    let mut values = vec_in::<i32>(a)
+    (&mut values).push(40)
+    let extra = box_init_in(a) { 2 }
+    let mut label = string_in(a)
+    (&mut label).push_str("Deox")
+    *(&values).get(usize(0)) + *(&extra).get()
+}
+```
+
+Vec 和 String 会保留显式传入的分配策略，用于后续扩容。allocator() 使用系统分配器，limited_allocator(n) 设置单笔字节上限。也可使用默认分配器的 vec::<T>()、boxed(value)、string(bytes)。
+
+[对象模型与 API](spec/memory.md) · [原地构造和显式分配器示例](examples/owners.dx) · [协程队列](tests/memory/task.dx)
+
+`pixi run memory-check` 运行 AddressSanitizer 和泄漏检查。
