@@ -197,6 +197,7 @@ fn coroutine_diagnostics() {
         ("let a=f(); poll(&mut a)", "E0301"),
         ("await(f())", "E0701"),
         ("yield_now()", "E0701"),
+        ("wait_for_wake()", "E0701"),
     ] {
         let src = format!("async fn f()->i32{{1}}fn main()->i32{{{body};42}}");
         assert!(ir(&src).unwrap_err().contains(err), "{body}");

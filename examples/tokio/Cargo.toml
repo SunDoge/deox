@@ -1,0 +1,15 @@
+[package]
+name = "deox-tokio-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "host"
+path = "host.rs"
+
+[workspace]
+
+[dependencies]
+deox-async = { path = "../../rust/deox-async" }
+tokio = { version = "1", features = ["rt", "time"] }

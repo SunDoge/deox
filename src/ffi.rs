@@ -32,6 +32,24 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
         if !types.exports.contains(name) && !types.imports.contains(name) {
             continue;
         }
+        if types.exports.contains(name) && types.frame(f.ret) {
+            if types.target.is_some_and(|t| t.wasm()) || f.params.iter().any(|(_, t)| !scalar(*t)) {
+                return Err(f
+                    .name
+                    .1
+                    .error("E0504 async exports require a native target and scalar parameters"));
+            }
+            for op in ["layout", "init", "poll", "drop"] {
+                let symbol = format!("{name}__deox_{op}");
+                if let Some(g) = functions.iter().find(|g| g.name.0 == symbol) {
+                    return Err(g
+                        .name
+                        .1
+                        .error(format!("E0504 reserved async export symbol {symbol}")));
+                }
+            }
+            continue;
+        }
         if types.target.is_some_and(|t| t.web())
             && matches!(
                 name.as_str(),
@@ -107,11 +125,19 @@ pub fn bindings(types: &Types, module: &[Mir]) -> String {
         }
         out.push_str("}\n");
     }
+    for m in module {
+        if let Some(name) = m.sig.name.strip_prefix("resume.")
+            && types.exports.contains(name)
+        {
+            async_binding(&mut out, types, name, &m.sig);
+        }
+    }
     let mut imports = String::new();
     out.push_str("unsafe extern \"C\" {\n");
     for m in module {
         let f = &m.sig;
         if types.system_imports.contains(&f.name)
+            || types.frame(f.ret)
             || !types.exports.contains(&f.name) && !types.imports.contains(&f.name)
         {
             continue;
@@ -147,4 +173,39 @@ pub fn bindings(types: &Types, module: &[Mir]) -> String {
     out.push_str("}\n");
     out.push_str(&imports);
     out
+}
+
+fn async_binding(out: &mut String, types: &Types, name: &str, sig: &crate::typed::Sig) {
+    let params = sig
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("arg{i}: {}", rust(types, *t)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sep = if params.is_empty() { "" } else { ", " };
+    let args = (0..sig.params.len())
+        .map(|i| format!(", arg{i}"))
+        .collect::<String>();
+    let function = ident(name);
+    let result = rust(types, sig.ret);
+    writeln!(
+        out,
+        r#"/// # Safety
+/// Keep the matching Deox library and its host services alive for the entire task.
+pub unsafe fn {function}({params}) -> ::deox_async::Task<{result}> {{
+    unsafe extern "C" {{
+        #[link_name = "{name}__deox_layout"]
+        fn layout(alignment: *mut usize) -> usize;
+        #[link_name = "{name}__deox_init"]
+        fn init(frame: *mut u8{sep}{params});
+        #[link_name = "{name}__deox_poll"]
+        fn step(frame: *mut u8, out: *mut u8) -> u8;
+        #[link_name = "{name}__deox_drop"]
+        fn destroy(frame: *mut u8);
+    }}
+    unsafe {{ ::deox_async::Task::new(layout, |frame| init(frame{args}), step, destroy) }}
+}}"#
+    )
+    .unwrap();
 }

@@ -634,12 +634,12 @@ impl Writer<'_> {
                 }
                 Term::Call(id, args, Local(i), n) => {
                     let f = &module[id.0].sig;
-                    if frame.is_some() && (f.name == "yield_now" || f.name.starts_with("await.")) {
-                        self.suspend(m, b, args, *i, *n);
+                    if frame.is_some() && crate::coroutine::suspends(&f.name) {
+                        self.suspend(m, b, args, *i, *n, f.name == "wait_for_wake");
                         continue;
                     }
                     let c = self.types.imports.contains(&f.name)
-                        || self.types.exports.contains(&f.name);
+                        || (self.types.exports.contains(&f.name) && !self.types.frame(f.ret));
                     let args = args
                         .iter()
                         .zip(&f.params)

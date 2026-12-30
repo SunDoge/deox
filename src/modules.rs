@@ -224,6 +224,7 @@ impl Sources {
                 "std.memory" => include_str!("../lib/memory.dx"),
                 "std.decimal" => include_str!("../lib/decimal.dx"),
                 "std.time" => include_str!("../lib/time.dx"),
+                "std.task" => include_str!("../lib/task.dx"),
                 "std.str" => include_str!("../lib/str.dx"),
                 "std.math" => include_str!("../lib/math.dx"),
                 "std.core" => include_str!("../lib/core.dx"),

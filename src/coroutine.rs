@@ -2,6 +2,10 @@
 //! has a private frame and typed constructor, poll, result and await operations.
 use crate::{mir::Mir, syntax::*};
 
+pub fn suspends(name: &str) -> bool {
+    matches!(name, "yield_now" | "wait_for_wake") || name.starts_with("await.")
+}
+
 fn intrinsic(types: &mut Types, name: Name, params: Vec<(Name, Ty)>, ret: Ty) -> Function {
     types.externals.insert(name.0.clone());
     let end = name.1;
@@ -26,18 +30,17 @@ pub fn expand(types: &mut Types, functions: &mut Vec<Function>, bodies: Vec<usiz
         return Ok(());
     }
     let span = functions[bodies[0]].name.1;
-    if let Some(f) = functions
-        .iter()
-        .find(|f| matches!(f.name.0.as_str(), "poll" | "result" | "await" | "yield_now"))
-    {
+    if let Some(f) = functions.iter().find(|f| {
+        matches!(
+            f.name.0.as_str(),
+            "poll" | "result" | "await" | "yield_now" | "wait_for_wake"
+        )
+    }) {
         return Err(f.name.1.error("E0701 reserved coroutine operation"));
     }
-    functions.push(intrinsic(
-        types,
-        Name("yield_now".into(), span),
-        vec![],
-        Ty::Unit,
-    ));
+    for op in ["yield_now", "wait_for_wake"] {
+        functions.push(intrinsic(types, Name(op.into(), span), vec![], Ty::Unit));
+    }
     for i in bodies {
         let body = &mut functions[i];
         let name = body.name.clone();

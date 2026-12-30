@@ -1,0 +1,80 @@
+use std::{
+    future::{Future, poll_fn},
+    pin::pin,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    time::{Duration, Instant},
+};
+use tokio::{task, time};
+
+mod dx {
+    include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+}
+
+static POLLS: AtomicUsize = AtomicUsize::new(0);
+static DROPS: AtomicUsize = AtomicUsize::new(0);
+
+struct Watch;
+impl Drop for Watch {
+    fn drop(&mut self) {
+        DROPS.fetch_add(1, Relaxed);
+    }
+}
+
+const _: dx::timer_after = timer_after;
+
+#[unsafe(no_mangle)]
+extern "C" fn timer_after(ms: u64) -> u64 {
+    let watch = Watch;
+    deox_async::register(async move {
+        let _watch = watch;
+        let mut timer = pin!(time::sleep(Duration::from_millis(ms)));
+        poll_fn(|cx| {
+            POLLS.fetch_add(1, Relaxed);
+            timer.as_mut().poll(cx)
+        })
+        .await;
+        2
+    })
+}
+
+async fn exercise() {
+    // The constructor is lazy. Cancelling before poll starts no timer.
+    drop(unsafe { dx::update(60_000, 0) });
+    assert_eq!(DROPS.load(Relaxed), 0);
+
+    let start = Instant::now();
+    // SAFETY: the statically linked app and its host services are live on
+    // this local executor for both execution and cancellation.
+    let answer = task::spawn_local(unsafe { dx::update(15, 40) })
+        .await
+        .unwrap();
+    assert_eq!(answer, 42);
+    assert!(start.elapsed() >= Duration::from_millis(14));
+    let completed = POLLS.load(Relaxed);
+    assert_eq!(completed, 2, "only poll on start and timer wake");
+    assert_eq!(DROPS.load(Relaxed), 1);
+
+    let pending = task::spawn_local(unsafe { dx::update(60_000, 0) });
+    while POLLS.load(Relaxed) == completed {
+        task::yield_now().await;
+    }
+    time::sleep(Duration::from_millis(10)).await;
+    let parked = POLLS.load(Relaxed) - completed;
+    assert_eq!(parked, 1, "a parked request should not self-wake");
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    assert_eq!(DROPS.load(Relaxed), 2, "cancel dropped the pending timer");
+    println!("answer={answer}, timer polls={completed}, parked polls={parked}, dropped=2");
+}
+
+fn main() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    task::LocalSet::new().block_on(&runtime, async {
+        time::timeout(Duration::from_secs(5), exercise())
+            .await
+            .expect("missing wake");
+    });
+}

@@ -717,8 +717,14 @@ impl<'a> Checker<'a> {
     ) -> Result<ExprT> {
         let mut out = out;
         let mut n = n;
-        if !self.types.coroutines.is_empty() {
-            if matches!(n.0.as_str(), "await" | "yield_now") && !self.asynchronous {
+        let coroutine_op = !self.types.coroutines.is_empty()
+            && matches!(
+                n.0.as_str(),
+                "await" | "yield_now" | "wait_for_wake" | "result" | "poll"
+            );
+        if coroutine_op {
+            if matches!(n.0.as_str(), "await" | "yield_now" | "wait_for_wake") && !self.asynchronous
+            {
                 return Err(n.1.error("E0701 suspension outside async fn"));
             }
             if matches!(n.0.as_str(), "poll" | "result" | "await") {
@@ -822,8 +828,13 @@ impl<'a> Checker<'a> {
             resolved
         } else {
             let signature = signature.ok_or_else(|| n.1.error("E0102 undefined function"))?;
-            crate::imports::visible(&self.types.visibility, signature.span, n.1)?;
-            if signature.span.file != n.1.file
+            // The synthesized poll/result operations belong to the language.
+            // Their source span may be in an imported async function.
+            if !coroutine_op {
+                crate::imports::visible(&self.types.visibility, signature.span, n.1)?;
+            }
+            if !coroutine_op
+                && signature.span.file != n.1.file
                 && (self.types.exports.contains(key) || self.types.externals.contains(key))
                 && !self.types.visibility.qualified.contains(&n.1.start)
             {

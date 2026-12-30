@@ -1,0 +1,61 @@
+# Deox 与 Rust 异步互操作
+
+运行 `pixi run tokio-check`。示例使用 Tokio 的单线程运行时和 LocalSet，覆盖 Debug 与 Release。只有 [Rust 宿主](../examples/tokio/Cargo.toml) 依赖 Tokio。普通 Deox 调用继续在调用方提供的位置构造子帧，无需 Rust 运行时。
+
+## Rust 等待 Deox
+
+```deox
+#[export]
+async fn update(ms: u64, count: i64) -> i64 {
+    let snapshot = count
+    let view = &snapshot
+    yield_now()
+    let step = await(wait_input(ms))
+    *view + step
+}
+```
+
+用 [build.rs](../examples/tokio/build.rs) 生成静态库和 Rust 绑定。Rust 包通过路径依赖 [deox-async](../rust/deox-async)，无需 proc macro。在已启用时间驱动的运行时内可以直接写 `let value = unsafe { dx::update(15, 40) }.await;`。使用独立本地任务时写 `tokio::task::spawn_local(unsafe { dx::update(15, 40) })`，等待 JoinHandle 即可。保证对应库及宿主服务在执行和析构期间有效，遵守导入函数各自的前置条件。
+
+- 仅原生目标可用 `#[export] async fn`。入口接受标量，返回标量或单元。拒绝借用参数和泛型导出。Rust 句柄是本地 Future，不实现 Send 和 Sync。可以移动句柄，宿主为每个导出的根任务分配一块地址固定的内存，内部的 Deox 子任务仍然内嵌。
+- 构造时只保存参数。第一次 poll 执行函数体，`yield_now()` 会请求下一轮轮询。`wait_for_wake()` 要求已经注册了外部唤醒，挂起后不主动排队。嵌套 await 逐层传递这个区别。手动使用 Deox 的 `poll(&mut task)` 时两者都返回 false，重新轮询由调用方安排。
+- Rust 丢弃 Future 时先调用 Deox 的帧析构，再按原布局释放存储。取消会沿子任务清理仍持有的资源。已经发出的外部操作是否能取消，取决于该操作自身的 Drop 语义。不得让独立后台任务在帧释放后继续访问帧内存。
+
+## Deox 等待 Rust
+
+```deox
+import std.task;
+extern "C" fn timer_after(ms: u64) -> u64;
+
+async fn wait_input(ms: u64) -> i64 {
+    let request = task.from_host(timer_after(ms))
+    await(task.join(request))
+}
+```
+
+```rust
+#[unsafe(no_mangle)]
+extern "C" fn timer_after(ms: u64) -> u64 {
+    deox_async::register(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        2
+    })
+}
+```
+
+`register` 接收实现 `Future<Output = i64> + 'static` 的本地任务，返回唯一 u64 句柄。宿主保留固定地址的 Future。把句柄立即且仅一次交给同线程的 `task.from_host`，避免遗失、伪造或复用。复杂结果可用宿主管理的数据句柄表示。跨 C 边界的回调和析构不得 panic。
+
+[task.dx](../lib/task.dx) 的 Request 拥有句柄，join 在当前执行器上下文中轮询，未就绪就等待唤醒，再次轮询时使用最新的 Waker。就绪和中途取消都会移除登记并丢弃 Rust Future。无效句柄或缺失轮询上下文会触发断言。示例中的 Rust 定时器完成后返回 2，加上 Deox 保存的 40 得到 42。第二个长定时器在挂起后被取消，宿主检查执行次数和析构次数。
+
+## ABI
+
+以 `update` 为例，生成的绑定使用四个 C 符号。跨语言只传递标量和由调用方控制的存储地址。帧布局属于编译产物，禁止跨版本复用活动帧。
+
+| 符号 | 约定 |
+| --- | --- |
+| `update__deox_layout` | 写入 usize 对齐值，返回帧所需字节数。 |
+| `update__deox_init` | 接收对齐后的存储地址和原参数，在其中构造帧。 |
+| `update__deox_poll` | 接收帧和结果地址。u8 返回值 0 表示主动让出，1 表示就绪，2 表示等待唤醒。仅就绪时写标量结果。 |
+| `update__deox_drop` | 按当前状态取消或清理，调用一次。存储由宿主释放。 |
+
+[集成测试](../tests/ffi.rs) 还覆盖标量与单元、移动句柄、更新唤醒器、初次轮询前取消、登记后取消以及挂起后取消。当前没有 Deox 自带执行器，Web 目标仍可在模块内使用手动轮询。

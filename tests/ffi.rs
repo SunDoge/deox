@@ -146,3 +146,141 @@ fn cli_accepts_repeated_link_and_reports_choices() {
     assert!(String::from_utf8_lossy(&result.stdout).contains("staticlib"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn local_future_roundtrip_and_wake_policy() {
+    let root = temp("async");
+    fs::write(
+        root.join("app.dx"),
+        r#"
+        import std.task;
+        extern "C" fn pending()->u64;
+        #[export] async fn flag(b:bool, n:u8)->bool { b && n==255 }
+        #[export] async fn nested(x:f32)->f64 {
+            let saved=x
+            let view=&saved
+            yield_now()
+            if await(flag(true,255)) { f64(*view) } else {0.0}
+        }
+        #[export] async fn finish() {yield_now()}
+        #[export] async fn listen()->i64 {
+            let req=task.from_host(pending())
+            await(task.join(req))
+        }
+        #[export] async fn queued()->i64 {
+            let req=task.from_host(pending())
+            yield_now()
+            await(task.join(req))
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("adapter.rs"),
+        include_str!("../rust/deox-async/src/lib.rs"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("host.rs"),
+        r#"
+        use std::{future::Future, pin::Pin, sync::{Arc, atomic::{AtomicUsize,Ordering::Relaxed}},
+                  task::{Context, Poll, Wake, Waker}, cell::RefCell};
+        mod dx { include!("bindings.rs"); }
+        struct Count(AtomicUsize);
+        impl Wake for Count {
+            fn wake(self:Arc<Self>) { self.0.fetch_add(1, Relaxed); }
+        }
+        thread_local! {static LAST:RefCell<Option<Waker>>=const {RefCell::new(None)};}
+        static DROPS:AtomicUsize=AtomicUsize::new(0);
+        struct Ticket;
+        impl Drop for Ticket { fn drop(&mut self){DROPS.fetch_add(1, Relaxed);} }
+        #[unsafe(no_mangle)]
+        extern "C" fn pending()->u64 {
+            let ticket=Ticket;
+            deox_async::register(async move {
+                let _ticket=ticket;
+                std::future::poll_fn(|cx| {
+                    LAST.replace(Some(cx.waker().clone()));
+                    Poll::Pending
+                }).await
+            })
+        }
+        const _:dx::pending=pending;
+        fn main(){
+            let a=Arc::new(Count(AtomicUsize::new(0)));
+            let b=Arc::new(Count(AtomicUsize::new(0)));
+            let wa=a.clone().into();
+            let wb=b.clone().into();
+            let cx=&mut Context::from_waker(&wa);
+            unsafe {
+                let mut task=dx::nested(42.5);
+                assert_eq!(Pin::new(&mut task).poll(cx),Poll::Pending);
+                assert_eq!(a.0.load(Relaxed),1);
+                let mut moved=Box::pin(task);
+                assert_eq!(moved.as_mut().poll(cx),Poll::Ready(42.5));
+                let mut unit=Box::pin(dx::finish());
+                assert!(unit.as_mut().poll(cx).is_pending());
+                assert_eq!(unit.as_mut().poll(cx),Poll::Ready(()));
+                assert_eq!(a.0.load(Relaxed),2);
+                drop(dx::listen());
+                assert_eq!(DROPS.load(Relaxed),0);
+                let mut wait=Box::pin(dx::listen());
+                assert!(wait.as_mut().poll(cx).is_pending());
+                assert!(wait.as_mut().poll(&mut Context::from_waker(&wb)).is_pending());
+                assert_eq!(a.0.load(Relaxed),2);
+                assert_eq!(b.0.load(Relaxed),0);
+                LAST.take().unwrap().wake();
+                assert_eq!(b.0.load(Relaxed),1);
+                drop(wait);
+                assert_eq!(DROPS.load(Relaxed),1);
+                let mut queued=Box::pin(dx::queued());
+                assert!(queued.as_mut().poll(cx).is_pending());
+                drop(queued);
+                assert_eq!(DROPS.load(Relaxed),2);
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    run(
+        &root,
+        "rustc",
+        &[
+            "--edition=2024",
+            "--crate-type=rlib",
+            "--crate-name=deox_async",
+            "adapter.rs",
+        ],
+        0,
+    );
+    run(
+        &root,
+        DX,
+        &["build", "app.dx", "--emit=rust", "-o", "bindings.rs"],
+        0,
+    );
+    for opt in ["-O0", "-O2"] {
+        run(
+            &root,
+            DX,
+            &["build", "app.dx", "--emit=staticlib", opt, "-o", "libapp.a"],
+            0,
+        );
+        run(
+            &root,
+            "rustc",
+            &[
+                "--edition=2024",
+                "host.rs",
+                "--extern=deox_async=libdeox_async.rlib",
+                "-C",
+                "link-arg=libapp.a",
+                "-o",
+                "host",
+            ],
+            0,
+        );
+        run(&root, "./host", &[], 0);
+    }
+    fs::remove_dir_all(root).unwrap();
+}

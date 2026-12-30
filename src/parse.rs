@@ -142,6 +142,9 @@ pub fn parse(
             for token in ["#", "[", attr, "]"] {
                 p.need(token)?;
             }
+            if attr == "export" && p.eat("async") {
+                async_bodies.push(functions.len());
+            }
             if !p.at("fn") {
                 return Err(p.cur().span.error("E0504 expected #[export] fn"));
             }
