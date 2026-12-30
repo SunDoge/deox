@@ -16,6 +16,7 @@ lld = "23.1.*"
 
 [tasks]
 build = "cargo build --workspace"
+llvm-check = "python scripts/llvm_check.py"
 test = "cargo test --workspace"
 verify = { cmd = "bash scripts/verify.sh", depends-on = ["build", "test"] }
 bench = "cargo build --release && python3 scripts/bench.py"

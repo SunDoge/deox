@@ -218,6 +218,8 @@ fn main() -> i32 {
 
 ## LLVM 和 TPDE
 
+开发环境使用 conda-forge 的 `llvmdev` 和 `lld` 静态库。运行 `pixi run llvm-check` 检查当前 Linux x86-64 构建所需的归档及两个后端的动态依赖。用 `pixi run llvm-config --libdir` 查看目录。静态链接仅覆盖 LLVM 和 LLD，后端仍需系统运行库。当前工具路径依赖本机构建环境，单独复制 `deox` 还无法分发整套工具链。
+
 主机构建默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
 
 ```sh
