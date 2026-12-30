@@ -110,7 +110,7 @@ impl Writer<'_> {
             | Operand::Inspect(Local(i), _)
             | Operand::Copy(Local(i)) => {
                 let ty = m.locals[i].ir(self.types);
-                if !self.registers.is_empty() {
+                if !self.registers.is_empty() && !self.addressed[i] {
                     return (ty, self.registers[i].clone());
                 }
                 let v = self.reg();
@@ -409,12 +409,36 @@ impl Writer<'_> {
         }
     }
     fn store(&mut self, i: usize, ty: Ty, value: String) {
-        if self.registers.is_empty() {
+        if self.registers.is_empty() || self.addressed[i] {
             let ptr = self.slot(i);
             self.line(format!("store {} {value}, ptr {ptr}", ty.ir(self.types)))
         } else {
             self.registers[i] = value;
         }
+    }
+    // A straight chain has no join points. Keep temporaries (including
+    // builder results) in SSA, and materialize just the slots that can be
+    // read through a pointer. Placement and array operations use slots too.
+    fn linear_slots(&mut self, m: &Mir) -> bool {
+        if !m.linear()
+            || m.locals
+                .iter()
+                .any(|&t| matches!(t, Ty::Never | Ty::Array(..)) || !self.types.movable(t))
+        {
+            return false;
+        }
+        self.addressed.clear();
+        self.addressed.resize(m.locals.len(), false);
+        for Assign(_, r) in m.blocks.iter().flat_map(|b| &b.assigns) {
+            let base = match r {
+                Rvalue::Address(op, ..) => op,
+                Rvalue::Field(op, _) if !matches!(op.ty(m), Ty::Ref(..)) => op,
+                Rvalue::Builtin(Builtin::Heap(..), ..) => return false,
+                _ => continue,
+            };
+            self.addressed[base.local().unwrap().0] = true;
+        }
+        true
     }
     fn function(&mut self, module: &[Mir], m: &Mir, optimize: bool) {
         let word = self.types.layout().word;
@@ -445,16 +469,7 @@ impl Writer<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         let frame = self.types.coroutines.get(name).copied();
-        // A single chain of scalar operations has neither address aliases
-        // nor joins. Carry the latest SSA operand instead of spilling each
-        // temporary and asking LLVM to run mem2reg, even in debug builds.
-        let direct = optimize
-            && !self.types.lifetime
-            && frame.is_none()
-            && m.linear()
-            && m.locals
-                .iter()
-                .all(|t| t.numeric() || matches!(t, Ty::Unit | Ty::Bool));
+        let direct = optimize && !self.types.lifetime && frame.is_none() && self.linear_slots(m);
         self.registers.clear();
         if let Some(id) = frame {
             self.coroutine(module, m, id, &params);
@@ -483,7 +498,13 @@ impl Writer<'_> {
             )
             .unwrap();
             if direct {
-                self.registers.resize(m.locals.len(), String::new())
+                self.projections.clear();
+                self.registers.resize(m.locals.len(), String::new());
+                for (i, t) in m.locals.iter().enumerate() {
+                    if self.addressed[i] {
+                        self.line(format!("%l{i} = alloca {}", t.ir(self.types)));
+                    }
+                }
             } else {
                 self.slots(m, None);
             }

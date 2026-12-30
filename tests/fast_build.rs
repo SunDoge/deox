@@ -194,3 +194,59 @@ fn literal_edits_only_recompile_their_users() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn copy_factories_keep_call_order_and_addressed_locals() {
+    let src = r#"
+        struct Item {left:i32, right:i32, extra:i32}
+        impl Copy for Item {}
+        fn item(a:i32, b:i32)->Item { Item(b, a, 5) }
+        fn read(v:Item)->i32 { v.left*10+v.right+v.extra }
+        fn step(log:&mut i32, digit:i32)->i32 {
+            *log=*log*10+digit
+            digit
+        }
+        fn main()->i32 {
+            let mut log=0
+            let value=read(item(step(&mut log,1),step(&mut log,2)))
+            let p=&mut log
+            *p=*p+4
+            value+log
+        }
+    "#;
+    let code = ir(src);
+    let main = code
+        .split("define i32 @main(")
+        .nth(1)
+        .unwrap()
+        .split("\n}")
+        .next()
+        .unwrap();
+    assert_eq!(main.matches("alloca").count(), 1, "{main}");
+    assert_eq!(main.matches("@step(").count(), 2, "{main}");
+    assert!(!code.contains("@item("), "{code}");
+    let root = std::env::temp_dir().join(format!("deox-factories-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("app.dx"), src).unwrap();
+    build(&root, &["-O0"], 42);
+    build(&root, &["-O2"], 42);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn copy_factories_with_checks_or_loads_are_not_elided() {
+    let code = ir(r#"
+        struct Item { n:i32 }
+        impl Copy for Item {}
+        fn checked(n:i32)->Item {assert(n>0); Item(n)}
+        fn from_ref(n:&i32)->Item {Item(*n)}
+        fn main()->i32 {
+            let a=checked(21)
+            let b=from_ref(&a.n)
+            a.n+b.n
+        }
+    "#);
+    assert!(code.contains("call %S0 @checked("));
+    assert!(code.contains("call %S0 @from_ref("));
+    assert!(code.contains("call void @llvm.trap()"));
+}

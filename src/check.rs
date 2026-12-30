@@ -2,7 +2,7 @@
 //! fields of one aggregate share an origin set. A move invalidates views of
 //! its slot, but a reference stored in that slot keeps its own provenance.
 use crate::{mir::*, syntax::*};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Origin {
@@ -16,12 +16,23 @@ struct Origin {
     conflict: bool,
 }
 type Origins = BTreeSet<Origin>;
+// Only a few locals usually carry views. In particular a chain of builder
+// calls can have thousands of short-lived scalar or record temporaries.
+type State = BTreeMap<usize, Origins>;
 type Warnings = BTreeSet<(Span, &'static str)>;
+
+fn assign(state: &mut State, dst: usize, origins: Origins) {
+    if origins.is_empty() {
+        state.remove(&dst);
+    } else {
+        state.insert(dst, origins);
+    }
+}
 
 // A view into a separately allocated buffer follows direct ownership
 // transfers. An address of the handle itself still dies with the old slot.
-fn update_views(state: &mut [Origins], owner: usize, new_owner: Option<usize>) {
-    for set in state {
+fn update_views(state: &mut State, owner: usize, new_owner: Option<usize>) {
+    for set in state.values_mut() {
         if !set.iter().any(|o| o.owner == owner && o.heap && !o.dead) {
             continue;
         }
@@ -40,9 +51,9 @@ fn update_views(state: &mut [Origins], owner: usize, new_owner: Option<usize>) {
     }
 }
 
-fn invalidate(state: &mut [Origins], owner: usize, warnings: &mut Warnings) {
-    state[owner].clear();
-    for set in state {
+fn invalidate(state: &mut State, owner: usize, warnings: &mut Warnings) {
+    state.remove(&owner);
+    for set in state.values_mut() {
         if !set.iter().any(|o| o.owner == owner && !o.dead) {
             continue;
         }
@@ -62,9 +73,9 @@ fn invalidate(state: &mut [Origins], owner: usize, warnings: &mut Warnings) {
     }
 }
 
-fn use_operand(state: &mut [Origins], op: Operand, out: &mut Origins, warnings: &mut Warnings) {
+fn use_operand(state: &mut State, op: Operand, out: &mut Origins, warnings: &mut Warnings) {
     let Some(l) = op.local() else { return };
-    for o in &state[l.0] {
+    for o in state.get(&l.0).into_iter().flatten() {
         if o.conflict {
             let span = match op {
                 Operand::Inspect(_, s) | Operand::Move(_, s) => s,
@@ -102,12 +113,22 @@ pub fn analyze(m: &Mir, types: &Types, borrow: bool) -> Vec<Error> {
     {
         return vec![];
     }
-    let mut incoming = vec![None; m.blocks.len()];
-    incoming[0] = Some(vec![Origins::new(); m.locals.len()]);
+    // As in Move analysis, straight-line MIR needs just one working state.
+    let linear = m.linear();
+    let mut incoming = if linear {
+        vec![]
+    } else {
+        let mut inputs = vec![None; m.blocks.len()];
+        inputs[0] = Some(State::new());
+        inputs
+    };
+    let mut state = State::new();
     let mut work = vec![0];
     let mut warnings = Warnings::new();
     while let Some(b) = work.pop() {
-        let mut state = incoming[b].clone().unwrap();
+        if !linear {
+            state.clone_from(incoming[b].as_ref().unwrap());
+        }
         let bb = &m.blocks[b];
         for Assign(dst, r) in &bb.assigns {
             if matches!(r, Rvalue::Clean | Rvalue::End) {
@@ -129,7 +150,7 @@ pub fn analyze(m: &Mir, types: &Types, borrow: bool) -> Vec<Error> {
                     if borrow {
                         // Warn on subsequent use, so a borrow whose last use
                         // preceded the conflict needs no lexical lifetime rule.
-                        for set in &mut state {
+                        for set in state.values_mut() {
                             let overlaps = |o: &Origin| {
                                 o.owner == l.0
                                     && !o.heap
@@ -186,7 +207,7 @@ pub fn analyze(m: &Mir, types: &Types, borrow: bool) -> Vec<Error> {
             if !types.references(m.locals[dst.0]) {
                 origins.clear()
             }
-            state[dst.0] = origins;
+            assign(&mut state, dst.0, origins);
         }
         let term = bb.term.as_ref().unwrap();
         match term {
@@ -214,19 +235,26 @@ pub fn analyze(m: &Mir, types: &Types, borrow: bool) -> Vec<Error> {
                 if !types.references(m.locals[dst.0]) {
                     origins.clear()
                 }
-                state[dst.0] = origins;
+                assign(&mut state, dst.0, origins);
             }
             Term::Return => {
-                for origin in &state[0] {
+                for origin in state.get(&0).into_iter().flatten() {
                     warnings.insert((origin.span, "W0301 returning reference to local storage"));
                 }
             }
             _ => (),
         }
+        if linear {
+            if b + 1 < m.blocks.len() {
+                work.push(b + 1);
+            }
+            continue;
+        }
         for next in term.edges() {
             if let Some(known) = &mut incoming[next] {
                 let mut changed = false;
-                for (old, new) in known.iter_mut().zip(&state) {
+                for (&local, new) in &state {
+                    let old = known.entry(local).or_default();
                     let n = old.len();
                     old.extend(new);
                     changed |= old.len() != n

@@ -105,6 +105,75 @@ pub struct Live {
     pub memory: bool,
 }
 
+// A small value factory such as button(action, label) may only reorder
+// parameters and add constants. Reuse the already-evaluated arguments.
+// No loads through references, moves, checks or cleanup may be skipped.
+struct Constructor {
+    record: usize,
+    fields: Vec<(usize, Operand)>,
+}
+
+impl Constructor {
+    fn recognize(m: &Mir, types: &Types) -> Option<Self> {
+        const MAX_FIELDS: usize = 8;
+        let Ty::Struct(record) = m.sig.ret else {
+            return None;
+        };
+        let [bb] = m.blocks.as_slice() else {
+            return None;
+        };
+        if types.lifetime
+            || m.sig.params.len() > MAX_FIELDS
+            || !types.copy(m.sig.ret)
+            || !m.sig.params.iter().all(|&t| types.copy(t))
+            || !matches!(bb.term, Some(Term::Return))
+            || bb.assigns.len() > MAX_FIELDS + 1
+        {
+            return None;
+        }
+        let (Assign(Local(0), Rvalue::Aggregate(_, fields)), copies) = bb.assigns.split_last()?
+        else {
+            return None;
+        };
+        if fields.len() > MAX_FIELDS {
+            return None;
+        }
+        let mut values = vec![None; m.locals.len()];
+        for (i, slot) in values[1..=m.sig.params.len()].iter_mut().enumerate() {
+            *slot = Some(Operand::Copy(Local(i + 1)));
+        }
+        let resolve = |op, values: &[Option<Operand>]| match op {
+            Operand::Const(_) => Some(op),
+            Operand::Copy(l) => values[l.0],
+            _ => None,
+        };
+        for Assign(dst, r) in copies {
+            let Rvalue::Use(op) = r else { return None };
+            values[dst.0] = Some(resolve(*op, &values)?);
+        }
+        let fields = fields
+            .iter()
+            .map(|&(i, op)| Some((i, resolve(op, &values)?)))
+            .collect::<Option<_>>()?;
+        Some(Self { record, fields })
+    }
+
+    fn apply(&self, args: &[Operand]) -> Rvalue {
+        let fields = self
+            .fields
+            .iter()
+            .map(|&(i, op)| {
+                let value = match op {
+                    Operand::Copy(l) => args[l.0 - 1],
+                    other => other,
+                };
+                (i, value)
+            })
+            .collect();
+        Rvalue::Aggregate(self.record, fields)
+    }
+}
+
 impl Live {
     // Follow storage and implicit drop edges too. Mark before visiting fields
     // so that a cycle through a reference is finite.
@@ -152,6 +221,10 @@ impl Live {
 
 pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Live {
     let eligible = module.iter().map(|m| scalar(m, types)).collect::<Vec<_>>();
+    let constructors = module
+        .iter()
+        .map(|m| Constructor::recognize(m, types))
+        .collect::<Vec<_>>();
     // Keep IDs stable: implicit calls to destructors and coroutine helpers
     // also refer to these indices.
     let mut work = module
@@ -218,8 +291,13 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Live {
                     locals[dst] = None;
                 }
             }
-            if let Some(Term::Call(f, ..)) = bb.term {
-                work.push(f.0)
+            if let Some(Term::Call(f, ref args, dst, next)) = bb.term {
+                if let Some(factory) = &constructors[f.0] {
+                    bb.assigns.push(Assign(dst, factory.apply(args)));
+                    bb.term = Some(Term::Goto(next));
+                } else {
+                    work.push(f.0);
+                }
             }
         }
     }

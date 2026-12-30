@@ -123,6 +123,44 @@ fn warnings_are_independent() {
     }
     fs::remove_file(file).unwrap();
 }
+
+#[test]
+fn view_origins_survive_calls_joins_and_loop_back_edges() {
+    let src = r#"
+        struct Frame { n:i32 }
+        fn draw(f:&mut Frame) {f.n+=1}
+        fn branch(b:bool)->i32 {
+            let mut frame=Frame(40)
+            let current=&mut frame
+            draw(current)
+            if b {draw(&mut frame)}
+            draw(current)
+            frame.n
+        }
+        fn repeat(n:i32)->i32 {
+            let mut frame=Frame(40)
+            let current=&mut frame
+            for i in 0..n {
+                draw(current)
+                draw(&mut frame)
+            }
+            frame.n
+        }
+        fn id(x:&i32)->&i32 {x}
+        fn read(b:bool)->i32 {
+            let a=Frame(1)
+            let other=Frame(2)
+            let p=if b {id(&a.n)} else {id(&other.n)}
+            let moved=a
+            *p
+        }
+        fn main()->i32 {branch(false)+repeat(1)+read(false)}
+    "#;
+    let warnings = deox::check_borrows(src, "frame.dx", &mut Timer::new(false), false).unwrap();
+    assert_eq!(warnings.matches("W0304").count(), 2, "{warnings}");
+    assert_eq!(warnings.matches("W0303").count(), 1, "{warnings}");
+}
+
 #[test]
 fn reject_mutability_and_reference_moves() {
     for body in [
