@@ -72,15 +72,31 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
             Ty::Ref(i, _) => layout(types, types.elem(i)),
             _ => scalar(t),
         };
-        if !(allowed(f.ret) || f.ret == Ty::Unit)
-            || f.params.iter().any(|(_, t)| match t {
-                Ty::Slice(i, _) => !layout(types, types.elem(*i)),
-                _ => !allowed(*t),
-            })
-        {
-            return Err(f.name.1.error(
-                "E0504 unsupported C signature, pass plain #[repr(C)] records by reference",
-            ));
+        let unsupported =
+            "E0504 unsupported C signature, pass plain #[repr(C)] records by reference";
+        if !(allowed(f.ret) || f.ret == Ty::Unit) {
+            return Err(f.name.1.error(unsupported));
+        }
+        for &(ref param, ty) in &f.params {
+            match ty {
+                Ty::Param(i) => {
+                    let spec = types.callable_params.get(&f.generics[i].name.1.start);
+                    if !types.imports.contains(name)
+                        || types.target.is_some_and(|t| t.wasm())
+                        || !spec.is_some_and(|cb| {
+                            cb.params.iter().all(|t| scalar(*t))
+                                && (cb.ret == Ty::Unit || scalar(cb.ret))
+                        })
+                    {
+                        return Err(param.1.error(
+                            "E0504 callbacks require a native import and impl Fn or FnMut with scalar arguments and scalar or unit result",
+                        ));
+                    }
+                }
+                Ty::Slice(i, _) if layout(types, types.elem(i)) => (),
+                _ if allowed(ty) => (),
+                _ => return Err(param.1.error(unsupported)),
+            }
         }
     }
     Ok(())
@@ -145,27 +161,44 @@ pub fn bindings(types: &Types, module: &[Mir], schemas: &crate::persist::Schemas
         }
     }
     let mut imports = String::new();
+    let mut declared = std::collections::HashSet::new();
     out.push_str("unsafe extern \"C\" {\n");
     for m in module {
         let f = &m.sig;
-        if types.system_imports.contains(&f.name)
+        let callbacks = types.callback_imports.get(&f.name);
+        let name = callbacks.map_or(&f.name, |cb| &cb.symbol);
+        if types.system_imports.contains(name)
             || types.frame(f.ret)
-            || !types.exports.contains(&f.name) && !types.imports.contains(&f.name)
+            || !types.exports.contains(name) && !types.imports.contains(name)
+            || !declared.insert(name)
         {
             continue;
         }
         let mut params = vec![];
         for (i, t) in f.params.iter().enumerate() {
+            if let Some(&target) = callbacks.and_then(|cb| cb.functions.get(&i)) {
+                let sig = &module[target].sig;
+                let ctx = "*mut core::ffi::c_void";
+                let mut args = vec![ctx.into()];
+                args.extend(sig.params[1..].iter().map(|&t| rust(types, t)));
+                params.push(format!("env{i}: {ctx}"));
+                params.push(format!(
+                    "callback{i}: Option<unsafe extern \"C\" fn({}) -> {}>",
+                    args.join(", "),
+                    rust(types, sig.ret)
+                ));
+                continue;
+            }
             params.push(format!("arg{i}: {}", rust(types, *t)));
             if matches!(t, Ty::Slice(..)) {
                 params.push(format!("len{i}: usize"))
             }
         }
-        if types.imports.contains(&f.name) {
+        if types.imports.contains(name) {
             writeln!(
                 imports,
                 "#[allow(non_camel_case_types)]\npub type {} = unsafe extern \"C\" fn({}) -> {};",
-                ident(&f.name),
+                ident(name),
                 params.join(", "),
                 rust(types, f.ret)
             )

@@ -277,6 +277,19 @@ fn link_inputs(cc: &mut Command, ir: &Path, options: Link) -> Result<(), String>
         cc.arg(runtime);
     }
     if !options.inputs.is_empty() {
+        // A local Rust cdylib can depend on newer glibc symbols than the
+        // compatibility sysroot bundled with Pixi. Match the host for these
+        // native links, leaving explicit toolchains and cross targets alone.
+        if cfg!(target_os = "linux")
+            && options.inputs.iter().any(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
+            })
+            && crate::link::pinned()
+        {
+            cc.arg("--sysroot=/");
+        }
         cc.args(options.inputs)
             .args(["-ldl", "-lpthread", "-lm", "-lrt", "-lutil"]);
     } else {

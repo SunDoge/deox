@@ -59,6 +59,24 @@ echo $?  # 42
 
 `--link` 可重复指定，按命令行顺序把文件传给主机 Clang 或目标 Zig CC。使用 `--cache-dir` 时仍可复用 Deox 目标文件，显式链接外部文件时每次重新链接。Rust 的依赖若需要其他系统库，也要提供相应链接输入。
 
+## 调用期间的闭包
+
+原生 C 导入允许 `impl Fn` 和 `impl FnMut` 形参，回调接受标量并返回标量或 `()`。
+
+```deox
+extern "C" fn visit(values:&[i32], callback:impl FnMut(i32)->i32)->i32;
+
+fn sum(values:&[i32])->i32 {
+    let mut total=0
+    visit(values,[&mut total] |x:i32| {total+=x;x})
+    total
+}
+```
+
+每个回调在 C 参数列表中占两个连续的位置，先传环境指针，再传函数指针。上例对应 Rust 参数 `ctx: *mut core::ffi::c_void` 和 `callback: Option<unsafe extern "C" fn(*mut core::ffi::c_void, i32) -> i32>`。Deox 按闭包类型生成调用入口，栈上保存捕获值，返回时析构。多种闭包可以共用一个外部符号。
+
+宿主只能在本次调用返回前、当前线程上使用回调和环境，禁止保存、跨线程传递或并发调用。可变回调还必须避免重入。宿主和回调都不能跨 C 边界展开异常。这一约定仅用于同步原生导入，Wasm 和导出函数不接受闭包参数。
+
 ## 表示与契约
 
 | Deox | Rust 绑定 |

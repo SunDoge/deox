@@ -208,6 +208,14 @@ pub struct Closure {
     pub target: std::cell::OnceCell<(usize, Callable)>,
 }
 
+/// One specialization of a native import. Its callable parameters are
+/// lowered to environment/trampoline pairs only at the C boundary.
+#[derive(Debug)]
+pub struct CallbackImport {
+    pub symbol: String,
+    pub functions: std::collections::BTreeMap<usize, usize>,
+}
+
 #[derive(Default, Debug)]
 pub struct Types {
     pub visibility: crate::imports::Visibility,
@@ -225,6 +233,7 @@ pub struct Types {
     pub move_bounds: std::collections::HashMap<usize, Vec<usize>>,
     pub coroutines: std::collections::BTreeMap<String, usize>,
     pub imports: std::collections::HashSet<String>,
+    pub callback_imports: std::collections::HashMap<String, CallbackImport>,
     pub system_imports: std::collections::HashSet<String>,
     pub exports: std::collections::HashSet<String>,
     pub tests: std::collections::HashSet<String>,

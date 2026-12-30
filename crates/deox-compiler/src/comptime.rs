@@ -38,6 +38,20 @@ impl From<Error> for Exit {
 }
 type Frame = HashMap<usize, Value>;
 
+pub fn closure_target(types: &Types, t: Ty, s: Span) -> Result<(Def, Vec<Ty>)> {
+    let c = t
+        .head()
+        .and_then(|i| types.closure(i))
+        .ok_or_else(|| s.error("E0803 expected closure"))?;
+    let (def, _) = c
+        .target
+        .get()
+        .ok_or_else(|| s.error("E0803 unresolved closure"))?;
+    let mut args = types.args(t);
+    args.truncate(c.generics);
+    Ok((Def(*def), args))
+}
+
 pub fn validate_layouts(types: &Types) -> Result<()> {
     let mut state = State::default();
     let mut eval = Eval {
@@ -182,17 +196,7 @@ impl Eval<'_> {
         Ok(match &self.sites[id.0] {
             Site::Closure(receiver) => {
                 let t = self.types.subst(*receiver, self.bindings);
-                let c = t
-                    .head()
-                    .and_then(|i| self.types.closure(i))
-                    .ok_or_else(|| s.error("E0803 expected closure"))?;
-                let (def, _) = c
-                    .target
-                    .get()
-                    .ok_or_else(|| s.error("E0803 unresolved closure"))?;
-                let mut args = self.types.args(t);
-                args.truncate(c.generics);
-                (Def(*def), args)
+                closure_target(self.types, t, s)?
             }
             Site::Direct(def, vars, ct) => {
                 let mut bindings = vars

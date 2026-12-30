@@ -78,6 +78,22 @@ pub fn collect(
         if f.generic {
             f.sig.name = format!("{}.{}", f.sig.name, out.len())
         }
+        if f.generic && cx.types.imports.contains(&template.sig.name) {
+            let mut import = CallbackImport {
+                symbol: template.sig.name.clone(),
+                functions: Default::default(),
+            };
+            for (i, &ty) in template.sig.params.iter().enumerate() {
+                if let Ty::Param(p) = ty {
+                    let (def, bindings) =
+                        crate::comptime::closure_target(cx.types, instance.args[p], template.span)?;
+                    let target = cx.request(def, bindings, instance.depth + 1)?;
+                    import.functions.insert(i, target.0);
+                }
+            }
+            cx.types.callback_imports.insert(f.sig.name.clone(), import);
+            cx.types.externals.insert(f.sig.name.clone());
+        }
         for t in f
             .locals
             .iter_mut()

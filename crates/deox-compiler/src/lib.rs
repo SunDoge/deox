@@ -290,7 +290,10 @@ fn compile_module(
     let solver = traits::Solver::default();
     let templates =
         typed::check(ast.functions, &types, &solver, &sources.scopes).map_err(report)?;
-    for t in templates.iter().filter(|f| f.generic) {
+    for t in templates
+        .iter()
+        .filter(|f| f.generic && !types.externals.contains(&f.sig.name))
+    {
         *types.env.borrow_mut() = t.env.clone();
         let mir = lower::lower(t.instantiate(), &types);
         flow::analyze(&mir, src).map_err(report)?;

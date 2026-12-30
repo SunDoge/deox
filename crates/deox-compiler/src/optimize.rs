@@ -178,6 +178,9 @@ impl Live {
     // Follow storage and implicit drop edges too. Mark before visiting fields
     // so that a cycle through a reference is finite.
     fn mark_types(&mut self, types: &Types, m: &Mir, work: &mut Vec<usize>) {
+        if let Some(import) = types.callback_imports.get(&m.sig.name) {
+            work.extend(import.functions.values().copied());
+        }
         let mut pending = Vec::new();
         if let Some(&id) = types.coroutines.get(&m.sig.name) {
             pending.push(Ty::Struct(id));

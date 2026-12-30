@@ -112,6 +112,9 @@ fn rejects_nonportable_interfaces() {
         "#[repr(C)] struct A{x:&[u8]} fn main()->i32{0}",
         "#[export] fn bad<T>(x:T)->T{x}",
         "extern fn bad()->&[i32]; fn main()->i32{0}",
+        "extern fn bad(f:impl Fn(&i32)->()); fn main()->i32{0}",
+        "extern fn bad(f:impl FnMut(i32)->&i32); fn main()->i32{0}",
+        "extern fn bad(f:impl Copy); fn main()->i32{0}",
         "#[export] fn main()->i32{0}",
     ] {
         let msg = deox_compiler::check_source(
@@ -406,5 +409,78 @@ fn native_library_and_rust_abi_share_a_checked_snapshot() {
         1,
     );
     assert_eq!(fs::read(&bindings).unwrap(), old);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn borrowed_callbacks_share_the_c_declaration_and_drop_captures() {
+    let root = temp("callbacks");
+    fs::write(
+        root.join("callback.dx"),
+        r#"
+        extern "C" fn call(n:u8, p:impl Fn(u8)->bool, log:impl FnMut(i32)->())->i32;
+        struct Owned{v:i32}
+        extern "C" fn dropped(n:i32);
+        impl Drop for Owned { fn drop(self){ dropped(self.v) } }
+        #[export] fn execute()->i32 {
+            let x=Owned(42)
+            let mut total=0
+            let a=call(42,[move x] |n:u8| {i32(n)==x.v},[&mut total] |v:i32| {total+=v})
+            let b=call(1,[] |n:u8| {n>0},[] |v:i32| {assert(v>0)})
+            assert(total==3 && a==42 && b==1)
+            a
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(root.join("host.rs"),r#"
+        mod dx {include!("bindings.rs");}
+        use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+        use core::ffi::c_void;
+        static DROPPED:AtomicI32=AtomicI32::new(0);
+        #[unsafe(no_mangle)]
+        extern "C" fn dropped(n:i32) { DROPPED.fetch_add(n, Relaxed); }
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn call(n:u8,ctx:*mut c_void,p:Option<unsafe extern "C" fn(*mut c_void,u8)->bool>,
+                                   dst:*mut c_void,f:Option<unsafe extern "C" fn(*mut c_void,i32)>)->i32 {
+            unsafe { f.unwrap()(dst,1); f.unwrap()(dst,2);
+                     if p.unwrap()(ctx,n){n as i32}else{0} }
+        }
+        const _:dx::call=call;
+        const _:dx::dropped=dropped;
+        fn main(){
+            assert_eq!(unsafe{dx::execute()},42);
+            assert_eq!(DROPPED.load(Relaxed),42);
+        }
+    "#).unwrap();
+    for opt in ["-O0", "-O2"] {
+        run(
+            &root,
+            DX,
+            &[
+                "build",
+                "callback.dx",
+                opt,
+                "--emit=obj",
+                "--rust-bindings=bindings.rs",
+                "-o",
+                "callback.o",
+            ],
+            0,
+        );
+        run(
+            &root,
+            "rustc",
+            &[
+                "--edition=2024",
+                "-Clink-arg=callback.o",
+                "host.rs",
+                "-o",
+                "host",
+            ],
+            0,
+        );
+        run(&root, "./host", &[], 0);
+    }
     fs::remove_dir_all(root).unwrap();
 }

@@ -201,7 +201,7 @@ pub fn parse(
             let span = p.cur().span;
             p.need("fn")?;
             let name = p.name()?;
-            let (params, ret) = p.signature(None, false, false, None)?;
+            let (params, ret) = p.signature(None, false, true, None)?;
             p.need(";")?;
             if name.0 == "main" {
                 return Err(span.error("E0504 cannot import main"));
@@ -219,7 +219,7 @@ pub fn parse(
                 name,
                 params,
                 ret,
-                generics: vec![],
+                generics: std::mem::take(&mut p.generics),
                 body: Block {
                     stmts: vec![],
                     tail: None,

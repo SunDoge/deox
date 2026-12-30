@@ -1,3 +1,4 @@
+mod callback;
 mod coroutine;
 mod lifetime;
 mod memory;
@@ -661,11 +662,14 @@ impl Writer<'_> {
                     }
                     let c = self.types.imports.contains(&f.name)
                         || (self.types.exports.contains(&f.name) && !self.types.frame(f.ret));
+                    let callback =
+                        self.types.lifetime && self.types.callback_imports.contains_key(&f.name);
                     let args = args
                         .iter()
                         .zip(&f.params)
                         .map(|(a, param)| {
                             let (t, v) = if c
+                                || callback
                                 || f.name.starts_with("poll.")
                                 || f.name.starts_with("result.")
                             {
@@ -848,7 +852,9 @@ pub fn emit(
         if live.is_some_and(|used| !used.functions[i]) {
             continue;
         }
-        if types.externals.contains(&m.sig.name) {
+        if let Some(import) = types.callback_imports.get(&m.sig.name) {
+            w.callback_import(module, &m.sig, import);
+        } else if types.externals.contains(&m.sig.name) {
             if !types.imports.contains(&m.sig.name) {
                 continue;
             }

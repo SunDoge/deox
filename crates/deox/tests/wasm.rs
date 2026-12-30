@@ -54,6 +54,10 @@ fn bindings_reject_runtime_collisions_and_dangling_returns() {
         ("#[export] fn deox_alloc() -> i32 { 0 }", "reserved"),
         ("#[export] async fn local() {}", "native target"),
         (
+            "extern fn run(f:impl Fn(i32)->i32)->i32; #[export] fn entry()->i32 {run([] |x:i32| {x})}",
+            "callbacks require a native import",
+        ),
+        (
             "#[export] fn passthrough(x: &i32) -> &i32 { x }",
             "borrowed references",
         ),
