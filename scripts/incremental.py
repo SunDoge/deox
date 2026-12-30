@@ -2,6 +2,7 @@
 from pathlib import Path
 from statistics import median
 import platform
+import re
 import subprocess
 import tempfile
 import time
@@ -37,9 +38,14 @@ for src in sorted(Path("examples").glob("*.dx")) + sorted(Path("tests/run").glob
                     if ("object cache hit" in build.stderr) != (caching and i>0):
                         raise RuntimeError(build.stderr)
                     run = subprocess.run([dest],capture_output=True)
-                    if run.returncode != 42:
+                    if run.returncode != (0 if src.stem == "println" else 42):
                         raise RuntimeError(src)
-                    result = (dest.read_bytes(),run.stdout,run.stderr)
+                    log = run.stderr
+                    if src.stem == "gui" and level == "-O0":
+                        if not re.fullmatch(rb"\[DEBUG\] frame [0-9]+ ns\n", log):
+                            raise RuntimeError(log)
+                        log = b""
+                    result = (dest.read_bytes(),run.stdout,log)
                     if reference is None:
                         reference=result
                     if result != reference:

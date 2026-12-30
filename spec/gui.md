@@ -94,3 +94,24 @@ fn main() -> i32 {
 - `Duration.from_nanos`、`from_micros`、`from_millis`、`from_secs` 接收 u64，`from_secs_f64` 将秒数舍入至纳秒。负数、非有限值和超出 u64 纳秒的输入触发陷阱。整数 `as_nanos`、`as_micros`、`as_millis`、`as_secs` 向下取整。`as_secs_f32` 和 `as_secs_f64` 保留小数，还可用 `is_zero()` 判断零间隔。
 - 在 [time.dx](../lib/time.dx) 和 [io.dx](../lib/io.dx) 中，`comptime if` 按目标裁剪 FFI 调用。函数体内的 `build.linux`、`build.windows`、`build.macos`、`build.wasm`、`build.wasi` 和 `build.web` 表示编译目标。Linux 和 macOS 使用 clock_gettime，Windows 使用性能计数器，WASI 使用单调时钟，Web 绑定使用 performance.now()。实际精度取决于平台。时钟调用失败会触发陷阱。
 - [业务示例](../examples/gui.dx) 模拟一次事件更新，不依赖窗口系统。运行 `deox test lib/time.dx` 可验证本机时钟和单位换算。
+
+## 一次业务编辑到可执行结果
+
+运行 `pixi run gui-bench`。下表是 Linux x86-64、Core Ultra 9 285K、Pixi LLVM 23.1.7 和 Rust 1.101.0 上的进程墙钟中位数，单位为毫秒。[完整结果](gui-builds.txt) 也记录了 P95 和单函数缓存。旧版取提交 `a7f6b40`。两版 Deox 使用 release 编译器、原生 -O0、`--cache-dir` 和默认分组。Rust 对照为无外部依赖的 Cargo dev 工程，开启增量，关闭调试符号。未改动时 Cargo 可以直接跳过编译。
+
+| 场景 | 旧 Deox 构建 | 新 Deox 构建 | Cargo 构建 | 新 Deox 构建并执行 | Cargo 构建并执行 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 空构建缓存 | 29.27 | 30.13 | 101.34 | 30.93 | 102.14 |
+| 无改动 | 2.12 | 2.09 | 8.84 | 2.72 | 9.62 |
+| 改标签 | 30.28 | 18.63 | 61.54 | 19.33 | 62.55 |
+| 改计算 | 29.72 | 18.29 | 61.60 | 19.01 | 62.62 |
+
+[脚本](../scripts/gui_bench.py) 从 gui.dx 提取程序，将固定断言移到脚本里。每轮用不同的文案或计数增量，只改一处，校验 stdout、调试日志和退出码。每组预热 2 轮，再轮换顺序测量 21 轮。空缓存每次新建，未清空系统页缓存。计时不含写源码、启动 Pixi、构建编译器或检查输出。构建并执行包含启动应用和退出。
+
+这次改动把小型主模块与较重的标准库代码分组，并让每个单元只包含实际引用的字符串。空缓存增加了约 0.86 毫秒，改文案与逻辑分别节省了约 38% 和 38%。使用 `--function-cache` 时，改文案从重编 52 个函数降到 1 个。这个样例仍以默认分组最快。这里测的是单帧业务程序，未启动真实窗口或重新编译 Rust GUI 框架，数据不能外推到完整 Plico 项目。
+
+要复测优化前后的差异，先将旧 release 编译器保存为单独的文件，在同一套 Pixi 工具链下构建当前版本，再运行以下命令。
+
+```sh
+pixi run python scripts/gui_bench.py --baseline /path/to/old/deox --rust
+```

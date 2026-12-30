@@ -17,74 +17,102 @@ pub fn worker() -> Option<&'static Path> {
     (path.is_file() && crate::link::pinned()).then_some(path)
 }
 
-// Keep small modules whole. For larger ones put main in a separate unit
-// (often the largest function), then group consecutive definitions. All
-// declarations and data layouts participate in each unit's content hash.
+// The printer emits constants in the module header. Only copy private text
+// into the units that use it. Number by first use inside each unit, so an
+// extra literal in another function cannot perturb the local object key.
 fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
-    let mut common = String::new();
+    let mut header = String::new();
     let mut functions = vec![];
     let mut remaining = ir;
     while let Some((prefix, rest)) = remaining.split_once("define ") {
-        common.push_str(prefix);
+        header.push_str(prefix);
         let (sig, body) = rest.split_once(" {\n")?;
         let (body, tail) = body.split_once("\n}\n")?;
         let sig = sig.strip_prefix("internal ").unwrap_or(sig);
-        functions.push((sig, body));
+        let name = sig.split_once('@')?.1.split_once('(')?.0;
+        functions.push((name, sig, body));
         remaining = tail;
     }
-    common.push_str(remaining);
-    // Bound the duplicated module header and the number of linker inputs.
-    // Emit only referenced declarations, so signature edits invalidate
-    // callers rather than every unrelated object in the module.
-    if per_fn
-        && functions.len() <= cache::MAX_UNITS
-        && common.len().saturating_mul(functions.len()) <= 64 * 1024 * 1024
-    {
-        let mut signatures = HashMap::new();
-        for &(sig, _) in &functions {
-            let name = sig.split_once('@')?.1.split_once('(')?.0;
-            signatures.insert(name, sig);
+    header.push_str(remaining);
+
+    // Bound both the duplicated header and the number of linker inputs.
+    let count = functions.len();
+    let separate = per_fn
+        && count <= cache::MAX_UNITS
+        && header.len().saturating_mul(count) <= 64 * 1024 * 1024;
+    let width = count.div_ceil(15).max(64);
+    let groups = if separate {
+        count
+    } else {
+        1 + count.div_ceil(width)
+    };
+    let mut members = vec![vec![]; groups];
+    let mut signatures = HashMap::new();
+    for (i, (name, sig, body)) in functions.into_iter().enumerate() {
+        // For a small application pulling in many std helpers, let the
+        // entry point and its own functions change independently of std.
+        let group = if separate {
+            i
+        } else if name == "main" || count <= 64 && name.starts_with("dx0$") {
+            0
+        } else {
+            1 + i / width
+        };
+        members[group].push((name, sig, body));
+        signatures.insert(name, (group, sig));
+    }
+    let mut common = String::new();
+    let mut literals = HashMap::new();
+    for line in header.lines() {
+        if let Some(text) = line.strip_prefix("@text.") {
+            let (index, definition) = text.split_once(" = ")?;
+            literals.insert(index, definition);
+        } else {
+            writeln!(common, "{line}").ok()?;
         }
-        let mut units = Vec::with_capacity(functions.len());
-        for &(sig, body) in &functions {
-            let mut unit = common.clone();
-            let mut seen = HashSet::new();
-            for reference in body.split('@').skip(1) {
-                let name = reference.split(['(', ' ', ',', '\n']).next()?;
-                if let Some(&decl) = signatures.get(name)
-                    && decl != sig
-                    && seen.insert(name)
-                {
-                    writeln!(unit, "declare hidden {decl}").ok()?;
+    }
+    let mut units = Vec::with_capacity(groups);
+    for (group, entries) in members.into_iter().enumerate() {
+        if entries.is_empty() {
+            continue;
+        }
+        let mut unit = common.clone();
+        let mut declarations = String::new();
+        let mut seen = HashSet::new();
+        let mut local = HashMap::new();
+        for (name, sig, body) in entries {
+            let visibility = if name == "main" { "" } else { "hidden " };
+            writeln!(unit, "define {visibility}{sig} {{").ok()?;
+            let mut chunks = body.split('@');
+            unit.push_str(chunks.next()?);
+            for reference in chunks {
+                let symbol = reference.split(['(', ' ', ',', '\n', ')', '}']).next()?;
+                if let Some(index) = symbol.strip_prefix("text.") {
+                    let next = local.len();
+                    let id = match local.entry(index) {
+                        std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            writeln!(declarations, "@text.{next} = {}", literals.get(index)?)
+                                .ok()?;
+                            *e.insert(next)
+                        }
+                    };
+                    write!(unit, "@text.{id}{}", &reference[symbol.len()..]).ok()?;
+                } else {
+                    if let Some(&(owner, signature)) = signatures.get(symbol)
+                        && owner != group
+                        && seen.insert(symbol)
+                    {
+                        writeln!(declarations, "declare hidden {signature}").ok()?;
+                    }
+                    unit.push('@');
+                    unit.push_str(reference);
                 }
             }
-            let visibility = if sig.contains(" @main(") {
-                ""
-            } else {
-                "hidden "
-            };
-            writeln!(unit, "define {visibility}{sig} {{\n{body}\n}}").ok()?;
-            units.push(unit);
+            unit.push_str("\n}\n");
         }
-        return Some(units);
-    }
-    let width = functions.len().div_ceil(15).max(64);
-    let mut units = vec![common; 1 + functions.len().div_ceil(width)];
-    for (i, (sig, body)) in functions.iter().enumerate() {
-        let main = sig.contains(" @main(");
-        let owner = if main { 0 } else { 1 + i / width };
-        let visibility = if main { "" } else { "hidden " };
-        for (j, unit) in units.iter_mut().enumerate() {
-            unit.push_str(if j == owner { "define " } else { "declare " });
-            unit.push_str(visibility);
-            unit.push_str(sig);
-            if j == owner {
-                unit.push_str(" {\n");
-                unit.push_str(body);
-                unit.push_str("\n}");
-            }
-            unit.push('\n');
-        }
+        unit.push_str(&declarations);
+        units.push(unit);
     }
     Some(units)
 }
@@ -99,16 +127,21 @@ pub fn compile(
     timer: &mut Timer,
 ) -> Result<Vec<PathBuf>, String> {
     let kind = if per_fn { "LLVM debug function" } else { KIND };
-    let index = dir.and_then(|d| Index::new(d, sources, trace, kind));
-    if let Some(paths) = index
-        .as_ref()
-        .and_then(|idx| idx.restore_all("-O0", ir, kind, worker.as_os_str()))
+    let entries = dir.and_then(|d| cache::Entries::new(d, kind, worker.as_os_str(), "-O0"));
+    let index = dir
+        .filter(|_| entries.is_some())
+        .and_then(|d| Index::new(d, sources, trace, kind));
+    if let Some(entries) = &entries
+        && let Some(paths) = index.as_ref().and_then(|idx| idx.restore_all(ir, entries))
     {
         timer.mark("source + object cache hit");
         return Ok(paths);
     }
     let code = sources.native_ir(timer, trace, false)?;
-    let units: Vec<Cow<str>> = if per_fn || code.matches("\ndefine ").take(65).count() >= 65 {
+    let units: Vec<Cow<str>> = if per_fn
+        || code.matches("\ndefine ").take(65).count() >= 65
+        || code.len() >= 32 * 1024 && code.contains("@std$")
+    {
         partition(&code, per_fn)
             .ok_or("unexpected generated function format")?
             .into_iter()
@@ -124,10 +157,10 @@ pub fn compile(
     for (i, unit) in units.iter().enumerate() {
         let obj = ir.with_extension(format!("{i}.o"));
         paths.push(obj.clone());
-        let key = dir.and_then(|d| {
+        let key = entries.as_ref().map(|e| {
             let hash = blake3::hash(unit.as_bytes());
             keys.extend_from_slice(hash.as_bytes());
-            cache::entry(d, kind, worker.as_os_str(), "-O0", &hash)
+            e.entry(&hash)
         });
         if key.as_ref().is_some_and(|k| cache::restore(k, &obj)) {
             continue;

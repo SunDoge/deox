@@ -125,6 +125,8 @@ target/resources
 
 ## 基准
 
+运行 `pixi run gui-bench` 对比 Deox 和 Cargo 的空缓存构建、无改动、文案和逻辑编辑，包含[逐次启动应用的测量](spec/gui.md)。
+
 主机有 Python 3 时运行 `pixi run bench`。使用 release 版 deox 编译 pick，分别记录 O0 和 O2 的首次进程启动和随后五次独立进程的端到端耗时及中位数。每次检查退出码，计时不包括 Cargo 构建、Pixi 启动或运行产物。没有清空操作系统文件缓存。[原始样本和机器信息](spec/baseline.txt)仅供同环境对照。
 
 ## 可选内存诊断

@@ -26,8 +26,12 @@ def run(label, flags, src, out):
             raise RuntimeError(result.stderr)
         return "unsupported", elapsed
     check = subprocess.run([out], text=True, capture_output=True)
-    expected = "1\n9\n9\n1\n1\n2\n8\n" if src.stem == "resources" else ""
-    if check.returncode != 42 or check.stdout != expected:
+    expected = {
+        "resources": "1\n9\n9\n1\n1\n2\n8\n",
+        "gui": "Count: 42  Progress: 50.00%  Color: #FFACE0FF\n",
+        "println": "Hello, 世界!\nCount: 42 FPS: 59.88\nColor: #FFA090FF (42 frames)\n",
+    }.get(src.stem, "")
+    if check.returncode != (0 if src.stem == "println" else 42) or check.stdout != expected:
         raise RuntimeError((label, src, check))
     stages = {}
     for line in result.stderr.splitlines():

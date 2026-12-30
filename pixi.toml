@@ -29,3 +29,4 @@ wasm-bench = "cargo build --release && python scripts/wasm-bench.py"
 ffi-lto-check = { cmd = "bash scripts/ffi-lto-check.sh", depends-on = ["build"] }
 demand-bench = "cargo build --release && python scripts/demand-bench.py"
 tokio-check = { cmd = "bash scripts/tokio-check.sh", depends-on = ["build"] }
+gui-bench = "cargo build --release && python scripts/gui_bench.py --rust"

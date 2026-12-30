@@ -29,6 +29,7 @@ fn simplify_only_proven_scalar_paths() {
 fn build(root: &Path, flags: &[&str], code: i32) -> String {
     let out = root.join("app");
     let result = Command::new(env!("CARGO_BIN_EXE_deox"))
+        .env_remove("LD_LIBRARY_PATH")
         .arg("build")
         .arg(root.join("app.dx"))
         .args(["--timings", "--cache-dir"])
@@ -120,6 +121,76 @@ fn function_cache_reuses_unmodified_callers() {
         assert!(build(&root, &flags, 42).contains("source + object cache hit"));
         fs::write(&input, include_str!("../examples/restart.dx")).unwrap();
         build(&root, &flags, 42);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn literal_edits_only_recompile_their_users() {
+    let root = std::env::temp_dir().join(format!("deox-text-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let input = root.join("app.dx");
+    let original = include_str!("../examples/gui.dx")
+        .lines()
+        .filter(|line| !line.contains("assert(str.eq("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let run = |flags: &[&str], label: &str, source: String| {
+        fs::write(&input, source).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_deox"))
+            .env_remove("LD_LIBRARY_PATH")
+            .current_dir(&root)
+            .args([
+                "build",
+                "app.dx",
+                "--timings",
+                "--cache-dir",
+                "cache",
+                "-o",
+                "app",
+            ])
+            .args(flags)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{log}");
+        let app = Command::new(root.join("app")).output().unwrap();
+        assert_eq!(app.status.code(), Some(42));
+        assert_eq!(
+            String::from_utf8(app.stdout).unwrap(),
+            format!("{label}: 42  Progress: 50.00%  Color: #FFACE0FF\n")
+        );
+        log
+    };
+    for flags in [&[][..], &["--function-cache"][..]] {
+        let initial = run(flags, "Count", original.clone());
+        if !initial.contains("LLVM debug codegen") {
+            break;
+        }
+        for label in ["Items", "合计"] {
+            let edited = run(
+                flags,
+                label,
+                original.replace("Count:", &format!("{label}:")),
+            );
+            assert!(
+                edited.contains("reused, 1 compiled") && !edited.contains("debug units: 0 reused,"),
+                "{edited}"
+            );
+        }
+        // One more literal in next() renumbers the caller's global strings.
+        let edited = run(
+            flags,
+            "Items",
+            original.replace("Count: {}", r#"{}: {}"#).replace(
+                "state.count,state.progress",
+                r#""Items",state.count,state.progress"#,
+            ),
+        );
+        assert!(
+            edited.contains("reused, 1 compiled") && !edited.contains("debug units: 0 reused,"),
+            "{edited}"
+        );
     }
     fs::remove_dir_all(root).unwrap();
 }

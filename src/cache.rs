@@ -43,35 +43,51 @@ pub fn entry(
     opt: &str,
     ir: &blake3::Hash,
 ) -> Option<PathBuf> {
-    let path = resolve(tool)?;
+    Some(Entries::new(dir, kind, tool, opt)?.entry(ir))
+}
 
-    let mut hash = blake3::Hasher::new();
-    for val in [
-        "deox-object-v2",
-        env!("CARGO_PKG_VERSION"),
-        env::consts::ARCH,
-        env::consts::OS,
-        kind,
-        opt,
-    ] {
-        hash.update(val.as_bytes());
-        hash.update(&[0]);
+// All units in one invocation share tool identity, environment and lockfile.
+// Compute that prefix once even when there are thousands of function units.
+pub struct Entries<'a> {
+    dir: &'a Path,
+    prefix: blake3::Hasher,
+}
+impl<'a> Entries<'a> {
+    pub fn new(dir: &'a Path, kind: &str, tool: &OsStr, opt: &str) -> Option<Self> {
+        let path = resolve(tool)?;
+
+        let mut hash = blake3::Hasher::new();
+        for val in [
+            "deox-object-v2",
+            env!("CARGO_PKG_VERSION"),
+            env::consts::ARCH,
+            env::consts::OS,
+            kind,
+            opt,
+        ] {
+            hash.update(val.as_bytes());
+            hash.update(&[0]);
+        }
+        hash.update(include_bytes!("../pixi.lock"));
+        file_identity(&mut hash, &path)?;
+        for name in [
+            "CONDA_PREFIX",
+            "LD_LIBRARY_PATH",
+            "CLANG_CONFIG_FILE_SYSTEM_DIR",
+            "CLANG_CONFIG_FILE_USER_DIR",
+            "CCC_OVERRIDE_OPTIONS",
+            "DEOX_CACHE_EPOCH",
+        ] {
+            hash.update(&[0]);
+            hash.update(env::var_os(name).unwrap_or_default().as_encoded_bytes());
+        }
+        Some(Self { dir, prefix: hash })
     }
-    hash.update(include_bytes!("../pixi.lock"));
-    file_identity(&mut hash, &path)?;
-    for name in [
-        "CONDA_PREFIX",
-        "LD_LIBRARY_PATH",
-        "CLANG_CONFIG_FILE_SYSTEM_DIR",
-        "CLANG_CONFIG_FILE_USER_DIR",
-        "CCC_OVERRIDE_OPTIONS",
-        "DEOX_CACHE_EPOCH",
-    ] {
-        hash.update(&[0]);
-        hash.update(env::var_os(name).unwrap_or_default().as_encoded_bytes());
+    pub fn entry(&self, ir: &blake3::Hash) -> PathBuf {
+        let mut hash = self.prefix.clone();
+        hash.update(ir.as_bytes());
+        self.dir.join(format!("{}.dxo", hash.finalize().to_hex()))
     }
-    hash.update(ir.as_bytes());
-    Some(dir.join(format!("{}.dxo", hash.finalize().to_hex())))
 }
 fn checksum(path: &Path, data: &[u8]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
@@ -192,13 +208,7 @@ impl Index {
         )
         .is_some_and(|k| restore(&k, obj))
     }
-    pub fn restore_all(
-        &self,
-        opt: &str,
-        ir: &Path,
-        kind: &str,
-        tool: &OsStr,
-    ) -> Option<Vec<PathBuf>> {
+    pub fn restore_all(&self, ir: &Path, entries: &Entries<'_>) -> Option<Vec<PathBuf>> {
         let keys = read_entry(&self.path)?;
         if keys.is_empty() || !keys.len().is_multiple_of(32) || keys.len() > MAX_UNITS * 32 {
             return None;
@@ -209,7 +219,7 @@ impl Index {
             .enumerate()
             .map(|(i, bytes)| {
                 let digest = blake3::Hash::from_slice(bytes).ok()?;
-                let k = entry(self.path.parent()?, kind, tool, opt, &digest)?;
+                let k = entries.entry(&digest);
                 let obj = ir.with_extension(format!("{i}.o"));
                 restore(&k, &obj).then_some(obj)
             })
