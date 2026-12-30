@@ -8,6 +8,7 @@ archive({
   prefix: "deox",
   files: {
     "bin/deox": "deox",
+    "bin/deox-bindgen": "deox-bindgen",
     "libexec/deox/deox-llc": "deox-llc",
     "libexec/deox/deox-wasm": "deox-wasm",
     "libexec/deox/wasm-runtime.o": "wasm-runtime.o",

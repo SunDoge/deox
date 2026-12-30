@@ -9,6 +9,10 @@ bin/deox build answer.dx -o answer
 bin/deox build answer.dx --target wasm32-wasi -o answer.wasm
 ```
 
+`bin/deox-bindgen libdesk.so -o desk` generates a Deox package from a Rust
+SDK built with `deox-ffi`. Add `--check` to verify a package without rewriting
+files. Building the Rust SDK itself requires Cargo and the Deox Rust crates.
+
 The standard library is embedded. The bundled LLVM workers handle native
 -O0 object generation and WebAssembly, including the WASI command runtime.
 Linux needs compatible glibc, libstdc++, libgcc, zlib and zstd. Native

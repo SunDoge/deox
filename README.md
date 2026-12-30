@@ -229,7 +229,7 @@ fn main() -> i32 {
 
 开发环境使用 conda-forge 的 `llvmdev` 和 `lld` 静态库。运行 `pixi run llvm-check` 检查当前 Linux x86-64 构建所需的归档及两个后端的动态依赖。用 `pixi run llvm-config --libdir` 查看目录。静态链接仅覆盖 LLVM 和 LLD，后端仍需系统运行库。普通开发构建会校验本地工具路径。
 
-**打包**　安装 Anvix（本机验证版本 0.5.0），确保系统路径有 Clang 和 ld.lld。运行 `pixi run package` 会在 `target/dist/` 下生成 Linux x86-64 压缩包和 SHA-256 文件。[打包脚本](scripts/dist/package.py) 从 Cargo 构建报告收集两套 LLVM 后端和 Wasm 运行库，读取 Pixi 包缓存的第三方声明，再用 [Anvix](scripts/dist/BUILD.ts) 归档。发布版按可执行文件位置寻找 `libexec/deox`。脚本会解包到临时目录，验证校验和、原生程序、函数缓存、WebAssembly 和 WASI。目标机仍需要[相应的系统工具](scripts/dist/README.md)。日常开发和 CI 的 `verify` 不依赖 Anvix。
+**打包**　安装 Anvix（本机验证版本 0.5.0），确保系统路径有 Clang 和 ld.lld。运行 `pixi run package` 会在 `target/dist/` 下生成 Linux x86-64 压缩包和 SHA-256 文件。[打包脚本](scripts/dist/package.py) 从 Cargo 构建报告收集两套 LLVM 后端和 Wasm 运行库，读取 Pixi 包缓存的第三方声明，再用 [Anvix](scripts/dist/BUILD.ts) 归档。发布版按可执行文件位置寻找 `libexec/deox`。脚本会解包到临时目录，验证校验和、原生程序、函数缓存、Rust SDK 绑定生成与链接、WebAssembly 和 WASI。目标机仍需要[相应的系统工具](scripts/dist/README.md)。日常开发和 CI 的 `verify` 不依赖 Anvix。
 
 主机构建默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
 

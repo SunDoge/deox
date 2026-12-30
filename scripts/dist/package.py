@@ -51,7 +51,7 @@ def notices(crates, out):
 
 def prepare(stage):
     build = sp.check_output(
-        ["cargo", "build", "--locked", "--release", "-p", "deox",
+        ["cargo", "build", "--locked", "--release", "-p", "deox", "-p", "deox-bindgen",
          "--target-dir", TARGET / "dist-build", "--message-format=json-render-diagnostics"],
         cwd=ROOT, env=dict(os.environ, DEOX_DIST="1"), text=True)
     crates = set()
@@ -103,6 +103,24 @@ def smoke(archive, tmp):
     run("build", ROOT / "examples/pick.dx", "-o", "pick", path="/usr/bin:/bin")
     if sp.run([tmp / "pick"], env={}).returncode != 42:
         sys.exit("Native smoke test failed")
+    # Build a separate SDK, then use only the relocated binaries to generate
+    # its bindings, check them against the archive, and execute a client.
+    example = ROOT / "examples/bridge"
+    sdk = TARGET / "bridge-sdk"
+    sp.run(["cargo", "build", "--locked", "--release", "--lib",
+            "--manifest-path", example / "Cargo.toml", "--target-dir", sdk], check=True)
+    gen = dx.with_name("deox-bindgen")
+    for ext, flags in (("so", []), ("a", ["--check"])):
+        sp.run([gen, sdk / f"release/libdesk.{ext}", "-o", "desk", *flags],
+               cwd=tmp, env={"PATH": "/missing"}, check=True)
+    app = tmp / "app"
+    (app / "src").mkdir(parents=True)
+    (app / "deox.toml").write_text('[dependencies]\ndesk={path="../desk"}\n')
+    shutil.copy(example / "client.dx", app / "src/main.dx")
+    run("build", app / "src/main.dx", "--link", sdk / "release/libdesk.so",
+        "-o", "client", path="/usr/bin:/bin")
+    if sp.run([tmp / "client"], env={}).returncode != 42:
+        sys.exit("Relocated Rust SDK smoke test failed")
     print(f"Verified {archive} ({archive.stat().st_size / 2**20:.1f} MiB)")
 
 
