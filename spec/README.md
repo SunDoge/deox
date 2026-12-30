@@ -18,6 +18,7 @@
 |WebAssembly|[WASI 与 JS 互操作](wasm.md)|crates/deox/tests/wasm.rs、scripts/wasm-check.sh|
 |桌面 GUI|[Plico 开发与原生发布](plico.md)|scripts/plico_test.py、crates/deox-plico、packages/plico|
 |编译策略|[按需编译与状态恢复](demand.md)|crates/deox/tests/demand.rs、crates/deox/tests/fast_build.rs|
+|编译速度|[wgpu 规模的合成程序实测](scale.md)|scripts/scale_bench.py、scripts/graphics_scale.py|
 
 ## M0–M1 单文件基础规则
 

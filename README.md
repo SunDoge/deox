@@ -264,6 +264,8 @@ fn main() -> i32 {
 
 原生 `-O2` 可执行文件按调用关系分组，默认每 MiB LLVM IR 约一组，上限取可用 CPU 数和 12 中的较小值。`--codegen-units 1` 保留整模块优化，适合对比程序体积和运行时间。可以显式指定 1 到 24 组。指定 `--cache-dir` 时，编辑后按组复用目标文件。此选项不用于静态库、交叉编译和运行时诊断。
 
+用 `pixi run --locked scale-bench --graphics --dense --rust` 对比同构的 Deox 和 Rust 图形命令程序。加 `--release` 测量优化构建，加 `--runtime` 对比生成程序。见 [wgpu 规模的合成程序实测](spec/scale.md)，含工作负载定义、冷编译、编辑后重建、运行开销和原始样本。
+
 主机构建默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
 
 ```sh
