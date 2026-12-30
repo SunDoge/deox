@@ -498,6 +498,65 @@ fn rust_receives_one_pointer_for_an_option_and_checks_exports() {
 }
 
 #[test]
+fn rust_bindings_preserve_distinct_c_types_with_the_same_short_name() {
+    let case = Case::new(
+        "rust-names",
+        r#"
+        import app::one
+        import app::two
+        #[export] fn check(x:*const one::Handle,y:*const two::Handle)->i32 {
+            let a=one::open
+            let b=two::open
+            a(x)+b(y)
+        }
+    "#,
+    );
+    for name in ["one", "two"] {
+        fs::write(
+            case.0.join(format!("{name}.dx")),
+            format!(
+                r#"
+            extern "C" {{
+                pub type Handle;
+                #[link_name("open_{name}")] pub fn open(h:*const Handle)->i32;
+            }}
+            #[repr(C)] pub struct Record {{ pub ptr:*mut Handle }}
+        "#
+            ),
+        )
+        .unwrap();
+    }
+    case.run(
+        DX,
+        &["build", "main.dx", "--emit=rust", "-o", "bindings.rs"],
+        0,
+    );
+    fs::write(
+        case.0.join("rust.rs"),
+        r#"
+        include!("bindings.rs");
+        const _:unsafe extern "C" fn(*const Handle, *const Handle_2)->i32=check;
+        unsafe extern "C" fn one(_: *const Handle)->i32 {1}
+        unsafe extern "C" fn two(_: *const Handle_2)->i32 {2}
+        const _:open = one;
+        const _:open_2 = two;
+        pub fn records(a:Record, b:Record_2)->(*mut Handle,*mut Handle_2) {(a.ptr,b.ptr)}
+    "#,
+    )
+    .unwrap();
+    case.run(
+        "rustc",
+        &[
+            "--edition=2024",
+            "--crate-type=lib",
+            "-Dwarnings",
+            "rust.rs",
+        ],
+        0,
+    );
+}
+
+#[test]
 fn c_blocks_obey_module_visibility_and_aliases() {
     let case = Case::new(
         "module",
