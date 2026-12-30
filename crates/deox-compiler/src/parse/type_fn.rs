@@ -30,7 +30,7 @@ impl Parser<'_> {
             return Ok(false);
         }
         let name = self.name()?;
-        if self.names.contains(&name.0.as_str())
+        if self.types.record(&name.0).is_some()
             || self.aliases.contains_key(name.0.as_str())
             || self.type_fns.contains_key(&name.0)
         {

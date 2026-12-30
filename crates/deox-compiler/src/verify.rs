@@ -27,7 +27,7 @@ pub fn verify_types(module: &[Mir], types: &Types) -> Result<(), String> {
                     return Err(err(0, "invalid C function pointer signature"));
                 }
                 Ty::Ptr(i, _) | Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Slice(i, _)
-                    if i >= types.elements.borrow().len() =>
+                    if i >= types.elements.len() =>
                 {
                     return Err(err(0, "invalid element ID"));
                 }

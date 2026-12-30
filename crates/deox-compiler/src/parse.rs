@@ -35,7 +35,7 @@ pub fn parse(
     })?;
     let visibility = crate::imports::resolve(&mut tokens, scopes)?;
     let mut formatted = vec![];
-    let mut names = vec![];
+    let mut record_names = std::collections::HashMap::new();
     let mut record_params = vec![];
     let mut aliases = std::collections::HashMap::new();
     let mut opaque = Vec::<Name>::new();
@@ -68,7 +68,7 @@ pub fn parse(
                 continue;
             }
             let name = w[1].text;
-            if names.contains(&name)
+            if record_names.contains_key(name)
                 || aliases.contains_key(name)
                 || opaque.iter().any(|n| n.0 == name)
             {
@@ -83,7 +83,7 @@ pub fn parse(
                 }
                 continue;
             }
-            names.push(name);
+            record_names.insert(name.to_owned(), record_params.len());
             let mut kinds = vec![];
             if tokens.get(idx + 2).is_some_and(|t| t.text == "<") {
                 let mut start = true;
@@ -114,7 +114,6 @@ pub fn parse(
         factory: None,
         tokens,
         pos: 0,
-        names,
         type_fns: Default::default(),
         ct: Default::default(),
         aliases,
@@ -124,6 +123,7 @@ pub fn parse(
             visibility,
             opaque,
             target,
+            record_names,
             record_params,
             ..Types::default()
         },
@@ -511,7 +511,6 @@ struct Parser<'a> {
     types: Types,
     tokens: Vec<Token<'a>>,
     pos: usize,
-    names: Vec<&'a str>,
 }
 impl<'a> Parser<'a> {
     fn cur(&self) -> Token<'a> {
@@ -813,10 +812,8 @@ impl<'a> Parser<'a> {
         if self.eat("(") {
             self.need(")")?;
             Ok(Ty::Unit)
-        } else if let Some(i) = self
-            .names
-            .iter()
-            .position(|n| *n == self.cur().text && !n.is_empty())
+        } else if !self.cur().text.is_empty()
+            && let Some(i) = self.types.record(self.cur().text)
         {
             self.pos += 1;
             let args = if self.at("<") {
@@ -1057,7 +1054,7 @@ impl<'a> Parser<'a> {
                 ..
             }) = body.tail.as_deref()
             {
-                let c = &mut self.types.closures[id - self.names.len()];
+                let c = &mut self.types.closures[id - self.types.record_params.len()];
                 for (t, &hint) in c.params.iter_mut().zip(&spec.params) {
                     if *t == Ty::Never {
                         *t = hint;
@@ -1494,7 +1491,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            if self.at(".") && self.names.contains(&n.0.as_str()) {
+            if self.at(".") && self.types.record(&n.0).is_some() {
                 return Err(self
                     .cur()
                     .span
@@ -1503,7 +1500,7 @@ impl<'a> Parser<'a> {
             if !explicit.is_empty() && !self.at("(") && !self.at("{") {
                 return Err(n.1.error("E0401 expected generic call"));
             }
-            if self.at("{") && (n.0 == "$record" || self.names.contains(&n.0.as_str())) {
+            if self.at("{") && (n.0 == "$record" || self.types.record(&n.0).is_some()) {
                 self.pos += 1;
                 let mut args = vec![];
                 while !self.eat("}") {

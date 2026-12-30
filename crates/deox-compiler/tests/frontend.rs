@@ -2,6 +2,41 @@ use deox_compiler::{Timer, compile};
 fn ir(s: &str) -> Result<String, String> {
     compile(s, "input.dx", false, &mut Timer::new(false))
 }
+
+#[test]
+fn type_indices_preserve_discovery_order_across_growth() {
+    use deox_compiler::syntax::{Ty, Types};
+    let types = Types::default();
+    for i in 0..128 {
+        let ty = Ty::Struct(i);
+        assert_eq!(types.intern(ty), i);
+        assert_eq!(types.app(3, vec![ty, Ty::Bool]), Ty::App(3, i));
+    }
+    for i in (0..128).rev() {
+        let ty = Ty::Struct(i);
+        assert_eq!(types.elem(i), ty);
+        assert_eq!(types.intern(ty), i);
+        let args = vec![ty, Ty::Bool];
+        let specialization = types.app(7, args.clone());
+        assert_eq!(specialization, Ty::App(7, i));
+        assert_eq!(types.args(specialization), args);
+    }
+}
+
+#[test]
+fn forward_record_names_and_duplicate_declarations() {
+    let mut src = String::from("fn read(x:&R99)->i32{x.n}\n");
+    for i in 0..100 {
+        src += &format!("struct R{i}{{n:i32}}\n");
+    }
+    src += "fn main()->i32{let x=R99(42);read(&x)}";
+    assert!(ir(&src).unwrap().contains("@read"));
+    for declaration in ["enum R0{A}", "struct R99{}", "type R42 = i32;"] {
+        let error = ir(&format!("{src} {declaration}")).unwrap_err();
+        assert!(error.contains("E0107 duplicate type"), "{error}");
+    }
+}
+
 #[test]
 fn diagnostics() {
     for (name, at) in [

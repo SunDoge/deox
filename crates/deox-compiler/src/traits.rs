@@ -26,30 +26,11 @@ impl Types {
         if args.is_empty() {
             return Ty::Struct(i);
         }
-        let mut apps = self.apps.borrow_mut();
-        // Small modules avoid allocating a second table. Once the number of
-        // distinct argument lists grows, bound lookup cost per specialization.
-        const LINEAR: usize = 24;
-        let j = if apps.len() < LINEAR {
-            apps.iter().position(|x| *x == args).unwrap_or_else(|| {
-                apps.push(args);
-                apps.len() - 1
-            })
-        } else {
-            let mut index = self.app_index.borrow_mut();
-            if index.is_empty() {
-                index.extend(apps.iter().cloned().enumerate().map(|(id, v)| (v, id)))
-            }
-            *index.entry(args).or_insert_with_key(|key| {
-                apps.push(key.clone());
-                apps.len() - 1
-            })
-        };
-        Ty::App(i, j)
+        Ty::App(i, self.apps.intern(args))
     }
     pub fn args(&self, t: Ty) -> Vec<Ty> {
         if let Ty::App(_, j) = t {
-            self.apps.borrow()[j].clone()
+            self.apps.get(j)
         } else {
             vec![]
         }

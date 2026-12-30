@@ -254,6 +254,50 @@ pub struct CallbackImport {
     pub functions: std::collections::BTreeMap<usize, usize>,
 }
 
+// Keep IDs in discovery order. Tiny modules can use the dense array alone.
+// For larger programs, bound lookup cost for both element types and lists
+// of type arguments without changing IDs when the index is populated.
+#[derive(Debug)]
+pub struct Interner<T> {
+    values: std::cell::RefCell<Vec<T>>,
+    index: std::cell::RefCell<std::collections::HashMap<T, usize>>,
+}
+
+impl<T> Default for Interner<T> {
+    fn default() -> Self {
+        Self {
+            values: Default::default(),
+            index: Default::default(),
+        }
+    }
+}
+
+impl<T: Clone + Eq + std::hash::Hash> Interner<T> {
+    pub fn intern(&self, value: T) -> usize {
+        let mut values = self.values.borrow_mut();
+        if values.len() < 24 {
+            return values.iter().position(|v| *v == value).unwrap_or_else(|| {
+                values.push(value);
+                values.len() - 1
+            });
+        }
+        let mut index = self.index.borrow_mut();
+        if index.is_empty() {
+            index.extend(values.iter().cloned().enumerate().map(|(id, v)| (v, id)));
+        }
+        *index.entry(value).or_insert_with_key(|key| {
+            values.push(key.clone());
+            values.len() - 1
+        })
+    }
+    pub fn get(&self, id: usize) -> T {
+        self.values.borrow()[id].clone()
+    }
+    pub(crate) fn len(&self) -> usize {
+        self.values.borrow().len()
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Types {
     pub visibility: crate::imports::Visibility,
@@ -284,12 +328,14 @@ pub struct Types {
     // Specializations of std::core::Option<*const/mut T> use the null niche.
     pub nullable: std::collections::HashMap<usize, Ty>,
     pub externals: std::collections::HashSet<String>,
-    pub app_index: std::cell::RefCell<std::collections::HashMap<Vec<Ty>, usize>>,
-    pub apps: std::cell::RefCell<Vec<Vec<Ty>>>,
+    pub apps: Interner<Vec<Ty>>,
     pub traits: std::collections::BTreeMap<String, Trait>,
     pub implementations: std::collections::HashMap<(String, Ty), Implementation>,
     pub env: std::cell::RefCell<Generics>,
-    pub elements: std::cell::RefCell<Vec<Ty>>,
+    pub elements: Interner<Ty>,
+    // Names declared in source. Later synthetic layouts and closure frames
+    // have IDs but cannot be resolved by spelling a name in a program.
+    pub record_names: std::collections::HashMap<String, usize>,
     pub records: Vec<Record>,
     pub trace: bool,
     pub lifetime: bool,
@@ -311,15 +357,10 @@ impl Types {
         self.closures.get(id.checked_sub(self.closure_base)?)
     }
     pub fn intern(&self, t: Ty) -> usize {
-        let mut v = self.elements.borrow_mut();
-        if let Some(i) = v.iter().position(|x| *x == t) {
-            return i;
-        }
-        v.push(t);
-        v.len() - 1
+        self.elements.intern(t)
     }
     pub fn elem(&self, id: usize) -> Ty {
-        self.elements.borrow()[id]
+        self.elements.get(id)
     }
     pub fn reflected_fields(&self, t: Ty, s: Span) -> Result<&[(Name, Ty)]> {
         if let Some(i) = t.head()
@@ -380,7 +421,7 @@ impl Types {
         }
     }
     pub fn record(&self, name: &str) -> Option<usize> {
-        self.records.iter().position(|r| r.name.0 == name)
+        self.record_names.get(name).copied()
     }
 }
 pub struct Function {

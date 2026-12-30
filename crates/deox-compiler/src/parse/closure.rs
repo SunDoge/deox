@@ -95,7 +95,7 @@ impl Parser<'_> {
         };
         let body = self.block(depth + 1)?;
         let height = 1 + block_height(&body);
-        let id = self.names.len() + self.types.closures.len();
+        let id = self.types.record_params.len() + self.types.closures.len();
         self.types.closures.push(Closure {
             captures,
             params,
