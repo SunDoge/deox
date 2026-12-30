@@ -81,7 +81,7 @@ impl Types {
         mut args: Vec<ExprT>,
         s: Span,
     ) -> Result<ExprT> {
-        let err = || s.error("E1001 invalid memory arguments or missing import std.memory");
+        let err = || s.error("E1001 invalid memory arguments or missing import std::memory");
         let named = |name: &str| self.std_record(name).ok_or_else(err);
         let mut ty = Ty::Unit;
         if op == Heap::NewVec {

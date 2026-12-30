@@ -81,14 +81,15 @@ pub(crate) fn expand_components(types: &Types, items: &mut [Function]) -> Result
             f.name.0.starts_with("method.") && !matches!(f.params[0].1, Ty::Ref(_, true)),
         );
         if f.constant || !matches!(f.params.get(context), Some((_, Ty::Ref(_, true)))) {
-            return Err(span.error("E0605 #[component] expects a runtime function with &mut T first or after self or &self, where T: std.component.ComponentScope"));
+            return Err(span.error("E0605 #[component] expects a runtime function with &mut T first or after self or &self, where T: std::component::ComponentScope"));
         }
         if types.deferred.contains(&span.start) {
             continue;
         }
         if !types.traits.contains_key("std$component$ComponentScope") {
-            return Err(span
-                .error("E0605 import std.component and implement ComponentScope for the context"));
+            return Err(span.error(
+                "E0605 import std::component and implement ComponentScope for the context",
+            ));
         }
         let expr = |kind| Expr {
             kind,

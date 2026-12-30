@@ -2,14 +2,34 @@
 
 完整程序见 [modern.dx](../examples/modern.dx)，正反例见 [modern.rs](../crates/deox/tests/modern.rs)。
 
+## 路径和实例
+
+模块、类型、Trait 和变体之间使用 `::`。实例的字段和方法使用 `.`。模块与同名局部值可以共存。编译器只将路径用作模块依赖，访问值的字段不会触发模块加载。构建属性也写成路径，如 `build::debug`。
+
+```deox
+import std::memory as mem
+import std::core
+
+fn main()->i32 {
+    let mut v = mem::Vec::<i32>::new()
+    v.push(42)
+    match v.pop() {
+        core::Option::Some(n) => n,
+        core::Option::None => 0
+    }
+}
+```
+
+构造变体与匹配变体都要写明枚举类型。无载荷变体用 `core::Option::<i32>::None()` 构造，模式写 `core::Option::None`。类型实参放在类型名之后，函数实参放在函数名之后。旧的点式模块路径、点式关联调用、隐式变体和把枚举参数写到变体名后的形式均不再接受。
+
 ## 调用与泛型
 
 类型位置写 `Vec<Pixel>`，声明写 `fn id<T>(x: T) -> T`。表达式显式指定泛型实参时必须写 `::<...>`。能推断实参时可以直接写 `id(42)`。
 
 ```deox
-let mut pixels: Vec<Pixel> = Vec::<Pixel>.new_in(allocator())
+let mut pixels: Vec<Pixel> = Vec::<Pixel>::new_in(allocator())
 let n = id::<usize>(42)
-let item = Box::<Pixel>.init_in(allocator()) [] || { Pixel { red: 1, green: 2 } }
+let item = Box::<Pixel>::init_in(allocator()) [] || { Pixel { red: 1, green: 2 } }
 ```
 
 表达式中的 `<` 不根据空格猜测泛型调用。`both(lo<hi,hi>(lo))` 的两个实参都是比较表达式。
@@ -25,10 +45,10 @@ let item = Box::<Pixel>.init_in(allocator()) [] || { Pixel { red: 1, green: 2 } 
 ```deox
 let red: u8 = 0xff
 let p: Pixel = .{ red, green: 0b1010 }
-let value: Option<Pixel> = .Some(p)
+let value: core::Option<Pixel> = core::Option::Some(p)
 ```
 
-具名初始化也可写 `Pixel { red, green: 10 }`。同名字段省略值时取当前作用域的变量。没有期望类型的 `let x = .None` 会报错。
+具名初始化也可写 `Pixel { red, green: 10 }`。同名字段省略值时取当前作用域的变量。没有期望类型的 `let x = core::Option::None()` 会报错。
 
 整数支持十进制、十六进制、八进制、二进制和下划线分组，可加 `i32`、`i64`、`u8`、`u32`、`u64` 或 `usize` 后缀。无上下文时默认 i32。越界字面量报错。
 
@@ -44,7 +64,7 @@ let value: Option<Pixel> = .Some(p)
 
 ```deox
 for i in 0..=2 {
-    let .Some(p) = pixel(u8(i)) else { continue }
+    let core::Option::Some(p) = pixel(u8(i)) else { continue }
     pixels.push(p)
 }
 for (i, p) in (&mut pixels).enumerate() {
@@ -52,7 +72,7 @@ for (i, p) in (&mut pixels).enumerate() {
 }
 ```
 
-`if let .Some(x) = value { ... }` 在成功分支绑定载荷，可接 else。`let .Some(x) = value else { return }` 的失败分支必须退出当前执行路径。两者支持单层枚举模式。
+`if let core::Option::Some(x) = value { ... }` 在成功分支绑定载荷，可接 else。`let core::Option::Some(x) = value else { return }` 的失败分支必须退出当前执行路径。两者支持单层枚举模式。
 
 `..` 排除上界，`..=` 包含上界，切片也支持闭区间。整数循环起止值各求值一次，闭区间允许终点为类型最大值。
 

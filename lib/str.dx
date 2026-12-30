@@ -1,19 +1,19 @@
 // Borrowed byte views. Offsets and lengths are in bytes. A view never owns
 // its storage, including views returned by trim, split and split_once.
-import std.core;
-import std.memory as mem;
-import std.math;
-import std.decimal;
+import std::core;
+import std::memory as mem;
+import std::math;
+import std::decimal;
 
 pub type View = &[u8];
-pub fn view(text:&mem.String) -> View { text.as_bytes() }
+pub fn view(text:&mem::String) -> View { text.as_bytes() }
 pub fn eq(a:View,b:View) -> bool {
     if a.len()!=b.len() {return false}
     for i in 0usize..a.len() {if a[i]!=b[i] {return false}}
     true
 }
 pub fn compare(a:View,b:View) -> i32 {
-    for i in 0usize..math.min(a.len(),b.len()) {
+    for i in 0usize..math::min(a.len(),b.len()) {
         if a[i]<b[i] {return -1}
         if a[i]>b[i] {return 1}
     }
@@ -27,19 +27,19 @@ pub fn starts_with(s:View,prefix:View) -> bool {
 pub fn ends_with(s:View,suffix:View) -> bool {
     suffix.len()<=s.len() && eq(&s[s.len()-suffix.len()..s.len()],suffix)
 }
-pub fn find(s:View,needle:View) -> core.Option<usize> {
-    if needle.len()==0 {return .Some(0)}
-    if needle.len()>s.len() {return .None}
+pub fn find(s:View,needle:View) -> core::Option<usize> {
+    if needle.len()==0 {return core::Option::Some(0)}
+    if needle.len()>s.len() {return core::Option::None()}
     let last=needle.len()-1
     for i in 0usize..=s.len()-needle.len() {
         if s[i]==needle[0] && s[i+last]==needle[last] && eq(&s[i..i+needle.len()],needle) {
-            return .Some(i)
+            return core::Option::Some(i)
         }
     }
-    .None
+    core::Option::None()
 }
 pub fn contains(s:View,needle:View) -> bool {
-    match find(s,needle) { .Some(_)=>true, .None=>false }
+    match find(s,needle) { core::Option::Some(_)=>true, core::Option::None=>false }
 }
 
 fn space(b:u8) -> bool { b==32 || (b>=9 && b<=13) }
@@ -57,135 +57,135 @@ pub fn trim(s:View) -> View { trim_end(trim_start(s)) }
 
 pub struct Pair { pub left:View, pub right:View }
 impl Copy for Pair {}
-pub fn split_once(s:View,sep:View) -> core.Option<Pair> {
-    if sep.len()==0 {return .None}
-    let .Some(i)=find(s,sep) else {return .None}
-    .Some(Pair(&s[0..i], &s[i+sep.len()..s.len()]))
+pub fn split_once(s:View,sep:View) -> core::Option<Pair> {
+    if sep.len()==0 {return core::Option::None()}
+    let core::Option::Some(i)=find(s,sep) else {return core::Option::None()}
+    core::Option::Some(Pair(&s[0..i], &s[i+sep.len()..s.len()]))
 }
 pub struct Split { rest:View, sep:View, done:bool }
 pub fn split(s:View,sep:View) -> Split { Split(s,sep,false) }
 impl Split {
-    pub fn next(&mut self) -> core.Option<View> {
-        if self.done {return .None}
-        if let .Some(pair)=split_once(self.rest,self.sep) {
+    pub fn next(&mut self) -> core::Option<View> {
+        if self.done {return core::Option::None()}
+        if let core::Option::Some(pair)=split_once(self.rest,self.sep) {
             self.rest=pair.right
-            return .Some(pair.left)
+            return core::Option::Some(pair.left)
         }
         self.done=true
-        .Some(self.rest)
+        core::Option::Some(self.rest)
     }
 }
 
 fn digit(b:u8)->bool {b>=48 && b<=57}
-fn magnitude(text:View, signed:bool) -> core.Option<u64> {
-    if text.len()==0 {return .None}
+fn magnitude(text:View, signed:bool) -> core::Option<u64> {
+    if text.len()==0 {return core::Option::None()}
     let negative=text[0]==45
-    if negative && !signed {return .None}
+    if negative && !signed {return core::Option::None()}
     let start=if negative || text[0]==43 {1usize} else {0usize}
-    if start==text.len() {return .None}
+    if start==text.len() {return core::Option::None()}
     let mut value=0u64
     for i in start..text.len() {
-        if !digit(text[i]) {return .None}
+        if !digit(text[i]) {return core::Option::None()}
         let n=u64(text[i]-48)
-        if value>(~0u64-n)/10 {return .None}
+        if value>(~0u64-n)/10 {return core::Option::None()}
         value=value*10+n
     }
-    .Some(value)
+    core::Option::Some(value)
 }
-pub fn parse_u64(s:View) -> core.Option<u64> { magnitude(s,false) }
-pub fn parse_u32(s:View) -> core.Option<u32> {
-    let .Some(n)=parse_u64(s) else {return .None}
-    if n>0xffff_ffff {return .None}
-    .Some(u32(n))
+pub fn parse_u64(s:View) -> core::Option<u64> { magnitude(s,false) }
+pub fn parse_u32(s:View) -> core::Option<u32> {
+    let core::Option::Some(n)=parse_u64(s) else {return core::Option::None()}
+    if n>0xffff_ffff {return core::Option::None()}
+    core::Option::Some(u32(n))
 }
-pub fn parse_u8(s:View) -> core.Option<u8> {
-    let .Some(n)=parse_u64(s) else {return .None}
-    if n>255 {return .None}
-    .Some(u8(n))
+pub fn parse_u8(s:View) -> core::Option<u8> {
+    let core::Option::Some(n)=parse_u64(s) else {return core::Option::None()}
+    if n>255 {return core::Option::None()}
+    core::Option::Some(u8(n))
 }
-pub fn parse_usize(s:View) -> core.Option<usize> {
-    let .Some(n)=parse_u64(s) else {return .None}
-    if n>u64(~0usize) {return .None}
-    .Some(usize(n))
+pub fn parse_usize(s:View) -> core::Option<usize> {
+    let core::Option::Some(n)=parse_u64(s) else {return core::Option::None()}
+    if n>u64(~0usize) {return core::Option::None()}
+    core::Option::Some(usize(n))
 }
-pub fn parse_i64(s:View) -> core.Option<i64> {
-    let .Some(n)=magnitude(s,true) else {return .None}
+pub fn parse_i64(s:View) -> core::Option<i64> {
+    let core::Option::Some(n)=magnitude(s,true) else {return core::Option::None()}
     if s[0]==45 {
-        if n>0x8000_0000_0000_0000 {return .None}
-        if n==0x8000_0000_0000_0000 {return .Some(-9223372036854775808i64)}
-        return .Some(-i64(n))
+        if n>0x8000_0000_0000_0000 {return core::Option::None()}
+        if n==0x8000_0000_0000_0000 {return core::Option::Some(-9223372036854775808i64)}
+        return core::Option::Some(-i64(n))
     }
-    if n>0x7fff_ffff_ffff_ffff {return .None}
-    .Some(i64(n))
+    if n>0x7fff_ffff_ffff_ffff {return core::Option::None()}
+    core::Option::Some(i64(n))
 }
-pub fn parse_i32(s:View) -> core.Option<i32> {
-    let .Some(n)=parse_i64(s) else {return .None}
-    if n< -2147483648 || n>2147483647 {return .None}
-    .Some(i32(n))
+pub fn parse_i32(s:View) -> core::Option<i32> {
+    let core::Option::Some(n)=parse_i64(s) else {return core::Option::None()}
+    if n< -2147483648 || n>2147483647 {return core::Option::None()}
+    core::Option::Some(i32(n))
 }
 
 #[test]
 fn views_and_splits() {
-    let label=mem.string("  标签: 42 \n")
+    let label=mem::string("  标签: 42 \n")
     let input=trim(view(&label))
-    let .Some(pair)=split_once(input,":") else {assert(false);return}
+    let core::Option::Some(pair)=split_once(input,":") else {assert(false);return}
     assert(eq(pair.left,"标签") && eq(trim(pair.right),"42"))
     assert(compare("a","aa")==-1 && compare("a","a")==0 && compare("z","a")==1)
-    assert(core.unwrap_or(find(input,":"),0)==6)
+    assert(core::unwrap_or(find(input,":"),0)==6)
     assert(contains(input,"签") && contains("","") && !contains("x","yz"))
     assert(starts_with(input,"标签") && ends_with(input,"42"))
     assert(!starts_with("","x") && !ends_with("","x"))
     assert(eq(trim(" \t\r\n"),""))
     let mut parts=split(",a,,",",")
-    assert(eq(core.unwrap_or(parts.next(),"?"),""))
-    assert(eq(core.unwrap_or(parts.next(),"?"),"a"))
-    assert(eq(core.unwrap_or(parts.next(),"?"),""))
-    assert(eq(core.unwrap_or(parts.next(),"?"),""))
-    assert(match parts.next(){.Some(_)=>false,.None=>true})
+    assert(eq(core::unwrap_or(parts.next(),"?"),""))
+    assert(eq(core::unwrap_or(parts.next(),"?"),"a"))
+    assert(eq(core::unwrap_or(parts.next(),"?"),""))
+    assert(eq(core::unwrap_or(parts.next(),"?"),""))
+    assert(match parts.next(){core::Option::Some(_)=>false,core::Option::None=>true})
     let mut no_sep=split("x","")
-    assert(eq(core.unwrap_or(no_sep.next(),"?"),"x"))
-    assert(match no_sep.next(){.Some(_)=>false,.None=>true})
+    assert(eq(core::unwrap_or(no_sep.next(),"?"),"x"))
+    assert(match no_sep.next(){core::Option::Some(_)=>false,core::Option::None=>true})
 }
 #[test]
 fn integer_boundaries() {
-    assert(core.unwrap_or(parse_i32("-2147483648"),0)==-2147483648)
-    assert(core.unwrap_or(parse_i32("2147483648"),0)==0)
-    assert(core.unwrap_or(parse_i64("-9223372036854775808"),0)==-9223372036854775808)
-    assert(core.unwrap_or(parse_i64("-9223372036854775809"),0)==0)
-    assert(core.unwrap_or(parse_u64("18446744073709551615"),0)==~0u64)
-    assert(core.unwrap_or(parse_u64("18446744073709551616"),0)==0)
-    assert(core.unwrap_or(parse_u32("+4294967295"),0)==~0u32)
-    assert(core.unwrap_or(parse_u32("4294967296"),0)==0)
-    assert(core.unwrap_or(parse_u8("256"),1)==1)
-    assert(core.unwrap_or(parse_usize("42"),0)==42)
-    assert(core.unwrap_or(parse_usize("-1"),0)==0)
-    assert(core.unwrap_or(parse_i32(" 42"),0)==0)
-    assert(core.unwrap_or(parse_i32("12x"),0)==0)
-    assert(core.unwrap_or(parse_i32("+"),1)==1)
+    assert(core::unwrap_or(parse_i32("-2147483648"),0)==-2147483648)
+    assert(core::unwrap_or(parse_i32("2147483648"),0)==0)
+    assert(core::unwrap_or(parse_i64("-9223372036854775808"),0)==-9223372036854775808)
+    assert(core::unwrap_or(parse_i64("-9223372036854775809"),0)==0)
+    assert(core::unwrap_or(parse_u64("18446744073709551615"),0)==~0u64)
+    assert(core::unwrap_or(parse_u64("18446744073709551616"),0)==0)
+    assert(core::unwrap_or(parse_u32("+4294967295"),0)==~0u32)
+    assert(core::unwrap_or(parse_u32("4294967296"),0)==0)
+    assert(core::unwrap_or(parse_u8("256"),1)==1)
+    assert(core::unwrap_or(parse_usize("42"),0)==42)
+    assert(core::unwrap_or(parse_usize("-1"),0)==0)
+    assert(core::unwrap_or(parse_i32(" 42"),0)==0)
+    assert(core::unwrap_or(parse_i32("12x"),0)==0)
+    assert(core::unwrap_or(parse_i32("+"),1)==1)
 }
 
-pub fn parse_f32(s:View) -> core.Option<f32> {
-    let .Some(bits)=decimal.bits(s,true) else {return .None}
-    .Some(math.from_bits(u32(bits)))
+pub fn parse_f32(s:View) -> core::Option<f32> {
+    let core::Option::Some(bits)=decimal::bits(s,true) else {return core::Option::None()}
+    core::Option::Some(math::from_bits(u32(bits)))
 }
-pub fn parse_f64(s:View) -> core.Option<f64> {
-    let .Some(bits)=decimal.bits(s,false) else {return .None}
-    .Some(math.from_bits(bits))
+pub fn parse_f64(s:View) -> core::Option<f64> {
+    let core::Option::Some(bits)=decimal::bits(s,false) else {return core::Option::None()}
+    core::Option::Some(math::from_bits(bits))
 }
 
 #[test]
 fn decimal_inputs() {
-    assert(core.unwrap_or(parse_f64("+1.25e+2"),0.0)==125.0)
-    assert(core.unwrap_or(parse_f64("-.25"),0.0)==-0.25)
-    assert(core.unwrap_or(parse_f64("42."),0.0)==42)
-    assert(core.unwrap_or(parse_f64("1.2.3"),42.0)==42)
-    assert(core.unwrap_or(parse_f64("1e-"),42.0)==42)
-    assert(core.unwrap_or(parse_f64("1e309"),42.0)==42)
-    assert(core.unwrap_or(parse_f32("3.5e38"),42f32)==42)
-    assert(math.to_bits(core.unwrap_or(parse_f32("-0"),1f32))==0x8000_0000)
-    assert(math.to_bits(core.unwrap_or(parse_f64("5e-324"),0.0))==1)
-    assert(math.to_bits(core.unwrap_or(parse_f32("1.40129846e-45"),0f32))==1)
-    assert(math.to_bits(core.unwrap_or(parse_f64("1.7976931348623157e308"),0.0))==0x7fef_ffff_ffff_ffff)
-    assert(math.to_bits(core.unwrap_or(parse_f32("1.000000059604644775390625"),0f32))==0x3f80_0000)
-    assert(math.to_bits(core.unwrap_or(parse_f32("1.0000000596046447753906251"),0f32))==0x3f80_0001)
+    assert(core::unwrap_or(parse_f64("+1.25e+2"),0.0)==125.0)
+    assert(core::unwrap_or(parse_f64("-.25"),0.0)==-0.25)
+    assert(core::unwrap_or(parse_f64("42."),0.0)==42)
+    assert(core::unwrap_or(parse_f64("1.2.3"),42.0)==42)
+    assert(core::unwrap_or(parse_f64("1e-"),42.0)==42)
+    assert(core::unwrap_or(parse_f64("1e309"),42.0)==42)
+    assert(core::unwrap_or(parse_f32("3.5e38"),42f32)==42)
+    assert(math::to_bits(core::unwrap_or(parse_f32("-0"),1f32))==0x8000_0000)
+    assert(math::to_bits(core::unwrap_or(parse_f64("5e-324"),0.0))==1)
+    assert(math::to_bits(core::unwrap_or(parse_f32("1.40129846e-45"),0f32))==1)
+    assert(math::to_bits(core::unwrap_or(parse_f64("1.7976931348623157e308"),0.0))==0x7fef_ffff_ffff_ffff)
+    assert(math::to_bits(core::unwrap_or(parse_f32("1.000000059604644775390625"),0f32))==0x3f80_0000)
+    assert(math::to_bits(core::unwrap_or(parse_f32("1.0000000596046447753906251"),0f32))==0x3f80_0001)
 }

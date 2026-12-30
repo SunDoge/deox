@@ -1072,11 +1072,10 @@ impl<'a> Parser<'a> {
             } else if self.eat("break") || self.eat("continue") {
                 Stmt::Jump(tok.text == "break", tok.span)
             } else if self.at("let")
-                && (self.tokens[self.pos + 1].text == "."
-                    || self
-                        .tokens
-                        .get(self.pos + 2)
-                        .is_some_and(|t| matches!(t.text, "(" | "::")))
+                && self
+                    .tokens
+                    .get(self.pos + 2)
+                    .is_some_and(|t| matches!(t.text, "(" | "::"))
             {
                 self.pos += 1;
                 let (binding, value) = self.pattern_test(d, true)?;
@@ -1143,7 +1142,7 @@ impl<'a> Parser<'a> {
         }
         let mut height = 1;
         let kind = if self.at("build")
-            && self.tokens[self.pos + 1].text == "."
+            && self.tokens[self.pos + 1].text == "::"
             && let Some(flag) = self
                 .types
                 .target
@@ -1384,43 +1383,41 @@ impl<'a> Parser<'a> {
                 }
             }
         } else {
-            let dot = self.eat(".");
-            let mut n = if dot {
-                if self.at("{") {
-                    Name("$record".into(), t.span)
-                } else {
-                    let mut name = self.name()?;
-                    name.0.insert_str(0, "$case.");
-                    name
+            let mut n = if self.eat(".") {
+                if !self.at("{") {
+                    return Err(t.span.error("E0501 qualify variants with 'Enum::Variant'"));
                 }
+                Name("$record".into(), t.span)
             } else if self.eat("i32") {
                 Name("i32".into(), t.span)
             } else {
                 self.name()?
             };
+            // Module aliases are already resolved. The remaining path is a
+            // type (or trait) and one member, with at most one turbofish.
             let mut explicit = vec![];
             if self.eat("::") {
                 if self.at("<") {
-                    explicit = self.arguments(0)?
-                } else {
-                    let method = self.name()?;
-                    n.0 = format!("{}::{}", n.0, method.0);
+                    explicit = self.arguments(0)?;
                     if self.eat("::") {
-                        explicit = self.arguments(0)?
+                        let member = self.name()?;
+                        n.0 = format!("{}::{}", n.0, member.0);
+                    }
+                } else {
+                    let member = self.name()?;
+                    n.0 = format!("{}::{}", n.0, member.0);
+                    if self.at("::") {
+                        return Err(self.cur().span.error(
+                            "E0401 place type arguments before the member, as in Type::<T>::member",
+                        ));
                     }
                 }
             }
-            if self.at(".")
-                && !self.cur().newline
-                && let Some(id) = self.names.iter().position(|&name| name == n.0)
-                && self
-                    .tokens
-                    .get(self.pos + 2)
-                    .is_some_and(|t| matches!(t.text, "(" | "{"))
-            {
-                self.pos += 1;
-                let member = self.name()?;
-                n.0 = format!("static.{id}.{}", member.0);
+            if self.at(".") && !self.cur().newline && self.names.contains(&n.0.as_str()) {
+                return Err(self
+                    .cur()
+                    .span
+                    .error("E0506 use '::' for associated functions and variants"));
             }
             if !explicit.is_empty() && !self.at("(") && !self.at("{") {
                 return Err(n.1.error("E0401 expected generic call"));
@@ -1461,8 +1458,6 @@ impl<'a> Parser<'a> {
                 let args = self.list(|p| p.expr(0, d + 1))?;
                 height += args.iter().map(|a| a.info).max().unwrap_or(0);
                 crate::format::expand(&mut self.types, &self.formats, n, args, explicit)?
-            } else if dot {
-                Kind::Call(n, vec![], explicit)
             } else {
                 Kind::Read(n)
             }

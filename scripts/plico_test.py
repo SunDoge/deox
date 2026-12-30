@@ -155,7 +155,7 @@ def check_reload(win, app):
 
     # A valid Wasm binary can still produce an invalid view. Keep the old
     # program, and use the latest state when a later good build arrives.
-    replace(app, changed.replace('plico.button(action_base + 2,', 'plico.button(action_base,'))
+    replace(app, changed.replace('plico::button(action_base + 2,', 'plico::button(action_base,'))
     win.wait("Deox reload rejected:")
     win.plus()
     win.declared((12, 0, 0), "Updated")
@@ -241,10 +241,10 @@ def check_site_codegen(dx):
     # methods in the test, including the library-defined comptime mapper.
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         app = fixture(Path(directory))
-        buttons = "".join(f'    plico.button({i + 1}, "x").show(&mut ui)\n' for i in range(1000))
+        buttons = "".join(f'    plico::button({i + 1}, "x").show(&mut ui)\n' for i in range(1000))
         app.write_text("""import plico;
 #[export] fn declare(out: &mut [u8]) -> usize {
-    let mut ui = plico.Ui.new(out, "")
+    let mut ui = plico::Ui::new(out, "")
 """ + buttons + "    ui.finish()\n}\n")
         ir = sp.check_output([dx, "build", app, "--emit", "llvm-ir"], text=True)
         assert len(re.findall(r"^define .*@method\.\d+\.show\(", ir, re.M)) == 1

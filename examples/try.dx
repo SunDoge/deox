@@ -1,8 +1,8 @@
-import std.core;
+import std::core;
 
-fn checked(x: i32) -> core.Result<i32, i32> {
-    if x < 0 { return core.Result::Err::<i32,i32>(1) }
-    core.Result::Ok::<i32,i32>(x)
+fn checked(x: i32) -> core::Result<i32, i32> {
+    if x < 0 { return core::Result::<i32,i32>::Err(1) }
+    core::Result::<i32,i32>::Ok(x)
 }
 
 fn compute(a: i32, b: i32) -> i32 {
@@ -11,7 +11,7 @@ fn compute(a: i32, b: i32) -> i32 {
         let y = checked(b)?
         x + y
     }
-    match value { Ok(sum) => sum, Err(code) => code }
+    match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 }
 
 fn main() -> i32 {

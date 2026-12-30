@@ -183,10 +183,17 @@ impl Parser<'_> {
 
 impl Parser<'_> {
     pub(super) fn pattern(&mut self) -> Result<(Name, Option<Name>, bool)> {
-        self.eat(".");
+        if self.at(".") {
+            return Err(self
+                .cur()
+                .span
+                .error("E0501 qualify variants with 'Enum::Variant'"));
+        }
         let mut name = self.name()?;
         if self.eat("::") {
             name.0 = format!("{}::{}", name.0, self.name()?.0)
+        } else if name.0 != "_" {
+            return Err(name.1.error("E0501 qualify patterns with 'Enum::Variant'"));
         }
         let mut borrow = false;
         let binding = if self.eat("(") {

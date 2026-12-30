@@ -1,6 +1,6 @@
-import std.memory as mem;
+import std::memory as mem;
 fn main()->i32{
-    let mut owner=mem.boxed(1)
+    let mut owner=mem::boxed(1)
     let view=(&owner).get()
     let mut moved=owner
     let write=(&mut moved).get_mut()

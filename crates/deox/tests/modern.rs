@@ -35,21 +35,21 @@ fn records_enums_and_iteration() {
     native(
         "scopes",
         r#"
-    import std.core;
+    import std::core;
     struct Size {w:usize,h:usize}
     fn shape(w:usize)->Size{.{h:2,w}}
     fn area(s:Size)->usize{s.w*s.h}
-    fn f(x:bool)->core.Result<u8,i32>{if x {return .Ok(42)}; .Err(-1)}
+    fn f(x:bool)->core::Result<u8,i32>{if x {return core::Result::Ok(42)}; core::Result::Err(-1)}
     fn noop(enabled:bool){if enabled {return};assert(false)}
     fn main()->i32{
-        let a:core.Option<u8>=.None
-        if let .Some(x)=a {return i32(x)}
-        let .Err(e)=f(false) else {return 0}
-        let .Ok(y)=f(true) else {return 0}
+        let a:core::Option<u8>=core::Option::None()
+        if let core::Option::Some(x)=a {return i32(x)}
+        let core::Result::Err(e)=f(false) else {return 0}
+        let core::Result::Ok(y)=f(true) else {return 0}
         noop(e<0)
         let h:usize=2
         assert(area(.{w:21,h})==area(shape(21)))
-        match f(true){.Ok(n)=>i32(n),.Err(_)=>0}
+        match f(true){core::Result::Ok(n)=>i32(n),core::Result::Err(_)=>0}
     }"#,
         "",
     );
@@ -123,7 +123,7 @@ fn destructors_and_frozen_places() {
     native(
         "drop",
         r#"
-    import std.core; import std.memory as mem;
+    import std::core; import std::memory as mem;
     struct R { n:i32 }
     impl Drop for R { fn drop(self){trace(self.n)} }
     struct Owner { value:R }
@@ -131,14 +131,14 @@ fn destructors_and_frozen_places() {
     fn main()->i32 {
         let mut a=Owner(R(1))
         a.value=R(2)
-        let mut v=mem.Vec::<R>.new()
+        let mut v=mem::Vec::<R>::new()
         v.push(R(3))
         v.push(R(5))
         v.push(R(6))
         v[index()].n += 1
         for r in v { trace(10+r.n); break }
-        let z:core.Option<R>=.Some(R(7))
-        if let .Some(x)=z {trace(10+x.n)}
+        let z:core::Option<R>=core::Option::Some(R(7))
+        if let core::Option::Some(x)=z {trace(10+x.n)}
         let mut data=[40,0]
         data[index()]+=if true{data[0]=1;2}else{0}
         data[0]
@@ -151,7 +151,7 @@ fn receivers_and_explicit_trailing() {
     native(
         "receivers",
         r#"
-    import std.memory as mem;
+    import std::memory as mem;
     #[immovable]
     struct R { x:i32 }
     trait Read {fn read(&self)->i32}
@@ -162,13 +162,13 @@ fn receivers_and_explicit_trailing() {
         fn visit(&self,f:impl Fn(i32)){f(self.x)}
     }
     fn main()->i32{
-        let mut v=mem.Vec::<mem.Box<R>>.new_in(mem.allocator())
-        v.push(mem.Box::<R>.init_in(mem.allocator()) [] || { R {x:40} })
+        let mut v=mem::Vec::<mem::Box<R>>::new_in(mem::allocator())
+        v.push(mem::Box::<R>::init_in(mem::allocator()) [] || { R {x:40} })
         let r=v[0].get_mut()
         r.bump()
         r.bump()
         r.visit() [] |x| { assert(x==42)}
-        let mut s=mem.String.new()
+        let mut s=mem::String::new()
         s.push_str("abc")
         assert(s.len()==3)
         v[0].get().read()
@@ -180,7 +180,7 @@ fn receivers_and_explicit_trailing() {
 fn diagnostics() {
     for src in [
         "fn id<T>(x:T)->T{x} fn main()->i32{id<i32>(42)}",
-        "import std.memory as mem; fn main()->i32{let v=mem.Vec<i32>.new();0}",
+        "import std::memory as mem; fn main()->i32{let v=mem::Vec<i32>.new();0}",
     ] {
         assert!(
             deox_compiler::compile(
@@ -196,13 +196,16 @@ fn diagnostics() {
         ("fn main()->i32{let x:u8=256;0}", "E0003"),
         ("fn main()->i32{let n=2u16;0}", "E0003"),
         ("fn main()->i32{let n:usize=1u8;0}", "E0109"),
-        ("fn main()->i32{let x=.None;0}", "E0401"),
         (
-            "import std.memory as mem; fn main()->i32{let v=mem.vec::<i32>();v.push(1);0}",
+            "import std::core;fn main()->i32{let x=core::Option::None();0}",
+            "E0401",
+        ),
+        (
+            "import std::memory as mem; fn main()->i32{let v=mem::vec::<i32>();v.push(1);0}",
             "E0301",
         ),
         (
-            "import std.core;fn main()->i32{let x:core.Option<i32>=.Some(1);let .Some(k)=x else{0};k}",
+            "import std::core;fn main()->i32{let x:core::Option<i32>=core::Option::Some(1);let core::Option::Some(k)=x else{0};k}",
             "E0501",
         ),
         ("fn run(){}fn main()->i32{run(){1};0}", "E0801"),
@@ -313,12 +316,12 @@ fn closure_borrows_and_drop() {
     native(
         "closure-drop",
         r#"
-        import std.memory as mem;
+        import std::memory as mem;
         struct R{n:i32}
         impl Drop for R{fn drop(self){trace(self.n)}}
         fn make(r:R)->impl Fn()->i32{[move r] || {r.n}}
-        fn singleton<T:Move>(x:T)->mem.Vec<T>{
-            let mut v=mem.Vec::<T>.new()
+        fn singleton<T:Move>(x:T)->mem::Vec<T>{
+            let mut v=mem::Vec::<T>::new()
             v.push(x)
             v
         }
@@ -382,14 +385,14 @@ fn trailing_capture_lifetime_and_array_arguments() {
     native(
         "trailing-captures",
         r#"
-        import std.memory as mem;
+        import std::memory as mem;
         struct Owner { n:i32 }
         impl Drop for Owner {fn drop(self){trace(self.n)}}
         #[trailing]
         fn apply(f:impl Fn([i32;2])->i32)->i32 { f([40,2]) }
         fn main()->i32 {
             let r=Owner(7)
-            let failed=mem.try_box_init_in(mem.limited_allocator(1)) [move r] || {
+            let failed=mem::try_box_init_in(mem::limited_allocator(1)) [move r] || {
                 trace(99)
                 r.n
             }
@@ -435,12 +438,12 @@ fn collections_match_rust_under_churn() {
     native(
         "collections-churn",
         r#"
-        import std.collections as c
-        import std.core
+        import std::collections as c
+        import std::core
         fn main()->i32 {
-            let mut counts=c.HashMap::<i32,i32>.new()
-            let mut seen=c.HashSet::<i32>.new()
-            let mut queue=c.VecDeque::<i32>.new()
+            let mut counts=c::HashMap::<i32,i32>::new()
+            let mut seen=c::HashSet::<i32>::new()
+            let mut queue=c::VecDeque::<i32>::new()
             let mut seed=17
             for i in 0..4096 {
                 seed=(seed*251+1)%65521
@@ -449,20 +452,20 @@ fn collections_match_rust_under_churn() {
                 if op==0 {
                     assert(seen.remove(&key)==counts.contains_key(&key))
                     queue.push_front(i)
-                    trace(core.unwrap_or(counts.remove(&key),-1))
+                    trace(core::unwrap_or(counts.remove(&key),-1))
                 }
                 if op==1 {
                     assert(seen.contains(&key)==counts.contains_key(&key))
-                    trace(core.unwrap_or(queue.pop_front(),-1))
+                    trace(core::unwrap_or(queue.pop_front(),-1))
                 }
                 if op==2 {
                     queue.push_back(key)
-                    trace(match counts.get(&key) { None=>-1, Some(v)=>*v })
+                    trace(match counts.get(&key) { core::Option::None=>-1, core::Option::Some(v)=>*v })
                 }
                 if op==3 {
                     assert(seen.insert(key)==!counts.contains_key(&key))
                     trace(match counts.insert(key,i) {
-                        None=>core.unwrap_or(queue.pop_back(),-1), Some(v)=>v
+                        core::Option::None=>core::unwrap_or(queue.pop_back(),-1), core::Option::Some(v)=>v
                     })
                 }
                 assert(counts.len()==seen.len())

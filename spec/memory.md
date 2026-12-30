@@ -1,16 +1,16 @@
 # 堆存储与原地初始化
 
-`import std.memory as mem` 引入 [Deox 库](../lib/memory.dx)。在 Linux x86-64 上，元素的大小和对齐遵循 LLVM 目标布局，运行时使用 libc 的 calloc、realloc、free。没有全局可变的默认分配器。库中的 `#[storage]` 标记编译器识别的私有布局。用户不能通过结构体构造器伪造其中的地址，也不能为这些所有者实现 Copy 或替换析构器。
+`import std::memory as mem` 引入 [Deox 库](../lib/memory.dx)。在 Linux x86-64 上，元素的大小和对齐遵循 LLVM 目标布局，运行时使用 libc 的 calloc、realloc、free。没有全局可变的默认分配器。库中的 `#[storage]` 标记编译器识别的私有布局。用户不能通过结构体构造器伪造其中的地址，也不能为这些所有者实现 Copy 或替换析构器。
 
 ## 分配器
 
 Allocator 是可复制的分配策略。allocator() 选择系统分配器。limited_allocator(n) 要求 n 是正 usize，限制每一笔分配的字节数。它不统计多个容器的总内存用量。两者都使用系统释放函数。当前没有用户自定义分配回调和超对齐请求。
 
 ```rust
-let a = mem.limited_allocator(usize(64))
-let mut numbers = mem.vec_in::<i32>(a)
-let mut label = mem.string_in(a)
-let answer = mem.box_in(a, 42)
+let a = mem::limited_allocator(usize(64))
+let mut numbers = mem::vec_in::<i32>(a)
+let mut label = mem::string_in(a)
+let answer = mem::box_in(a, 42)
 ```
 
 - a.allocate(n) 返回 Option<Allocation>。成功的区域清零，长度为 n。零长请求使用至少一个物理字节，但没有可访问的元素。超限、超出有符号地址范围或系统分配失败返回 None。
@@ -25,9 +25,9 @@ struct Entry { n: i32 }
 
 fn make(n: i32) -> Entry { Entry(n) }
 
-fn read(a: mem.Allocator) -> i32 {
-    let x = mem.init() [] || { make(20) }
-    let y = mem.box_init_in(a) [] || { make(22) }
+fn read(a: mem::Allocator) -> i32 {
+    let x = mem::init() [] || { make(20) }
+    let y = mem::box_init_in(a) [] || { make(22) }
     x.n + y.get().n
 }
 ```

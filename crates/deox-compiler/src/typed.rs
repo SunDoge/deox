@@ -153,6 +153,17 @@ pub fn check(
         {
             return Err(f.name.1.error("E0107 duplicate constructor or trace"));
         }
+        if let Some(path) = f.name.0.strip_prefix("static.")
+            && let Some((owner, member)) = path.split_once('.')
+            && let Some(record) = types.records.get(owner.parse::<usize>().unwrap())
+            && record.enumeration
+            && record.fields.iter().any(|(variant, _)| variant.0 == member)
+        {
+            return Err(f
+                .name
+                .1
+                .error("E0107 associated function conflicts with enum variant"));
+        }
         if defs
             .insert(
                 f.name.0.clone(),
@@ -304,7 +315,7 @@ impl Types {
     // Recognize the core declarations by both name and payload shape; e.g.
     // an unrelated struct Option<T> must never be interpreted as an enum.
     pub(crate) fn try_parts(&self, t: Ty, s: Span) -> Result<(usize, Vec<Ty>)> {
-        let error = || s.error("E0901 expected Result<T,E> or Option<T> from std.core");
+        let error = || s.error("E0901 expected Result<T,E> or Option<T> from std::core");
         let Ty::App(id, _) = t else {
             return Err(error());
         };
@@ -467,12 +478,34 @@ impl<'a> Checker<'a> {
         Ok(id)
     }
 
+    fn resolve_associated(&self, n: &mut Name) -> Result<()> {
+        if let Some((owner, member)) = n.0.split_once("::")
+            && let Some(id) = self.types.record(owner)
+        {
+            let key = format!("static.{id}.{member}");
+            if self.defs.contains_key(&key) {
+                n.0 = key;
+            } else if !self.types.records[id].enumeration {
+                return Err(n
+                    .1
+                    .error(format!("E0102 unknown associated function {member}")));
+            }
+        }
+        Ok(())
+    }
+
     fn lookup(&self, n: &Name) -> Result<(Local, bool)> {
         self.scopes
             .iter()
             .rev()
             .find_map(|s| s.get(&n.0).copied())
-            .ok_or_else(|| n.1.error("E0102 undefined local"))
+            .ok_or_else(|| {
+                if self.types.visibility.dotted_modules.contains(&n.1.start) {
+                    n.1.error(format!("E0506 use '{}::' to access module members", n.0))
+                } else {
+                    n.1.error("E0102 undefined local")
+                }
+            })
     }
 
     fn block(&mut self, b: Block<Name, Name, Height>) -> Result<(Body, Ty)> {
@@ -1105,14 +1138,14 @@ impl<'a> Checker<'a> {
                         });
                         continue;
                     }
-                    let variant = if let Some((owner, v)) = arm.name.0.split_once("::") {
-                        if owner != record.name.0 {
-                            return Err(arm.name.1.error("E0501 wrong enum"));
-                        }
-                        v
-                    } else {
-                        &arm.name.0
-                    };
+                    let (owner, variant) = arm
+                        .name
+                        .0
+                        .split_once("::")
+                        .ok_or_else(|| arm.name.1.error("E0501 qualify the enum variant"))?;
+                    if owner != record.name.0 {
+                        return Err(arm.name.1.error("E0501 wrong enum"));
+                    }
                     let index = record
                         .fields
                         .iter()
@@ -1377,6 +1410,7 @@ impl<'a> Checker<'a> {
             }
             Kind::Call(mut n, args, explicit) if n.0.starts_with("$trailing.") => {
                 n.0.drain(.."$trailing.".len());
+                self.resolve_associated(&mut n)?;
                 if self.callable_name(&n)
                     || !n.0.starts_with('.') && !self.defs.get(&n.0).is_some_and(|s| s.trailing)
                 {
@@ -1404,20 +1438,13 @@ impl<'a> Checker<'a> {
                         info: Ty::U64,
                     });
                 }
-                if n.0.starts_with("$case.") || n.0 == "record.$record" {
+                if n.0 == "record.$record" {
                     let id = hint
                         .and_then(Ty::head)
                         .ok_or_else(|| n.1.error("E0401 missing contextual type"))?;
-                    let owner = &self.types.records[id].name.0;
-                    n.0 = if let Some(case) = n.0.strip_prefix("$case.") {
-                        if !self.types.records[id].enumeration {
-                            return Err(n.1.error("E0501 expected enum context"));
-                        }
-                        format!("{owner}::{case}")
-                    } else {
-                        format!("record.{owner}")
-                    };
+                    n.0 = format!("record.{}", self.types.records[id].name.0);
                 }
+                self.resolve_associated(&mut n)?;
                 let owner =
                     n.0.strip_prefix("record.")
                         .unwrap_or(&n.0)

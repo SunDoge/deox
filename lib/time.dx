@@ -1,5 +1,5 @@
 // Monotonic intervals only. An Instant has no calendar or Unix epoch.
-import std.math;
+import std::math;
 
 pub struct Instant { ticks:u64 }
 pub struct Duration { nanos:u64 }
@@ -14,15 +14,15 @@ extern "C" fn __wasi_clock_time_get(clock:u32, precision:u64, ticks:&mut u64)->u
 extern "C" fn dx_web_now()->u64;
 
 fn ticks_ns()->u64 {
-    comptime if build.web {
+    comptime if build::web {
         dx_web_now()
     } else {
-        comptime if build.wasi {
+        comptime if build::wasi {
             let mut ns=0u64
             assert(__wasi_clock_time_get(1,1,&mut ns)==0)
             ns
         } else {
-            comptime if build.windows {
+            comptime if build::windows {
                 let mut count=0i64
                 let mut frequency=0i64
                 assert(QueryPerformanceFrequency(&mut frequency)!=0 && frequency>0)
@@ -32,7 +32,7 @@ fn ticks_ns()->u64 {
                 seconds*1000000000+u64(fraction*1000000000)
             } else {
                 let mut stamp=[0i64;2]
-                let clock=if build.macos {6} else {1}
+                let clock=if build::macos {6} else {1}
                 assert(clock_gettime(clock,&mut stamp)==0)
                 u64(stamp[0])*1000000000+u64(stamp[1])
             }
@@ -59,8 +59,8 @@ impl Duration {
     pub fn from_millis(value:u64)->Duration {scaled(value,1000000)}
     pub fn from_secs(value:u64)->Duration {scaled(value,1000000000)}
     pub fn from_secs_f64(value:f64)->Duration {
-        assert(value>=0 && math.is_finite(value))
-        Duration(u64(math.round(value*1000000000)))
+        assert(value>=0 && math::is_finite(value))
+        Duration(u64(math::round(value*1000000000)))
     }
     pub fn as_nanos(&self)->u64 {self.nanos}
     pub fn as_micros(&self)->u64 {self.nanos/1000}
@@ -74,17 +74,17 @@ impl Duration {
 #[test]
 fn monotonic() {
     let a=now()
-    let b=Instant.now()
+    let b=Instant::now()
     assert(a.duration_since(b).is_zero())
     assert(a.elapsed().as_nanos()>=b.duration_since(a).as_nanos())
 }
 #[test]
 fn conversions() {
-    let frame=Duration.from_micros(16666)
+    let frame=Duration::from_micros(16666)
     assert(frame.as_nanos()==16666000)
     assert(frame.as_millis()==16 && frame.as_secs()==0)
-    assert(Duration.from_millis(1250).as_secs_f32()==1.25)
-    assert(Duration.from_secs_f64(2.25).as_millis()==2250)
-    assert(Duration.from_secs(42).as_secs_f64()==42)
-    assert(Duration.from_nanos(0).is_zero())
+    assert(Duration::from_millis(1250).as_secs_f32()==1.25)
+    assert(Duration::from_secs_f64(2.25).as_millis()==2250)
+    assert(Duration::from_secs(42).as_secs_f64()==42)
+    assert(Duration::from_nanos(0).is_zero())
 }

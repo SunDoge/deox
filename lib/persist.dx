@@ -1,7 +1,7 @@
 // Debug snapshot v1. Keys include the field type. Lengths are little endian.
-import std.memory as mem;
+import std::memory as mem;
 
-pub fn dx_put_word(out:&mut mem.Vec<u8>, value:u64, width:usize) {
+pub fn dx_put_word(out:&mut mem::Vec<u8>, value:u64, width:usize) {
     for i in 0usize..width {
         out.push(u8((value >> (u64(i)*8u64)) & 255u64))
     }
@@ -13,7 +13,7 @@ pub fn dx_read_word(bytes:&[u8])->u64 {
     }
     result
 }
-pub fn dx_put_field(out:&mut mem.Vec<u8>, key:&[u8], length:usize) {
+pub fn dx_put_field(out:&mut mem::Vec<u8>, key:&[u8], length:usize) {
     assert(u64(length) <= 0xffff_ffffu64)
     out.push(u8(key.len()))
     for i in 0usize..key.len() { out.push(key[i]) }

@@ -36,7 +36,7 @@ fn isolate_failures_and_skip_application_main() {
         "fn main()->i32{assert(false);42}
 #[test] fn before(){assert(true)}
 #[test] fn fail(){assert(false)}
-#[test] fn after()->(){assert(build.test)}",
+#[test] fn after()->(){assert(build::test)}",
     );
     let log = p.run(&["test", "suite.dx"], false);
     for fragment in [
@@ -64,11 +64,11 @@ fn discover_same_named_tests_in_local_modules_only() {
     let p = Project::new(
         "modules",
         r#"
-import app.child
+import app::child
 import vendor
-fn private()->i32 {vendor.value()}
+fn private()->i32 {vendor::value()}
 #[test] fn same(){assert(private()==42)}
-if comptime build.release { #[test] fn release_only(){assert(build.release)} }
+if comptime build::release { #[test] fn release_only(){assert(build::release)} }
 "#,
     );
     fs::write(
@@ -104,10 +104,10 @@ fn production_skips_test_imports_and_bodies() {
     let p = Project::new(
         "prune",
         r#"
-import app.missing
-if comptime build.test {import app.more}
-#[test] fn disabled(){missing.bad();more.bad()}
-fn main()->i32{if build.test {0} else {42}}
+import app::missing
+if comptime build::test {import app::more}
+#[test] fn disabled(){missing::bad();more::bad()}
+fn main()->i32{if build::test {0} else {42}}
 "#,
     );
     let ir = p.run(&["build", "suite.dx", "--emit", "llvm-ir", "-O2"], true);

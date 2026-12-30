@@ -1,4 +1,4 @@
-import std.core;
+import std::core;
 
 // A zero limit selects the system allocator without a per-allocation cap.
 pub struct Allocator { pub limit:usize }
@@ -15,10 +15,10 @@ pub fn limited_allocator(bytes:usize)->Allocator {
 #[storage] pub struct String {}
 
 impl Allocator {
-    pub fn allocate(self,n:usize)->core.Option<Allocation> {
+    pub fn allocate(self,n:usize)->core::Option<Allocation> {
         let block=mem_alloc(self.limit,n)
-        if mem_valid(&block) { core.Option::Some(block) }
-        else { core.Option::None::<Allocation>() }
+        if mem_valid(&block) { core::Option::Some(block) }
+        else { core::Option::<Allocation>::None() }
     }
     pub fn deallocate(self,block:Allocation)->() {}
 }
@@ -53,9 +53,9 @@ impl<T:Move> Vec<T> {
         } else { false }
     }
     pub fn push(&mut self,x:T)->() { assert(self.try_push(x)) }
-    pub fn pop(&mut self)->core.Option<T> {
-        if self.len()==usize(0) {core.Option::None::<T>()}
-        else { core.Option::Some(mem_pop(self)) }
+    pub fn pop(&mut self)->core::Option<T> {
+        if self.len()==usize(0) {core::Option::<T>::None()}
+        else { core::Option::Some(mem_pop(self)) }
     }
     pub fn is_empty(&self)->bool { self.len()==0 }
     pub fn reverse(&mut self) { mem_reverse(self) }
@@ -100,10 +100,10 @@ impl String {
     pub fn clear(&mut self)->() { mem_clear(self) }
 }
 
-pub fn try_string_in(a:Allocator,bytes:&[u8])->core.Option<String>{
+pub fn try_string_in(a:Allocator,bytes:&[u8])->core::Option<String>{
     let mut text=string_in(a)
-    if text.try_push_str(bytes) {core.Option::Some(text)}
-    else {core.Option::None::<String>()}
+    if text.try_push_str(bytes) {core::Option::Some(text)}
+    else {core::Option::<String>::None()}
 }
 
 // The block executes after the destination is available, including for !Move.
@@ -112,4 +112,4 @@ pub fn init<T>(build:impl Fn()->T)->T {build()}
 #[trailing]
 pub fn box_init_in<T>(a:Allocator,build:impl Fn()->T)->Box<T>{box_in(a,build())}
 #[trailing]
-pub fn try_box_init_in<T>(a:Allocator,build:impl Fn()->T)->core.Option<Box<T>>{try_box_in(a,build())}
+pub fn try_box_init_in<T>(a:Allocator,build:impl Fn()->T)->core::Option<Box<T>>{try_box_in(a,build())}

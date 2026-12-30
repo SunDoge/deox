@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(dir="target") as root:
         for i in range(2000)
     ))
     for named in (False, True):
-        source.write_text(("import app.pages; " if named else pages.read_text())
+        source.write_text(("import app::pages; " if named else pages.read_text())
                           + "fn main()->i32 {42}")
         for args in [["check"], ["build", "--emit=llvm-ir"], ["build", "-O0"]]:
             for binary in (compilers[-1:] if named else compilers):

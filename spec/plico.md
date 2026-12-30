@@ -68,13 +68,13 @@ DEOX_PLICO_STATE='{"local_a":99}' \
 
 ## 控件和组件
 
-`Ui` 保存当前帧的输出缓冲区和身份作用域。用 `plico.column()`、`plico.text(...)`、`plico.button(...)` 等工厂函数创建布局和控件，链式调用只修改返回的值。`show` 将控件写入当前帧。样式可以封装为返回具体类型的普通 Deox 函数。
+`Ui` 保存当前帧的输出缓冲区和身份作用域。用 `plico::column()`、`plico::text(...)`、`plico::button(...)` 等工厂函数创建布局和控件，链式调用只修改返回的值。`show` 将控件写入当前帧。样式可以封装为返回具体类型的普通 Deox 函数。
 
 ```deox
 import plico;
 
-fn heading(title: &[u8]) -> plico.Text {
-    plico.text(title).font_size(15).weight(600)
+fn heading(title: &[u8]) -> plico::Text {
+    plico::text(title).font_size(15).weight(600)
 }
 
 struct Counter { action: u32, title: &[u8] }
@@ -82,52 +82,52 @@ impl Copy for Counter {}
 
 impl Counter {
     #[component]
-    fn show(self, ui: &mut plico.Ui) {
-        plico.card().padding(18).gap(12).show(ui) [self] |panel| {
+    fn show(self, ui: &mut plico::Ui) {
+        plico::card().padding(18).gap(12).show(ui) [self] |panel| {
             heading(self.title).show(panel)
-            plico.button(self.action, "+").primary().show(panel)
+            plico::button(self.action, "+").primary().show(panel)
         }
     }
 }
 
-fn page(ui: &mut plico.Ui) {
+fn page(ui: &mut plico::Ui) {
     Counter(11, "Local A").show(ui)
     Counter(21, "Local B").show(ui)
 }
 ```
 
-自定义组件给自己的类型实现 `show` 即可，无需在 `Ui` 上注册。也可以给首个参数为 `&mut plico.Ui` 的普通函数标注 `#[component]`，两种写法都能为内部控件建立独立的身份作用域。
+自定义组件给自己的类型实现 `show` 即可，无需在 `Ui` 上注册。也可以给首个参数为 `&mut plico::Ui` 的普通函数标注 `#[component]`，两种写法都能为内部控件建立独立的身份作用域。
 
 | 类型 | 创建方式 | 配置和显示 |
 | --- | --- | --- |
-| `plico.Layout` | `column()`、`row()`、`card()`、`grid(columns)` | `padding(n)` 和 `gap(n)` 以逻辑像素计，默认均为 0。网格支持 1 到 32 个等宽列。用 `.show(ui) [捕获列表] \|子上下文\| { ... }` 声明子节点。 |
-| `plico.Text` | `text(bytes)` | `font_size(n)` 接受非零 u8，默认 14。`weight(n)` 接受 100 到 900 的整百数，默认 400。用 `.show(ui)` 显示。 |
-| `plico.Button` | `button(action, label)` | 可选 `.primary()` 或 `.ghost()`。每个按钮需要全界面唯一的非零 u32 业务事件号。用 `.show(ui)` 显示。 |
+| `plico::Layout` | `column()`、`row()`、`card()`、`grid(columns)` | `padding(n)` 和 `gap(n)` 以逻辑像素计，默认均为 0。网格支持 1 到 32 个等宽列。用 `.show(ui) [捕获列表] \|子上下文\| { ... }` 声明子节点。 |
+| `plico::Text` | `text(bytes)` | `font_size(n)` 接受非零 u8，默认 14。`weight(n)` 接受 100 到 900 的整百数，默认 400。用 `.show(ui)` 显示。 |
+| `plico::Button` | `button(action, label)` | 可选 `.primary()` 或 `.ghost()`。每个按钮需要全界面唯一的非零 u32 业务事件号。用 `.show(ui)` 显示。 |
 
-在入口用 `let mut ui = plico.Ui.new(output, snapshot)` 建立上下文，借用该值时写 `.show(&mut ui)`。函数参数和布局闭包里的 `ui` 已经是 `&mut plico.Ui`，可反复传给 `.show(ui)`。最后 `ui.finish()` 返回写入字节数，容量不足或写入失败时返回 0。文字和按钮借用 UTF-8 字节切片，所属字符串须存活到 `show` 完成。
+在入口用 `let mut ui = plico::Ui::new(output, snapshot)` 建立上下文，借用该值时写 `.show(&mut ui)`。函数参数和布局闭包里的 `ui` 已经是 `&mut plico::Ui`，可反复传给 `.show(ui)`。最后 `ui.finish()` 返回写入字节数，容量不足或写入失败时返回 0。文字和按钮借用 UTF-8 字节切片，所属字符串须存活到 `show` 完成。
 
-旧版 `ui.text(...)`、`ui.button(...)`、`ui.row(...)` 等调用已移除。迁移时将控件名移到 `plico` 模块，将原来的接收者传给 `show`。如 `ui.primary(11, "+")` 改为 `plico.button(11, "+").primary().show(ui)`。迁移会改变静态调用点，旧的数值键不可复用。按字段注入的业务状态不受影响。
+旧版 `ui.text(...)`、`ui.button(...)`、`ui.row(...)` 等调用已移除。迁移时将控件名移到 `plico` 模块，将原来的接收者传给 `show`。如 `ui.primary(11, "+")` 改为 `plico::button(11, "+").primary().show(ui)`。迁移会改变静态调用点，旧的数值键不可复用。按字段注入的业务状态不受影响。
 
 ### 稳定标识
 
 `WidgetKey` 标识同一父节点下的控件，Plico 用它匹配已有的 `NodeId`。按钮的 `action` 单独交给业务代码，宿主在 `commit_declaration` 阶段投递。改文案、显示值、按钮样式和事件号都不会改变控件的键。
 
-[调用点标识](comptime.md) 取自 `show`。即使同一个工厂创建多个控件，分开的 `show` 调用也有独立的键。函数名、逻辑模块和对同一类型的 `show` 的调用序号参与计算，注释和行号不影响结果。`#[component]` 借助 `std.component.ComponentScope` 为各次静态调用建立独立作用域。改动父级、重命名定义、增删或重排同类调用时，标识可能变化。循环内的同一行代码共享一个调用点，用 `ui.keyed` 按业务主键建立作用域，不增加布局节点。
+[调用点标识](comptime.md) 取自 `show`。即使同一个工厂创建多个控件，分开的 `show` 调用也有独立的键。函数名、逻辑模块和对同一类型的 `show` 的调用序号参与计算，注释和行号不影响结果。`#[component]` 借助 `std::component::ComponentScope` 为各次静态调用建立独立作用域。改动父级、重命名定义、增删或重排同类调用时，标识可能变化。循环内的同一行代码共享一个调用点，用 `ui.keyed` 按业务主键建立作用域，不增加布局节点。
 
 ```deox
 struct RowId { project: u32, row: u32 }
-impl plico.WidgetKey for RowId {
+impl plico::WidgetKey for RowId {
     fn widget_key(&self) -> u64 { (u64(self.project) << 32u64) | u64(self.row) }
 }
 
-fn rows(ui: &mut plico.Ui) {
+fn rows(ui: &mut plico::Ui) {
     for row in [7u32, 9u32] {
-        ui.keyed(RowId(3, row)) [] |item| { plico.text("Item").show(item) }
+        ui.keyed(RowId(3, row)) [] |item| { plico::text("Item").show(item) }
     }
 }
 ```
 
-u8、u32、u64、usize、i32、i64 都可直接作为键。业务结构体实现 `plico.WidgetKey` 即可，`impl WidgetKey` 在编译期静态分发。重复的兄弟键会导致整帧被拒绝。
+u8、u32、u64、usize、i32、i64 都可直接作为键。业务结构体实现 `plico::WidgetKey` 即可，`impl WidgetKey` 在编译期静态分发。重复的兄弟键会导致整帧被拒绝。
 
 ## 编译和发布
 

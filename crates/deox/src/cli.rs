@@ -27,7 +27,7 @@ pub struct Check {
     /// Check every body in the active build profile
     #[usage(long)]
     pub all: bool,
-    /// Select build.debug or build.release (default debug)
+    /// Select build::debug or build::release (default debug)
     #[usage(long, choices("debug", "release"))]
     pub profile: Option<String>,
     /// Check against the selected target layout
@@ -142,7 +142,7 @@ pub struct Test {
     /// Print matching tests without compiling or running them
     #[usage(long)]
     pub list: bool,
-    /// Select build.debug or build.release
+    /// Select build::debug or build::release
     #[usage(long, choices("debug", "release"))]
     pub profile: Option<String>,
     /// Reuse native objects and link results across test runs

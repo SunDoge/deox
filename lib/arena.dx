@@ -1,16 +1,16 @@
-import std.core;
+import std::core;
 
-pub struct Node { pub value:i32, pub prev: core.Option<&Node> }
+pub struct Node { pub value:i32, pub prev: core::Option<&Node> }
 impl Copy for Node {}
 pub struct Arena { storage:[Node;8], used:usize }
 
 pub fn arena() -> Arena {
-    let z = Node(0, core.Option::None::<&Node>())
+    let z = Node(0, core::Option::<&Node>::None())
     Arena([z,z,z,z,z,z,z,z], usize(0))
 }
 
 impl Arena {
-    pub fn push(&mut self, value:i32, prev:core.Option<&Node>) -> &Node {
+    pub fn push(&mut self, value:i32, prev:core::Option<&Node>) -> &Node {
         let i = self.used
         assert(i < self.storage.len())
         self.storage[i] = Node(value,prev)

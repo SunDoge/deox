@@ -132,7 +132,7 @@ fn literal_edits_only_recompile_their_users() {
     let input = root.join("app.dx");
     let original = include_str!("../../../examples/gui.dx")
         .lines()
-        .filter(|line| !line.contains("assert(str.eq("))
+        .filter(|line| !line.contains("assert(str::eq("))
         .collect::<Vec<_>>()
         .join("\n");
     let run = |flags: &[&str], label: &str, source: String| {

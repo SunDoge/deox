@@ -14,7 +14,7 @@ from time import perf_counter_ns
 # Check the output outside the timed process so changing the label or the
 # calculation touches a single function without editing a second assertion.
 DEOX = "".join(line for line in Path("examples/gui.dx").read_text().splitlines(True)
-               if not line.strip().startswith("assert(str.eq("))
+               if not line.strip().startswith("assert(str::eq("))
 RUST = r'''
 use std::{fmt::Write, time::{Instant, Duration}, process::ExitCode};
 struct State { count:i64, progress:f32, color:u32, label:String }

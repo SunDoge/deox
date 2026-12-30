@@ -1,5 +1,5 @@
 // Private shared conversion routines. The caller supplies the scratch space.
-import std.math;
+import std::math;
 fn boolean(value:bool) -> &[u8] {
     if value { "true" } else { "false" }
 }
@@ -36,7 +36,7 @@ fn expand(digits:&mut [u8;768], m:u64, e:i32) -> i32 {
     while power!=0 {
         let mut factor=1u64
         if power>0 {
-            let step=math.min(30,power)
+            let step=math::min(30,power)
             factor=1u64 << u64(step)
             power-=step
         } else {
@@ -88,7 +88,7 @@ fn rounded(d:&mut [u8;768], n:i32, cut:i32) -> i32 {
         let mut i=k
         while d[i]==9 {d[i]=0;i+=1}
         d[i]+=1
-        return math.max(n,i32(i)+1)
+        return math::max(n,i32(i)+1)
     }
     n
 }
@@ -96,27 +96,27 @@ fn rounded(d:&mut [u8;768], n:i32, cut:i32) -> i32 {
 // A fixed precision is a number of fractional digits. The default uses
 // 7 (f32) or 15 (f64) significant digits and trims insignificant zeros.
 fn decimal(buf:&mut [u8;384], value:f64, places:i32, single:bool) -> &[u8] {
-    if math.is_nan(value) {return "NaN"}
-    let bits=math.to_bits(value)
+    if math::is_nan(value) {return "NaN"}
+    let bits=math::to_bits(value)
     let negative=bits>>63!=0
-    if !math.is_finite(value) {
+    if !math::is_finite(value) {
         if negative {return "-inf"}
         return "inf"
     }
     let exponent=i32((bits>>52) & 2047)
     let mut m=bits & 0x000f_ffff_ffff_ffff
-    let mut e=math.max(1,exponent)-1075
+    let mut e=math::max(1,exponent)-1075
     if exponent!=0 {m|=1u64<<52}
     if m==0 {e=0}
     while e<0 && (m&1)==0 {m>>=1;e+=1}
-    let scale=math.max(0,-e)
+    let scale=math::max(0,-e)
     let mut d=[0u8;768]
     let count=expand(&mut d,m,e)
     let precision=if single {7} else {15}
-    let mut cut=if places>=0 {scale-places} else {math.max(0,count-precision)}
+    let mut cut=if places>=0 {scale-places} else {math::max(0,count-precision)}
     let len=rounded(&mut d,count,cut)
     let point=len-scale
-    let mut first=math.max(0,point-1)
+    let mut first=math::max(0,point-1)
     let mut last= -places
     let mut dot= -1
     let scientific=places<0 && (point>precision || point<=-4)
@@ -127,7 +127,7 @@ fn decimal(buf:&mut [u8;384], value:f64, places:i32, single:bool) -> &[u8] {
             last=cut-scale
             dot=first-1
         } else {
-            last=math.min(0,cut-scale)
+            last=math::min(0,cut-scale)
         }
     }
     let mut pos=0usize
@@ -145,7 +145,7 @@ fn decimal(buf:&mut [u8;384], value:f64, places:i32, single:bool) -> &[u8] {
         buf[pos]=101
         pos+=1
         if first<0 {buf[pos]=45;pos+=1}
-        let exp=math.abs(first)
+        let exp=math::abs(first)
         if exp>=100 {buf[pos]=48+u8(exp/100);pos+=1}
         if exp>=10 {buf[pos]=48+u8(exp/10%10);pos+=1}
         buf[pos]=48+u8(exp%10)

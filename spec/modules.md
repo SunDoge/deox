@@ -10,11 +10,11 @@ pub fn render() -> i32 { 40 + offset() }
 
 ```deox
 // src/main.dx
-import app.pages.home as page
-import std.core
+import app::pages::home as page
+import std::core
 
 fn main() -> i32 {
-    core.unwrap_or(core.Option::Some(page.render()), 0)
+    core::unwrap_or(core::Option::Some(page::render()), 0)
 }
 ```
 
@@ -29,11 +29,11 @@ fn main() -> i32 {
 plico = { path = "../plico" }
 ```
 
-`import plico` 加载依赖源码根的 `lib.dx`，`import plico.ui` 加载 `ui.dx`。同一文件只加载一次。已加载模块形成有向无环图，环路报 E0505 并显示路径。页面间需要共享状态时，可以把状态类型提取到独立模块。详见[按需加载](demand.md)。
+`import plico` 加载依赖源码根的 `lib.dx`，`import plico::ui` 加载 `ui.dx`。同一文件只加载一次。已加载模块形成有向无环图，环路报 E0505 并显示路径。页面间需要共享状态时，可以把状态类型提取到独立模块。详见[按需加载](demand.md)。
 
 ## 用 Deox 开发标准库
 
-`lib/` 中的 `.dx` 文件就是标准模块。普通构建自动把它们打包为编译器内置快照。新增 `lib/layout.dx` 即可用 `import std.layout`，无需在 Rust 中注册模块名。包内的同名文件不会隐式覆盖标准库。
+`lib/` 中的 `.dx` 文件就是标准模块。普通构建自动把它们打包为编译器内置快照。新增 `lib/layout.dx` 即可用 `import std::layout`，无需在 Rust 中注册模块名。包内的同名文件不会隐式覆盖标准库。
 
 在开发时为 `build`、`check` 或 `test` 指定 `--std-dir lib`，可用已有编译器直接试验新 API、修改实现和运行单元测试。改动语言或编译器内建操作时仍需重新构建编译器。示例命令从仓库根目录执行。
 
@@ -47,7 +47,7 @@ pixi run target/debug/deox build examples/gui.dx --std-dir lib --cache-dir targe
 
 `std-check` 复用已有的 target/debug/deox，找不到时才构建，也可以通过 DEOX 选择另一份编译器。它运行库内单元测试和[跨模块测试](../tests/stdlib.dx)，检查打印、GUI 与异步示例，并执行单帧更新。平时修改库代码后只需重复运行这条命令。
 
-- 路径指向完整的、可信的标准库目录。解析 `std.name` 时只读取其中的 `name.dx`。文件缺失报 E0505，目录外的符号链接和标准库反向依赖应用报 E0508。不会自动混入其他版本的内置模块。
+- 路径指向完整的、可信的标准库目录。解析 `std::name` 时只读取其中的 `name.dx`。文件缺失报 E0505，目录外的符号链接和标准库反向依赖应用报 E0508。不会自动混入其他版本的内置模块。
 - 普通按需构建只加载实际使用的模块及其依赖。被加载文件的路径、内容、归属和导入关系参与缓存键。上层业务文件没改时，修改其标准库依赖也会重新检查和构建。
 - 编译器提供数值与内存原语、编译期求值、格式模板展开、协程状态机和 ABI。数学组合、数字与文本转换、日志策略、流缓冲、时钟和请求生命周期在 Deox 模块中实现。平台调用、LLVM 后端和对接 Rust Future 的适配器仍依赖宿主。当前工作流可以独立迭代标准库，编译器本身仍用 Rust 构建。
 
@@ -66,8 +66,8 @@ pixi run target/debug/deox build examples/gui.dx --std-dir lib --cache-dir targe
 
 ## 枚举和库
 
-- ENUM-01 enum Option<T> { None, Some(T) } 的变体带零或一个值。构造 Option::Some(x)，无从推断时写 Option::None::<i32>()。变体不允许普通字段访问。标记与各负载槽组成布局，仅活动变体拥有负载，未选中的负载不析构。
-- MATCH-01 match e { Some(x) => x, None => 0 } 按值求值一次，分支必须覆盖全部变体且不重复。只执行选中分支，正常分支同型，提前退出按 M2 清理。初版仅允许绑定 Copy 负载，非 Copy 负载允许 _ 忽略或 ref 借用。绑定限当前分支使用。
+- ENUM-01 enum Option<T> { None, Some(T) } 的变体带零或一个值。构造 Option::Some(x)，无从推断时写 Option::<i32>::None()。变体不允许普通字段访问。标记与各负载槽组成布局，仅活动变体拥有负载，未选中的负载不析构。
+- MATCH-01 match e { core::Option::Some(x) => x, core::Option::None => 0 } 按值求值一次，分支必须覆盖全部变体且不重复。只执行选中分支，正常分支同型，提前退出按 M2 清理。初版仅允许绑定 Copy 负载，非 Copy 负载允许 _ 忽略或 ref 借用。绑定限当前分支使用。
 - FFI-01 使用 extern fn 导入主机符号，#[export] fn 导出 C ABI 函数。共享记录使用 #[repr(C)]。详见 [Rust 双向调用与类型契约](ffi.md)。
 - LIB-01 库使用显式模块加载。固定容量存储不重新分配，超限 trap。Arena 节点只在存储存活且未移动时可引用。测试使用带跨节点引用的分词样例。
 

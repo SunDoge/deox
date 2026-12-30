@@ -2,20 +2,20 @@
 
 ## 配置和检查
 
-`build.debug` 和 `build.release` 是互斥的编译期布尔值。默认 `check` 和 `build -O0` 使用 debug，`-O2`、`-Os`、`-Oz` 使用 release。可通过 `--profile debug` 或 `--profile release` 独立选择配置。生成绑定和二进制时请使用同一配置。
+`build::debug` 和 `build::release` 是互斥的编译期布尔值。默认 `check` 和 `build -O0` 使用 debug，`-O2`、`-Os`、`-Oz` 使用 release。可通过 `--profile debug` 或 `--profile release` 独立选择配置。生成绑定和二进制时请使用同一配置。
 
 ```deox
-if comptime build.debug {
-    import app.inspector
+if comptime build::debug {
+    import app::inspector
 }
 
 fn main() -> i32 {
-    if comptime build.debug { inspector.inspect() }
+    if comptime build::debug { inspector::inspect() }
     42
 }
 ```
 
-顶层和函数体均可使用上面的条件，也接受 `comptime if build.debug`。预选只识别直接的配置条件。未选中的代码仍需能分词、花括号配对，不读取其中的模块，也不解析或检查相应函数体。普通的 `comptime if` 仍遵循原有泛型规则。配置参与缓存键。
+顶层和函数体均可使用上面的条件，也接受 `comptime if build::debug`。预选只识别直接的配置条件。未选中的代码仍需能分词、花括号配对，不读取其中的模块，也不解析或检查相应函数体。普通的 `comptime if` 仍遵循原有泛型规则。配置参与缓存键。
 
 ```sh
 pixi run target/debug/deox check examples/restart.dx --all
@@ -30,25 +30,25 @@ pixi run target/debug/deox build examples/restart.dx -O2 --profile debug --timin
 ## 显式引入模块
 
 ```deox
-import std.core
-import app.theme
+import std::core
+import app::theme
 
 fn main() -> i32 {
-    core.unwrap_or(core.Option::Some(42), 0)
+    core::unwrap_or(core::Option::Some(42), 0)
 }
 ```
 
-普通构建根据当前配置中的 `模块名.成员` 引用加载文件。上例跳过 theme，`check --all` 会读取它。未调用的函数体中出现的引用也可能触发加载。只在调试时使用的模块可以通过顶层配置条件排除。文件间的名字不会自动传递，见[模块与包](modules.md)。
+普通构建根据当前配置中的 `模块名::成员` 引用加载文件。上例跳过 theme，`check --all` 会读取它。未调用的函数体中出现的引用也可能触发加载。只在调试时使用的模块可以通过顶层配置条件排除。文件间的名字不会自动传递，见[模块与包](modules.md)。
 
 ## 开发状态快照
 
 ```deox
-import std.memory as mem
+import std::memory as mem
 
 #[persist]
 struct State {
     #[rename("count")] total: i32,
-    query: mem.String,
+    query: mem::String,
     #[transient] texture: u64,
 }
 ```

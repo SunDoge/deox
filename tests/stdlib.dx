@@ -1,42 +1,42 @@
 // End-to-end library tests that run with a previously built compiler.
-import std.core;
-import std.memory as mem;
-import std.str;
-import std.math;
-import std.fmt;
-import std.time;
+import std::core;
+import std::memory as mem;
+import std::str;
+import std::math;
+import std::fmt;
+import std::time;
 
 #[test]
 fn update_label() {
     let input="  width = 3.125e2 "
-    let .Some(field)=str.split_once(input,"=") else { assert(false); return }
-    assert(str.eq(str.trim(field.left),"width"))
-    let width=core.unwrap_or(str.parse_f32(str.trim(field.right)),0f32)
-    let frame=time.Duration.from_millis(125)
-    let t=math.clamp(frame.as_secs_f32()*4,0,1)
-    let px=math.lerp(0,width,t)
-    let mut text=fmt.format_in(mem.limited_allocator(256),"{{w: {:.2}}}",px)
-    fmt.write(&mut text,"  #{:X}",0xff80aaffu32)
-    assert(str.eq(str.view(&text),"{w: 156.25}  #FF80AAFF"))
+    let core::Option::Some(field)=str::split_once(input,"=") else { assert(false); return }
+    assert(str::eq(str::trim(field.left),"width"))
+    let width=core::unwrap_or(str::parse_f32(str::trim(field.right)),0f32)
+    let frame=time::Duration::from_millis(125)
+    let t=math::clamp(frame.as_secs_f32()*4,0,1)
+    let px=math::lerp(0,width,t)
+    let mut text=fmt::format_in(mem::limited_allocator(256),"{{w: {:.2}}}",px)
+    fmt::write(&mut text,"  #{:X}",0xff80aaffu32)
+    assert(str::eq(str::view(&text),"{w: 156.25}  #FF80AAFF"))
     text.clear()
-    fmt.write(&mut text,"{} / {} ms",42i64,frame.as_millis())
-    assert(str.eq(str.view(&text),"42 / 125 ms"))
+    fmt::write(&mut text,"{} / {} ms",42i64,frame.as_millis())
+    assert(str::eq(str::view(&text),"42 / 125 ms"))
 }
 
 #[test]
 fn precise_display() {
-    let text=fmt.format("{:.2} {:.2} {:.1} {:.0} {:.0}",1.125,1.375,-0.0f32,2.5,3.5)
-    assert(str.eq(str.view(&text),"1.12 1.38 -0.0 2 4"))
-    let special=fmt.format("{} {} {}",1.0/0,-1.0/0,0.0/0)
-    assert(str.eq(str.view(&special),"inf -inf NaN"))
+    let text=fmt::format("{:.2} {:.2} {:.1} {:.0} {:.0}",1.125,1.375,-0.0f32,2.5,3.5)
+    assert(str::eq(str::view(&text),"1.12 1.38 -0.0 2 4"))
+    let special=fmt::format("{} {} {}",1.0/0,-1.0/0,0.0/0)
+    assert(str::eq(str::view(&special),"inf -inf NaN"))
 }
 
 #[test]
 fn scalar_boundaries() {
-    let limits=fmt.format("{} {} {:x} {:b}",-9223372036854775808i64,
+    let limits=fmt::format("{} {} {:x} {:b}",-9223372036854775808i64,
                          18446744073709551615u64,~0u32,5u8)
-    assert(str.eq(str.view(&limits),"-9223372036854775808 18446744073709551615 ffffffff 101"))
-    let opacity=comptime(math.clamp(math.lerp(0f32,1,0.25),0,1))
+    assert(str::eq(str::view(&limits),"-9223372036854775808 18446744073709551615 ffffffff 101"))
+    let opacity=comptime(math::clamp(math::lerp(0f32,1,0.25),0,1))
     assert(opacity==0.25)
-    assert(math.to_bits(math.from_bits(0x8000_0000u32))==0x8000_0000)
+    assert(math::to_bits(math::from_bits(0x8000_0000u32))==0x8000_0000)
 }

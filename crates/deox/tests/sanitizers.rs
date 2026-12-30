@@ -44,7 +44,7 @@ fn run(dir: &Path, source: &str, level: &str, mode: &str) -> Output {
         .unwrap()
 }
 const CONFLICT: &str = "fn main()->i32{let mut x=1;let a=&mut x;let b=&mut x;*a=42;*b}";
-const FREE: &str = "import std.memory as mem; fn take(b:mem.Box<i32>)->(){} fn main()->i32{let b=mem.boxed(42);let r=(&b).get();take(b);*r}";
+const FREE: &str = "import std::memory as mem; fn take(b:mem::Box<i32>)->(){} fn main()->i32{let b=mem::boxed(42);let r=(&b).get();take(b);*r}";
 
 #[test]
 fn invalidation_and_address_reuse() {
@@ -64,19 +64,19 @@ fn invalidation_and_address_reuse() {
         ),
         (
             "R0303",
-            "import std.memory as mem; fn main()->i32{let mut v=mem.vec::<i32>();(&mut v).push(42);let r=(&v).get(usize(0));(&mut v).reserve(usize(100));*r}",
+            "import std::memory as mem; fn main()->i32{let mut v=mem::vec::<i32>();(&mut v).push(42);let r=(&v).get(usize(0));(&mut v).reserve(usize(100));*r}",
         ),
         (
             "R0304",
-            "import std.memory as mem; fn main()->i32{let mut v=mem.vec::<i32>();(&mut v).push(42);let p=(&v).get(usize(0));(&mut v).pop();(&mut v).push(1);*p}",
+            "import std::memory as mem; fn main()->i32{let mut v=mem::vec::<i32>();(&mut v).push(42);let p=(&v).get(usize(0));(&mut v).pop();(&mut v).push(1);*p}",
         ),
         (
             "R0304",
-            "import std.memory as mem; fn main()->i32{let mut t=mem.string(\"hi\");let b=(&t).as_bytes();(&mut t).clear();i32(b[0])}",
+            "import std::memory as mem; fn main()->i32{let mut t=mem::string(\"hi\");let b=(&t).as_bytes();(&mut t).clear();i32(b[0])}",
         ),
         (
             "R0304",
-            "import std.memory as mem;fn main()->i32{let mut v=mem.vec::<i32>();v.push(42);let p=v.get(0);v.replace(0,1);*p}",
+            "import std::memory as mem;fn main()->i32{let mut v=mem::vec::<i32>();v.push(42);let p=v.get(0);v.replace(0,1);*p}",
         ),
         ("R0306", FREE),
     ] {
@@ -131,7 +131,7 @@ fn valid_programs_preserve_results() {
         include_str!("../../../tests/memory/task.dx"),
         include_str!("../../../tests/memory/drop.dx"),
         include_str!("../../../tests/memory/box.dx"),
-        "import std.memory as mem;fn main()->i32{let mut v=mem.vec_in::<i32>(mem.limited_allocator(usize(8)));(&mut v).reserve(usize(2));(&mut v).push(42);let p=(&v).get(usize(0));(&mut v).reserve(usize(1));assert((&mut v).try_reserve(usize(100))==false);*p}",
+        "import std::memory as mem;fn main()->i32{let mut v=mem::vec_in::<i32>(mem::limited_allocator(usize(8)));(&mut v).reserve(usize(2));(&mut v).push(42);let p=(&v).get(usize(0));(&mut v).reserve(usize(1));assert((&mut v).try_reserve(usize(100))==false);*p}",
     ] {
         let out = run(&d.0, src, "-O2", "borrow");
         assert_eq!(

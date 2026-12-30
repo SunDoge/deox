@@ -15,6 +15,9 @@ pub struct Scope {
     pub standard: bool,
     scanned: bool,
     pub aliases: HashMap<String, usize>,
+    // A dotted access must not load an unused module, even when a local has
+    // the same name. Keep aliases for diagnostics on unresolved locals.
+    declared: HashSet<String>,
     names: HashMap<String, Symbol>,
 }
 struct Symbol {
@@ -60,7 +63,12 @@ pub fn scan(
                 }
                 path.push(at(i).to_owned());
                 i += 1;
-                if at(i) != "." {
+                if at(i) == "." {
+                    return Err(tokens[i]
+                        .span
+                        .error("E0506 use '::' between import path segments"));
+                }
+                if at(i) != "::" {
                     break;
                 }
             }
@@ -97,7 +105,9 @@ pub fn scan(
             continue;
         }
         if depth == 0 && matches!(t.text, "mod" | "dep" | "use") && ident(at(i + 1)) {
-            return Err(t.span.error("E0506 use import app.name or import std.name"));
+            return Err(t
+                .span
+                .error("E0506 use import app::name or import std::name"));
         }
         if depth == 0
             && matches!(t.text, "fn" | "struct" | "enum" | "type" | "trait")
@@ -134,7 +144,7 @@ pub fn scan(
                 },
             );
         }
-        if at(i + 1) == "." && (i == 0 || at(i - 1) != ".") {
+        if at(i + 1) == "::" && at(i + 2) != "<" && (i == 0 || !matches!(at(i - 1), "." | "::")) {
             used.insert(t.text);
         }
         match t.text {
@@ -178,6 +188,7 @@ pub fn scan(
         }
         import.used = used.contains(import.alias.as_str());
     }
+    scope.declared = aliases;
     Ok((scope, imports))
 }
 
@@ -185,6 +196,7 @@ pub fn scan(
 pub struct Visibility {
     pub public: HashSet<usize>,
     pub qualified: HashSet<usize>,
+    pub dotted_modules: HashSet<usize>,
 }
 pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<Visibility> {
     let mut visibility = Visibility::default();
@@ -216,19 +228,22 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
             continue;
         }
         let prev = if out > 0 { at(out - 1) } else { "" };
+        if !matches!(prev, "." | "::") && at(i + 1) == "." && scope.declared.contains(t.text) {
+            visibility.dotted_modules.insert(t.span.start);
+        }
         if !matches!(prev, "." | "::")
-            && at(i + 1) == "."
+            && at(i + 1) == "::"
             && let Some(&id) = scope.aliases.get(t.text)
         {
             let name = at(i + 2);
             let symbol = scopes[id].names.get(name).ok_or_else(|| {
                 t.span
-                    .error(format!("E0506 unknown member {}.{name}", t.text))
+                    .error(format!("E0506 unknown member {}::{name}", t.text))
             })?;
             if !symbol.public {
                 return Err(t
                     .span
-                    .error(format!("E0507 private member {}.{name}", t.text)));
+                    .error(format!("E0507 private member {}::{name}", t.text)));
             }
             visibility.qualified.insert(t.span.start);
             t.text = &symbol.internal;

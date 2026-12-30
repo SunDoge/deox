@@ -16,13 +16,13 @@ for tool in [["rustc", "-V"], ["clang", "--version"], ["ld", "-v"]]:
 
 
 def program(size):
-    lines = ["import app.depval;"]
+    lines = ["import app::depval;"]
     for i in range(1, size+1):
         left = f"fn_{2*i}(a)" if 2*i <= size else "a"
         right = f"fn_{2*i+1}(x)" if 2*i+1 <= size else "x"
         lines.extend([f"fn fn_{i}(x:i32)->i32 {{", f" let a=x*{i}+1",
                       f" let b={left}", f" b+{right}", "}"])
-    lines.append("fn main()->i32{fn_1(5)+depval.value()}" if size else "fn main()->i32{depval.value()}")
+    lines.append("fn main()->i32{fn_1(5)+depval::value()}" if size else "fn main()->i32{depval::value()}")
     return "\n".join(lines)
 
 

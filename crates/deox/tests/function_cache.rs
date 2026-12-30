@@ -178,7 +178,7 @@ fn testing_uses_its_own_snapshot_and_recompiles_the_changed_body() {
         fn value(x:i32)->i32{x+1}
         fn main()->i32{42}
         #[test] fn one(){let n=getpid();assert(value(n)>n)}
-        #[test] fn two(){assert(build.test)}
+        #[test] fn two(){assert(build::test)}
     "#;
     let run = || {
         success(

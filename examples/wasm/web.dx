@@ -1,4 +1,4 @@
-import std.memory as mem;
+import std::memory as mem;
 
 extern "C" fn report(bytes: &[u8]) -> usize;
 
@@ -11,7 +11,7 @@ extern "C" fn report(bytes: &[u8]) -> usize;
 }
 
 #[export] fn greet(name: &[u8]) -> usize {
-    let mut text = mem.string("Hello, ")
+    let mut text = mem::string("Hello, ")
     text.push_str(name)
     report(text.as_bytes())
 }

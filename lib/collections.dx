@@ -1,18 +1,18 @@
-import std.memory as mem
-import std.core
+import std::memory as mem
+import std::core
 
 // Two stacks. The end of left is the front, the end of right is the back.
-pub struct VecDeque<T:Move> { left:mem.Vec<T>, right:mem.Vec<T> }
+pub struct VecDeque<T:Move> { left:mem::Vec<T>, right:mem::Vec<T> }
 
-fn take_end<T:Move>(near:&mut mem.Vec<T>, far:&mut mem.Vec<T>)->core.Option<T> {
+fn take_end<T:Move>(near:&mut mem::Vec<T>, far:&mut mem::Vec<T>)->core::Option<T> {
     if !near.is_empty() { return near.pop() }
-    if far.is_empty() { return .None }
+    if far.is_empty() { return core::Option::None() }
     let half=far.len()/2
-    if half==0 || !near.try_reserve(half) { return .Some(far.remove(0)) }
+    if half==0 || !near.try_reserve(half) { return core::Option::Some(far.remove(0)) }
     far.reverse()
     let value=far.pop()
     for i in 0usize..half {
-        let .Some(item)=far.pop() else { break }
+        let core::Option::Some(item)=far.pop() else { break }
         near.push(item)
     }
     far.reverse()
@@ -21,19 +21,19 @@ fn take_end<T:Move>(near:&mut mem.Vec<T>, far:&mut mem.Vec<T>)->core.Option<T> {
 }
 
 impl<T:Move> VecDeque<T> {
-    pub fn new()->VecDeque<T> { VecDeque::<T>.new_in(mem.allocator()) }
-    pub fn new_in(a:mem.Allocator)->VecDeque<T> {
-        VecDeque(mem.vec_in::<T>(a),mem.vec_in::<T>(a))
+    pub fn new()->VecDeque<T> { VecDeque::<T>::new_in(mem::allocator()) }
+    pub fn new_in(a:mem::Allocator)->VecDeque<T> {
+        VecDeque(mem::vec_in::<T>(a),mem::vec_in::<T>(a))
     }
-    pub fn allocator(&self)->mem.Allocator { self.left.allocator() }
+    pub fn allocator(&self)->mem::Allocator { self.left.allocator() }
     pub fn len(&self)->usize { self.left.len()+self.right.len() }
     pub fn is_empty(&self)->bool { self.len()==0 }
     pub fn push_front(&mut self,x:T) { self.left.push(x) }
     pub fn push_back(&mut self,x:T) { self.right.push(x) }
     pub fn try_push_front(&mut self,x:T)->bool { self.left.try_push(x) }
     pub fn try_push_back(&mut self,x:T)->bool { self.right.try_push(x) }
-    pub fn pop_front(&mut self)->core.Option<T> { take_end(&mut self.left,&mut self.right) }
-    pub fn pop_back(&mut self)->core.Option<T> { take_end(&mut self.right,&mut self.left) }
+    pub fn pop_front(&mut self)->core::Option<T> { take_end(&mut self.left,&mut self.right) }
+    pub fn pop_back(&mut self)->core::Option<T> { take_end(&mut self.right,&mut self.left) }
     pub fn get(&self,i:usize)->&T {
         let n=self.left.len()
         if i<n { self.left.get(n-1-i) } else { self.right.get(i-n) }
@@ -68,14 +68,14 @@ impl Key for u64 {
     fn key_hash(&self)->usize { usize((*self ^ (*self >> 32u64)) & 0xffff_ffffu64) }
     fn key_eq(&self,other:&u64)->bool { *self==*other }
 }
-impl Key for mem.String {
+impl Key for mem::String {
     fn key_hash(&self)->usize {
         let bytes=self.as_bytes()
         let mut h=5381u64
         for i in 0usize..bytes.len() { h=(h*33u64+u64(bytes[i])) & 0xffff_ffffu64 }
         usize(h)
     }
-    fn key_eq(&self,other:&mem.String)->bool {
+    fn key_eq(&self,other:&mem::String)->bool {
         let a=self.as_bytes()
         let b=other.as_bytes()
         if a.len()!=b.len() { return false }
@@ -89,11 +89,11 @@ impl Key for mem.String {
 // Each aligned group packs eight bytes into a u64. 255 ends a probe, 128
 // marks a deleted slot. Occupied slots index dense arrays starting at one.
 pub struct HashMap<K:Move,V:Move> {
-    groups:mem.Vec<u64>,
+    groups:mem::Vec<u64>,
     used:usize,
-    slots:mem.Vec<usize>,
-    keys:mem.Vec<K>,
-    values:mem.Vec<V>,
+    slots:mem::Vec<usize>,
+    keys:mem::Vec<K>,
+    values:mem::Vec<V>,
 }
 
 // Test eight bytes for equality without cross-byte borrows.
@@ -118,11 +118,11 @@ fn mixed<K:Key>(key:&K)->u64 {
 }
 
 impl<K:Move+Key,V:Move> HashMap<K,V> {
-    pub fn new()->HashMap<K,V> { HashMap::<K,V>.new_in(mem.allocator()) }
-    pub fn new_in(a:mem.Allocator)->HashMap<K,V> {
-        HashMap(mem.vec_in::<u64>(a),0usize,mem.vec_in::<usize>(a),mem.vec_in::<K>(a),mem.vec_in::<V>(a))
+    pub fn new()->HashMap<K,V> { HashMap::<K,V>::new_in(mem::allocator()) }
+    pub fn new_in(a:mem::Allocator)->HashMap<K,V> {
+        HashMap(mem::vec_in::<u64>(a),0usize,mem::vec_in::<usize>(a),mem::vec_in::<K>(a),mem::vec_in::<V>(a))
     }
-    pub fn allocator(&self)->mem.Allocator { self.slots.allocator() }
+    pub fn allocator(&self)->mem::Allocator { self.slots.allocator() }
     pub fn len(&self)->usize { self.keys.len() }
     pub fn is_empty(&self)->bool { self.keys.is_empty() }
     pub fn keys(&self)->&[K] { self.keys.as_slice() }
@@ -169,15 +169,15 @@ impl<K:Move+Key,V:Move> HashMap<K,V> {
         self.slots[self.probe(key,mixed(key))]
     }
     pub fn contains_key(&self,key:&K)->bool { self.lookup(key)!=0 }
-    pub fn get(&self,key:&K)->core.Option<&V> {
+    pub fn get(&self,key:&K)->core::Option<&V> {
         let idx=self.lookup(key)
-        if idx==0 { return .None }
-        .Some(self.values.get(idx-1))
+        if idx==0 { return core::Option::None() }
+        core::Option::Some(self.values.get(idx-1))
     }
-    pub fn get_mut(&mut self,key:&K)->core.Option<&mut V> {
+    pub fn get_mut(&mut self,key:&K)->core::Option<&mut V> {
         let idx=self.lookup(key)
-        if idx==0 { return .None }
-        .Some(self.values.get_mut(idx-1))
+        if idx==0 { return core::Option::None() }
+        core::Option::Some(self.values.get_mut(idx-1))
     }
     pub fn try_reserve(&mut self,extra:usize)->bool {
         if extra==0 { return true }
@@ -205,13 +205,13 @@ impl<K:Move+Key,V:Move> HashMap<K,V> {
         true
     }
     pub fn reserve(&mut self,extra:usize) { assert(self.try_reserve(extra)) }
-    pub fn insert(&mut self,key:K,value:V)->core.Option<V> {
+    pub fn insert(&mut self,key:K,value:V)->core::Option<V> {
         let hash=mixed(&key)
         let mut pos=0usize
         if !self.is_empty() {
             pos=self.probe(&key,hash)
             let idx=self.slots[pos]
-            if idx!=0 { return .Some(self.values.replace(idx-1,value)) }
+            if idx!=0 { return core::Option::Some(self.values.replace(idx-1,value)) }
         }
         let n=self.slots.len()
         if self.is_empty() || self.used>=n-n/8 {
@@ -221,13 +221,13 @@ impl<K:Move+Key,V:Move> HashMap<K,V> {
         self.keys.push(key)
         self.values.push(value)
         self.place(pos,self.len(),hash)
-        .None
+        core::Option::None()
     }
-    pub fn remove(&mut self,key:&K)->core.Option<V> {
-        if self.is_empty() { return .None }
+    pub fn remove(&mut self,key:&K)->core::Option<V> {
+        if self.is_empty() { return core::Option::None() }
         let hole=self.probe(key,mixed(key))
         let idx=self.slots[hole]
-        if idx==0 { return .None }
+        if idx==0 { return core::Option::None() }
         // Redirect the last dense entry before removing the old key.
         if idx!=self.len() {
             let tail=self.keys.get(self.len()-1)
@@ -245,7 +245,7 @@ impl<K:Move+Key,V:Move> HashMap<K,V> {
             self.mark(hole,128)
         }
         self.slots[hole]=0
-        .Some(old)
+        core::Option::Some(old)
     }
     pub fn clear(&mut self) {
         self.used=0
@@ -258,38 +258,38 @@ impl<K:Move+Key,V:Move> HashMap<K,V> {
 
 pub struct HashSet<K:Move> { map:HashMap<K,bool> }
 impl<K:Move+Key> HashSet<K> {
-    pub fn new()->HashSet<K> { HashSet::<K>.new_in(mem.allocator()) }
-    pub fn new_in(a:mem.Allocator)->HashSet<K> { HashSet(HashMap::<K,bool>.new_in(a)) }
-    pub fn allocator(&self)->mem.Allocator { self.map.allocator() }
+    pub fn new()->HashSet<K> { HashSet::<K>::new_in(mem::allocator()) }
+    pub fn new_in(a:mem::Allocator)->HashSet<K> { HashSet(HashMap::<K,bool>::new_in(a)) }
+    pub fn allocator(&self)->mem::Allocator { self.map.allocator() }
     pub fn len(&self)->usize { self.map.len() }
     pub fn is_empty(&self)->bool { self.map.is_empty() }
     pub fn try_reserve(&mut self,extra:usize)->bool { self.map.try_reserve(extra) }
     pub fn reserve(&mut self,extra:usize) { self.map.reserve(extra) }
     pub fn keys(&self)->&[K] { self.map.keys() }
     pub fn insert(&mut self,key:K)->bool {
-        match self.map.insert(key,true) { None=>true,Some(_)=>false }
+        match self.map.insert(key,true) { core::Option::None=>true,core::Option::Some(_)=>false }
     }
     pub fn contains(&self,key:&K)->bool { self.map.contains_key(key) }
     pub fn remove(&mut self,key:&K)->bool {
-        match self.map.remove(key) { None=>false,Some(_)=>true }
+        match self.map.remove(key) { core::Option::None=>false,core::Option::Some(_)=>true }
     }
     pub fn clear(&mut self) { self.map.clear() }
 }
 
 #[test]
 fn replace_existing_key() {
-    let mut m=HashMap::<i32,i32>.new()
+    let mut m=HashMap::<i32,i32>::new()
     let k=7
     m.insert(k,10)
-    assert(core.unwrap_or(m.insert(k,42),0)==10)
+    assert(core::unwrap_or(m.insert(k,42),0)==10)
     assert(m.len()==1)
-    assert(core.unwrap_or(m.remove(&k),0)==42)
+    assert(core::unwrap_or(m.remove(&k),0)==42)
     assert(m.is_empty())
 }
 
 #[test]
 fn unique_members() {
-    let mut set=HashSet::<i32>.new()
+    let mut set=HashSet::<i32>::new()
     let key=42
     assert(set.insert(key))
     assert(!set.insert(key))
@@ -299,8 +299,8 @@ fn unique_members() {
 
 #[test]
 fn queue_order() {
-    let mut q=VecDeque::<i32>.new()
+    let mut q=VecDeque::<i32>::new()
     for i in 0..32 { q.push_back(i) }
-    for i in 0..32 { assert(core.unwrap_or(q.pop_front(),-1)==i) }
+    for i in 0..32 { assert(core::unwrap_or(q.pop_front(),-1)==i) }
     assert(q.is_empty())
 }

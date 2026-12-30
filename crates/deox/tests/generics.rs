@@ -196,49 +196,49 @@ fn try_blocks() {
     run(
         "try-nested",
         r#"
-import std.core;
-fn pass<T,E>(r:core.Result<T,E>)->core.Result<T,E>{try {r?}}
-fn inc(v:core.Option<i32>)->core.Option<i32>{
+import std::core;
+fn pass<T,E>(r:core::Result<T,E>)->core::Result<T,E>{try {r?}}
+fn inc(v:core::Option<i32>)->core::Option<i32>{
     let x=v?
-    core.Option::Some(x+1)
+    core::Option::Some(x+1)
 }
 fn main()->i32{
     let x=try {
-        let y=try { inc(core.Option::None::<i32>())? + 10 }
-        let a=core.unwrap_or(y,40)
-        pass(core.Result::Ok::<i32,i32>(a))?+2
+        let y=try { inc(core::Option::<i32>::None())? + 10 }
+        let a=core::unwrap_or(y,40)
+        pass(core::Result::<i32,i32>::Ok(a))?+2
     }
-    match x { Ok(n)=>n, Err(_)=>0 }
+    match x { core::Result::Ok(n)=>n, core::Result::Err(_)=>0 }
 }"#,
     );
     run(
         "try-inline",
         r#"
-import std.core;
+import std::core;
 #[trailing]
-fn apply(cb:impl Fn()->core.Result<i32,i32>)->core.Result<bool,i32>{
+fn apply(cb:impl Fn()->core::Result<i32,i32>)->core::Result<bool,i32>{
     let n=cb()?
-    core.Result::Ok::<bool,i32>(n==42)
+    core::Result::<bool,i32>::Ok(n==42)
 }
 fn main()->i32{
     let value=try {
-        let b=apply() [] || { try {core.Result::Err::<i32,i32>(42)?} }?
+        let b=apply() [] || { try {core::Result::<i32,i32>::Err(42)?} }?
         if b {1} else {0}
     }
-    match value {Err(e)=>e, Ok(_)=>0}
+    match value {core::Result::Err(e)=>e, core::Result::Ok(_)=>0}
 }"#,
     );
     run(
         "try-async",
         r#"
-import std.core;
+import std::core;
 async fn task()->i32{
     let answer=try {
-        let x=core.Option::Some(41)?
+        let x=core::Option::Some(41)?
         yield_now()
         x+1
     }
-    core.unwrap_or(answer,0)
+    core::unwrap_or(answer,0)
 }
 fn main()->i32{
     let mut t=task()
@@ -250,11 +250,11 @@ fn main()->i32{
     run(
         "try-hint",
         r#"
-import std.core;
+import std::core;
 fn main()->i32{
-    let ok=try::<core.Result<(),i32>> {}
-    let x=try::<core.Option<i32>> {42}
-    match ok {Ok=>core.unwrap_or(x,0), Err(_)=>0}
+    let ok=try::<core::Result<(),i32>> {}
+    let x=try::<core::Option<i32>> {42}
+    match ok {core::Result::Ok=>core::unwrap_or(x,0), core::Result::Err(_)=>0}
 }"#,
     );
 }
@@ -263,12 +263,12 @@ fn try_type_errors() {
     for body in [
         "let x=try {1}",
         "let x=try {1?}",
-        "let x=core.Option::Some(0)?",
-        "let x=try {core.Option::Some(1)?+core.Result::Ok::<i32,i32>(0)?}",
-        "let x=try {core.Result::Ok::<i32,bool>(1)?+core.Result::Ok::<i32,i32>(0)?}",
-        "let x=try::<core.Option<bool>> {42}",
+        "let x=core::Option::Some(0)?",
+        "let x=try {core::Option::Some(1)?+core::Result::<i32,i32>::Ok(0)?}",
+        "let x=try {core::Result::<i32,bool>::Ok(1)?+core::Result::<i32,i32>::Ok(0)?}",
+        "let x=try::<core::Option<bool>> {42}",
     ] {
-        let e = ir(&format!("import std.core;fn main()->i32{{{body};42}}")).unwrap_err();
+        let e = ir(&format!("import std::core;fn main()->i32{{{body};42}}")).unwrap_err();
         assert!(e.contains("E0901"), "{body}: {e}");
     }
 }
@@ -305,13 +305,13 @@ fn main()->i32{
 #[test]
 fn numeric_bounds_share_specialization_and_ctfe() {
     let source = r#"
-        import std.math;
+        import std::math;
         comptime fn twice<T:Number>(value:T)->T{value+value}
         comptime fn half<T:Float>(x:T)->T{x*0.5}
         fn literal<T:Number>()->T{256}
         fn main()->i32{
             assert(comptime(half(1f32))==0.5)
-            assert(comptime(math.clamp(42,0,12))==12)
+            assert(comptime(math::clamp(42,0,12))==12)
             i32(twice(21u32))
         }"#;
     let compile = |text: &str| {
@@ -322,7 +322,7 @@ fn numeric_bounds_share_specialization_and_ctfe() {
         ("twice(true)", "E0402"),
         ("half(1)", "E0402"),
         ("literal::<u8>()", "E0003"),
-        ("math.min(false,true)", "E0402"),
+        ("math::min(false,true)", "E0402"),
     ] {
         let s = source.replace("i32(twice(21u32))", &format!("let bad={body};42"));
         let err = compile(&s).unwrap_err();

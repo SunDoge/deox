@@ -87,21 +87,22 @@ fn modules_methods_and_closures_have_stable_distinct_sites() {
             fs::write(
                 root.join(format!("{name}.dx")),
                 r#"
-                import app.api;
-                pub fn draw(ui:&api.Ui) {
-                    api.group() [ui] || { ui.label(); }
-                    api.group() [ui] || { ui.label(); }
+                import app::api;
+                pub fn draw(ui:&api::Ui) {
+                    api::group() [ui] || { ui.label(); }
+                    api::group() [ui] || { ui.label(); }
                 }
             "#,
             )
             .unwrap();
         }
         let imports = if reverse {
-            "import app.b; import app.a; import app.api as gui; struct Extra {}"
+            "import app::b; import app::a; import app::api as gui; struct Extra {}"
         } else {
-            "import app.api as gui; import app.a; import app.b;"
+            "import app::api as gui; import app::a; import app::b;"
         };
-        let code = format!("{imports}\nfn main()->i32{{let u=gui.Ui();a.draw(&u);b.draw(&u);42}}");
+        let code =
+            format!("{imports}\nfn main()->i32{{let u=gui::Ui();a::draw(&u);b::draw(&u);42}}");
         let ir = Sources::configured(root.join("main.dx").to_str().unwrap(), &code, true, false)
             .unwrap()
             .llvm_ir(&mut Timer::new(false), false)
@@ -118,10 +119,10 @@ fn modules_methods_and_closures_have_stable_distinct_sites() {
 #[test]
 fn scoped_components_dispatch_by_trait_and_restore_after_early_exit() {
     let src = r#"
-        import std.component;
-        import std.core;
+        import std::component;
+        import std::core;
         struct Context { active:u64, entered:i32, restored:i32 }
-        impl component.ComponentScope for Context {
+        impl component::ComponentScope for Context {
             fn enter_component(&mut self, site:u64)->u64 {
                 let saved=self.active
                 self.active=site
@@ -136,20 +137,20 @@ fn scoped_components_dispatch_by_trait_and_restore_after_early_exit() {
         impl Context {
             fn enter_component(&mut self, site:u64)->u64 {assert(false); 0}
             #[component]
-            fn child(&mut self, quit:bool)->core.Option<u64> {
-                if quit { return .None }
-                let x=core.Option::Some(7)?
+            fn child(&mut self, quit:bool)->core::Option<u64> {
+                if quit { return core::Option::None() }
+                let x=core::Option::Some(7)?
                 assert(x==7 && self.active==caller_site())
-                .Some(self.active)
+                core::Option::Some(self.active)
             }
         }
         #[component]
-        fn propagate(ctx:&mut Context)->core.Option<u64> {
+        fn propagate(ctx:&mut Context)->core::Option<u64> {
             let value=ctx.child(true)?
-            .Some(value)
+            core::Option::Some(value)
         }
         #[component]
-        fn nested<T:component.ComponentScope>(ctx:&mut T)->u64 { caller_site() }
+        fn nested<T:component::ComponentScope>(ctx:&mut T)->u64 { caller_site() }
         struct Badge { value:i32 }
         impl Badge {
             #[component]
@@ -221,7 +222,7 @@ fn diagnoses_wrong_site_signatures_and_missing_protocols() {
         ("#[component] fn bad(x:i32, ctx:&mut i32){}", "E0605"),
         ("#[component] fn bad(x:&mut i32){}", "ComponentScope"),
         (
-            "import std.component; #[component] fn bad(x:&mut i32){}",
+            "import std::component; #[component] fn bad(x:&mut i32){}",
             "ComponentScope",
         ),
         (
@@ -261,7 +262,7 @@ fn diamond_imports_do_not_depend_on_the_first_path_to_a_package() {
         .unwrap();
         fs::write(
             root.join(name).join("lib.dx"),
-            "import ui; pub fn paint()->u64 {ui.label()}",
+            "import ui; pub fn paint()->u64 {ui::label()}",
         )
         .unwrap();
     }
@@ -272,7 +273,7 @@ fn diamond_imports_do_not_depend_on_the_first_path_to_a_package() {
     )
     .unwrap();
     let draw = |imports: &str| {
-        let code = format!("{imports} fn main()->i32{{ assert(a.paint()!=b.paint()); 0 }}");
+        let code = format!("{imports} fn main()->i32{{ assert(a::paint()!=b::paint()); 0 }}");
         let output = compile(
             &code,
             root.join("main.dx").to_str().unwrap(),
@@ -305,15 +306,15 @@ fn trait_methods_named_alike_do_not_share_a_site() {
         .unwrap();
     }
     let code = r#"
-        import app.a;
-        import app.b;
+        import app::a;
+        import app::b;
         struct Item {}
         #[caller_site] fn key()->u64 {caller_site()}
-        impl a.Render for Item {fn show(&self)->u64 {key()}}
-        impl b.Render for Item {fn show(&self)->u64 {key()}}
+        impl a::Render for Item {fn show(&self)->u64 {key()}}
+        impl b::Render for Item {fn show(&self)->u64 {key()}}
         fn main()->i32 {
             let item=Item()
-            assert(a.Render::show(&item)!=b.Render::show(&item))
+            assert(a::Render::show(&item)!=b::Render::show(&item))
             0
         }
     "#;

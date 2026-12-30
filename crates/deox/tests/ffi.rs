@@ -158,7 +158,7 @@ fn local_future_roundtrip_and_wake_policy() {
     fs::write(
         root.join("app.dx"),
         r#"
-        import std.task;
+        import std::task;
         extern "C" fn pending()->u64;
         #[export] async fn flag(b:bool, n:u8)->bool { b && n==255 }
         #[export] async fn nested(x:f32)->f64 {
@@ -169,13 +169,13 @@ fn local_future_roundtrip_and_wake_policy() {
         }
         #[export] async fn finish() {yield_now()}
         #[export] async fn listen()->i64 {
-            let req=task.from_host(pending())
-            await(task.join(req))
+            let req=task::from_host(pending())
+            await(task::join(req))
         }
         #[export] async fn queued()->i64 {
-            let req=task.from_host(pending())
+            let req=task::from_host(pending())
             yield_now()
-            await(task.join(req))
+            await(task::join(req))
         }
     "#,
     )

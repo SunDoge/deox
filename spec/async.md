@@ -24,12 +24,12 @@ async fn update(ms: u64, count: i64) -> i64 {
 ## Deox 等待 Rust
 
 ```deox
-import std.task;
+import std::task;
 extern "C" fn timer_after(ms: u64) -> u64;
 
 async fn wait_input(ms: u64) -> i64 {
-    let request = task.from_host(timer_after(ms))
-    await(task.join(request))
+    let request = task::from_host(timer_after(ms))
+    await(task::join(request))
 }
 ```
 
@@ -43,7 +43,7 @@ extern "C" fn timer_after(ms: u64) -> u64 {
 }
 ```
 
-`register` 接收实现 `Future<Output = i64> + 'static` 的本地任务，返回唯一 u64 句柄。宿主保留固定地址的 Future。把句柄立即且仅一次交给同线程的 `task.from_host`，避免遗失、伪造或复用。复杂结果可用宿主管理的数据句柄表示。跨 C 边界的回调和析构不得 panic。
+`register` 接收实现 `Future<Output = i64> + 'static` 的本地任务，返回唯一 u64 句柄。宿主保留固定地址的 Future。把句柄立即且仅一次交给同线程的 `task::from_host`，避免遗失、伪造或复用。复杂结果可用宿主管理的数据句柄表示。跨 C 边界的回调和析构不得 panic。
 
 [task.dx](../lib/task.dx) 的 Request 拥有句柄，join 在当前执行器上下文中轮询，未就绪就等待唤醒，再次轮询时使用最新的 Waker。就绪和中途取消都会移除登记并丢弃 Rust Future。无效句柄或缺失轮询上下文会触发断言。示例中的 Rust 定时器完成后返回 2，加上 Deox 保存的 40 得到 42。第二个长定时器在挂起后被取消，宿主检查执行次数和析构次数。
 

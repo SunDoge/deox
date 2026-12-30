@@ -1,5 +1,5 @@
 import plico;
-import std.fmt;
+import std::fmt;
 
 #[repr(C)]
 #[persist]
@@ -31,26 +31,26 @@ fn counter(action_base: u32, title: &[u8], value: i32) -> Counter {
 impl Counter {
     // Each show call has its own scope, independent of the business action range.
     #[component]
-    fn show(self, ui: &mut plico.Ui) {
-        plico.card().padding(18).gap(12).show(ui) [self] |panel| {
-            plico.text(self.title).font_size(15).weight(600).show(panel)
-            let label = fmt.format("{}", self.value)
-            plico.text(label.as_bytes()).font_size(36).weight(600).show(panel)
+    fn show(self, ui: &mut plico::Ui) {
+        plico::card().padding(18).gap(12).show(ui) [self] |panel| {
+            plico::text(self.title).font_size(15).weight(600).show(panel)
+            let label = fmt::format("{}", self.value)
+            plico::text(label.as_bytes()).font_size(36).weight(600).show(panel)
             let action_base = self.action_base
-            plico.row().gap(8).show(panel) [action_base] |buttons| {
-                plico.button(action_base, "−").ghost().show(buttons)
-                plico.button(action_base + 1, "+").primary().show(buttons)
-                plico.button(action_base + 2, "Reset").show(buttons)
+            plico::row().gap(8).show(panel) [action_base] |buttons| {
+                plico::button(action_base, "−").ghost().show(buttons)
+                plico::button(action_base + 1, "+").primary().show(buttons)
+                plico::button(action_base + 2, "Reset").show(buttons)
             }
         }
     }
 }
 
 fn view(state: &State, output: &mut [u8], snapshot: &[u8]) -> usize {
-    let mut ui = plico.Ui.new(output, snapshot)
-    plico.column().padding(24).gap(16).show(&mut ui) [state] |page| {
-        plico.text("Counters").font_size(26).weight(700).show(page)
-        plico.grid(2).gap(16).show(page) [state] |cells| {
+    let mut ui = plico::Ui::new(output, snapshot)
+    plico::column().padding(24).gap(16).show(&mut ui) [state] |page| {
+        plico::text("Counters").font_size(26).weight(700).show(page)
+        plico::grid(2).gap(16).show(page) [state] |cells| {
             counter(10, "Local A", state.local_a).show(cells)
             counter(20, "Local B", state.local_b).show(cells)
             counter(30, "Shared A", state.shared).show(cells)
@@ -60,7 +60,7 @@ fn view(state: &State, output: &mut [u8], snapshot: &[u8]) -> usize {
     ui.finish()
 }
 
-if comptime build.debug {
+if comptime build::debug {
     #[export]
     fn deox_ui(action: u32, previous: &[u8], out: &mut [u8]) -> usize {
         let mut state = initial()

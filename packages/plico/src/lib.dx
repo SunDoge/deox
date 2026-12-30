@@ -1,4 +1,4 @@
-import std.component;
+import std::component;
 
 // Immediate declarations. The host retains only the resulting values, never
 // Deox references or callbacks. Tags are shared with crates/deox-plico/src/frame.rs.
@@ -35,7 +35,7 @@ comptime fn widget_site(module: u64, caller: u64, callee: u64, ordinal: u32) -> 
     (module + caller * 0x9e37_79b1_85eb_ca87u64) ^ (callee + u64(ordinal) * 0xc2b2_ae3d_27d4_eb4fu64)
 }
 
-impl component.ComponentScope for Ui {
+impl component::ComponentScope for Ui {
     fn enter_component(&mut self, site: u64) -> u64 {
         let previous = self.scope
         self.scope = combine(previous, site)
@@ -78,8 +78,8 @@ impl Ui {
     #[trailing]
     pub fn keyed(&mut self, key: impl WidgetKey, body: impl Fn(&mut Ui)) {
         let site = combine(caller_site(), WidgetKey::widget_key(&key))
-        let mut scope = component.enter(self, site)
-        body(component.context(&mut scope))
+        let mut scope = component::enter(self, site)
+        body(component::context(&mut scope))
     }
 
     fn header(&mut self, kind: u8, site: u64) {
@@ -170,7 +170,7 @@ impl Button {
 #[test]
 fn exact_fit_and_utf8() {
     let mut bytes = [0u8; 18]
-    let mut ui = Ui.new(&mut bytes[0..18], "a")
+    let mut ui = Ui::new(&mut bytes[0..18], "a")
     text("é").show(&mut ui)
     assert(ui.finish() == 18)
     assert(bytes[0] == 1 && bytes[2] == 97 && bytes[3] == 5)
@@ -180,7 +180,7 @@ fn exact_fit_and_utf8() {
 #[test]
 fn short_buffer_rejects_the_whole_reply() {
     let mut bytes = [42u8; 16]
-    let mut ui = Ui.new(&mut bytes[0..8], "")
+    let mut ui = Ui::new(&mut bytes[0..8], "")
     button(7, "Click").show(&mut ui)
     assert(ui.finish() == 0 && bytes[8] == 42)
 }
@@ -188,14 +188,14 @@ fn short_buffer_rejects_the_whole_reply() {
 #[test]
 fn nested_layout_and_action_bytes() {
     let mut bytes = [0u8; 32]
-    let mut ui = Ui.new(&mut bytes[0..32], "")
+    let mut ui = Ui::new(&mut bytes[0..32], "")
     row().gap(8).show(&mut ui) [] |buttons| { button(0x01020304u32, "+").primary().show(buttons) }
     assert(ui.finish() == 31)
     assert(bytes[2] == 2 && bytes[12] == 8 && bytes[13] == 6 && bytes[22] == 1)
     assert(bytes[23] == 4 && bytes[26] == 1 && bytes[29] == 43 && bytes[30] == 0)
 }
 
-if comptime build.test {
+if comptime build::test {
     struct RowId { project: u32, row: u32 }
     impl WidgetKey for RowId {
         fn widget_key(&self) -> u64 {
@@ -224,7 +224,7 @@ if comptime build.test {
 #[test]
 fn builders_emit_only_at_show_and_preserve_their_defaults() {
     let mut bytes = [0u8; 32]
-    let mut ui = Ui.new(&mut bytes[0..32], "")
+    let mut ui = Ui::new(&mut bytes[0..32], "")
     let title = heading("A")
     let small = title.font_size(12).weight(400)
     assert(ui.finish() == 2)
@@ -240,7 +240,7 @@ fn builders_emit_only_at_show_and_preserve_their_defaults() {
 #[test]
 fn grid_and_button_variants_keep_the_wire_format() {
     let mut bytes = [0u8; 49]
-    let mut ui = Ui.new(&mut bytes[0..49], "")
+    let mut ui = Ui::new(&mut bytes[0..49], "")
     let layout = grid(2).padding(24).gap(16)
     layout.show(&mut ui) [] |panel| {
         button(7, "a").ghost().show(panel)
@@ -257,7 +257,7 @@ fn changing_button_style_keeps_the_show_site() {
     let mut first = 0u64
     for active in [false, true] {
         let mut bytes = [0u8; 20]
-        let mut ui = Ui.new(&mut bytes[0..20], "")
+        let mut ui = Ui::new(&mut bytes[0..20], "")
         let control = if active { button(2, "b").primary() } else { button(1, "a").ghost() }
         control.show(&mut ui)
         assert(ui.finish() == 19)
@@ -269,7 +269,7 @@ fn changing_button_style_keeps_the_show_site() {
 #[test]
 fn scoped_keys_keep_all_bits_and_ignore_action_and_position() {
     let mut bytes = [0u8; 128]
-    let mut ui = Ui.new(&mut bytes[0..128], "")
+    let mut ui = Ui::new(&mut bytes[0..128], "")
     let mut action = 0u32
     for project in [0u32, 1u32, 0u32] {
         action += 1
@@ -286,7 +286,7 @@ fn scoped_keys_keep_all_bits_and_ignore_action_and_position() {
 #[test]
 fn integer_widget_keys() {
     let mut bytes = [0u8; 128]
-    let mut ui = Ui.new(&mut bytes[0..128], "")
+    let mut ui = Ui::new(&mut bytes[0..128], "")
     ui.keyed(9u32) [] |item| { text("x").show(item) }
     ui.keyed(9u64) [] |item| { text("x").show(item) }
     ui.keyed(-1) [] |item| { text("x").show(item) }

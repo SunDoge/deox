@@ -1,7 +1,7 @@
-// Decimal input for std.str. No host locale, libc, heap or f64 intermediary
+// Decimal input for std::str. No host locale, libc, heap or f64 intermediary
 // when targeting f32. Round the exact ratio directly at the destination width.
-import std.math;
-import std.core;
+import std::math;
+import std::core;
 
 // Every midpoint between adjacent binary64 values has a terminating decimal
 // expansion of at most 768 significant digits. Retaining 800 and a sticky bit
@@ -34,7 +34,7 @@ fn shift(a:&mut Words, len:usize, bits:i32) -> usize {
     let mut n=len
     let mut k=bits
     while k>0 {
-        let step=math.min(k,31)
+        let step=math::min(k,31)
         n=mul_add(&mut *a,n,1u64<<u64(step),0)
         k-=step
     }
@@ -68,7 +68,7 @@ fn subtract(a:&mut Words,n:usize,b:&Words,m:usize) -> usize {
     while size>1 && a[size-1]==0 {size-=1}
     size
 }
-fn ratio(num:&mut Words, size:usize, power:i32, single:bool, sticky:bool) -> core.Option<u64> {
+fn ratio(num:&mut Words, size:usize, power:i32, single:bool, sticky:bool) -> core::Option<u64> {
     let fraction=if single {23} else {52}
     let bias=if single {127} else {1023}
     let mut den=[0u32;96]
@@ -85,9 +85,9 @@ fn ratio(num:&mut Words, size:usize, power:i32, single:bool, sticky:bool) -> cor
         exponent-=1
     }
     // The ratio is now in [1,2). Subnormals retain fewer significand bits.
-    if exponent>bias {return .None}
-    let keep=fraction+1-math.max(0,1-bias-exponent)
-    if keep<0 {return .Some(0)}
+    if exponent>bias {return core::Option::None()}
+    let keep=fraction+1-math::max(0,1-bias-exponent)
+    if keep<0 {return core::Option::Some(0)}
     let mut bits=0u64
     for i in 0..keep {
         bits<<=1
@@ -100,27 +100,27 @@ fn ratio(num:&mut Words, size:usize, power:i32, single:bool, sticky:bool) -> cor
     let cmp=compare(&*num,n,&den,m)
     if cmp>0 || (cmp==0 && (sticky || (bits&1)!=0)) {bits+=1}
     // Including the implicit bit in the addition propagates rounding carry.
-    bits+=u64(math.max(0,exponent+bias-1))<<u64(fraction)
-    if (bits>>u64(fraction))>u64(2*bias) {return .None}
-    .Some(bits)
+    bits+=u64(math::max(0,exponent+bias-1))<<u64(fraction)
+    if (bits>>u64(fraction))>u64(2*bias) {return core::Option::None()}
+    core::Option::Some(bits)
 }
 
 // Exact integer and power-of-ten operands require just one rounded operation.
 fn small(value:u64, power:i32, single:bool) -> u64 {
     let mut scale=1.0
-    for i in 0..math.abs(power) { scale*=10 }
+    for i in 0..math::abs(power) { scale*=10 }
     if single {
         let x=f32(value)
         let k=f32(scale)
         let f=if power<0 {x/k} else {x*k}
-        return u64(math.to_bits(f))
+        return u64(math::to_bits(f))
     }
     let x=f64(value)
     let f=if power<0 {x/scale} else {x*scale}
-    math.to_bits(f)
+    math::to_bits(f)
 }
-pub fn bits(text:&[u8],single:bool) -> core.Option<u64> {
-    if text.len()==0 {return .None}
+pub fn bits(text:&[u8],single:bool) -> core::Option<u64> {
+    if text.len()==0 {return core::Option::None()}
     let negative=text[0]==45
     let sign=if negative {if single {1u64<<31} else {1u64<<63}} else {0u64}
     let mut i=if negative || text[0]==43 {1usize} else {0usize}
@@ -136,7 +136,7 @@ pub fn bits(text:&[u8],single:bool) -> core.Option<u64> {
         if b==101 || b==69 {break}
         i+=1
         if b==46 && !dot {dot=true;continue}
-        if b<48 || b>57 {return .None}
+        if b<48 || b>57 {return core::Option::None()}
         seen=true
         if b==48 && kept==0 {
             if dot {point-=1}
@@ -150,28 +150,28 @@ pub fn bits(text:&[u8],single:bool) -> core.Option<u64> {
             if b!=48 {sticky=true}
         }
     }
-    if !seen {return .None}
+    if !seen {return core::Option::None()}
     if i<text.len() {
         i+=1
         let neg=i<text.len() && text[i]==45
         if neg || (i<text.len() && text[i]==43) {i+=1}
-        if i==text.len() {return .None}
+        if i==text.len() {return core::Option::None()}
         let mut exp=0i64
         while i<text.len() {
             let b=text[i]
-            if b<48 || b>57 {return .None}
+            if b<48 || b>57 {return core::Option::None()}
             if exp<100000000000000000 {exp=exp*10+i64(b-48)}
             i+=1
         }
         point+=if neg {-exp} else {exp}
     }
-    if kept==0 || point< -323 {return .Some(sign)}
-    if point>309 {return .None}
+    if kept==0 || point< -323 {return core::Option::Some(sign)}
+    if point>309 {return core::Option::None()}
     let power=i32(point)-kept
-    if (single && kept<=7 && math.abs(power)<=10) || (!single && kept<=15 && math.abs(power)<=22) {
+    if (single && kept<=7 && math::abs(power)<=10) || (!single && kept<=15 && math::abs(power)<=22) {
         let value=u64(num[0]) | (u64(num[1])<<32)
-        return .Some(sign | small(value,power,single))
+        return core::Option::Some(sign | small(value,power,single))
     }
-    let .Some(v)=ratio(&mut num,n,power,single,sticky) else {return .None}
-    .Some(sign | v)
+    let core::Option::Some(v)=ratio(&mut num,n,power,single,sticky) else {return core::Option::None()}
+    core::Option::Some(sign | v)
 }

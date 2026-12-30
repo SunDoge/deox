@@ -46,7 +46,7 @@ pub fn select(
         );
         let start = if conditional { i + 2 } else { i };
         if text(start) == "build"
-            && text(start + 1) == "."
+            && text(start + 1) == "::"
             && matches!(text(start + 2), "debug" | "release" | "test")
         {
             let yes = match text(start + 2) {

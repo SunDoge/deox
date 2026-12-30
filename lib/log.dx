@@ -1,16 +1,16 @@
-import std.io;
+import std::io;
 
-comptime if build.debug {
+comptime if build::debug {
     #[format]
-    pub fn debug(text:&[u8]) { io.eprintln("[DEBUG] {}", text) }
+    pub fn debug(text:&[u8]) { io::eprintln("[DEBUG] {}", text) }
 } else {
     #[format]
     pub fn debug(text:&[u8]) {}
 }
 
 #[format]
-pub fn info(text:&[u8]) { io.eprintln("[INFO] {}", text) }
+pub fn info(text:&[u8]) { io::eprintln("[INFO] {}", text) }
 #[format]
-pub fn warn(text:&[u8]) { io.eprintln("[WARN] {}", text) }
+pub fn warn(text:&[u8]) { io::eprintln("[WARN] {}", text) }
 #[format]
-pub fn error(text:&[u8]) { io.eprintln("[ERROR] {}", text) }
+pub fn error(text:&[u8]) { io::eprintln("[ERROR] {}", text) }

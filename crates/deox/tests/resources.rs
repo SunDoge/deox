@@ -280,13 +280,13 @@ fn main()->i32 {let r=R(1);twice() [move r] || {take(r)};42}"#
 #[test]
 fn try_cleanup() {
     let src = format!(
-        "import std.core;{PRE}{}",
+        "import std::core;{PRE}{}",
         r#"
-fn attempt(fail:bool)->core.Result<R,R>{
-    if fail {return core.Result::Err::<R,R>(R(5))}
-    core.Result::Ok::<R,R>(R(3))
+fn attempt(fail:bool)->core::Result<R,R>{
+    if fail {return core::Result::<R,R>::Err(R(5))}
+    core::Result::<R,R>::Ok(R(3))
 }
-fn work(fail:bool)->core.Result<i32,R>{
+fn work(fail:bool)->core::Result<i32,R>{
     let outer=R(1)
     let r=try {
         let inner=R(2)
@@ -300,7 +300,7 @@ fn work(fail:bool)->core.Result<i32,R>{
 fn main()->i32{
     let a=work(true)
     let b=work(false)
-    match a {Err(ref x)=>x.id+37,Ok(_)=>0}
+    match a {core::Result::Err(ref x)=>x.id+37,core::Result::Ok(_)=>0}
 }"#
     );
     run("try-drop", &src, &[2, 7, 1, 8, 3, 2, 7, 1, 5]);
@@ -309,11 +309,11 @@ fn main()->i32{
 #[test]
 fn try_short_circuit_and_loop_edges() {
     let src = r#"
-import std.core;
-fn step(n:i32)->core.Option<i32>{
+import std::core;
+fn step(n:i32)->core::Option<i32>{
     trace(n)
-    if n==2 {return core.Option::None::<i32>()}
-    core.Option::Some(n)
+    if n==2 {return core::Option::<i32>::None()}
+    core::Option::Some(n)
 }
 fn main()->i32 {
     let mut i=0
@@ -328,7 +328,7 @@ fn main()->i32 {
         0
     }
     trace(3)
-    core.unwrap_or(output,42)
+    core::unwrap_or(output,42)
 }"#;
     run("try-loop", src, &[1, 2, 3]);
 }
@@ -373,27 +373,27 @@ fn allocation_and_placement() {
 #[test]
 fn storage_rejections() {
     for (body, code) in [
-        ("let v=mem.vec::<Fixed>()", "E0402"),
-        ("let x=Fixed(1);let p=mem.boxed(x)", "E0702"),
-        ("let x=mem.boxed(42);let y=x;let p=(&x).get()", "E0201"),
-        ("let x=mem.string(\"hi\");let y=x;let n=x.len()", "E0201"),
-        ("let p=mem.Box::<i32>(&mut x)", "E1001"),
-        ("let v=mem.Vec::<i32>()", "E1001"),
-        ("let x=mem.box_in(42)", "E1001"),
-        ("let x=mem.vec_in::<i32>(42)", "E0103"),
+        ("let v=mem::vec::<Fixed>()", "E0402"),
+        ("let x=Fixed(1);let p=mem::boxed(x)", "E0702"),
+        ("let x=mem::boxed(42);let y=x;let p=(&x).get()", "E0201"),
+        ("let x=mem::string(\"hi\");let y=x;let n=x.len()", "E0201"),
+        ("let p=mem::Box::<i32>(&mut x)", "E1001"),
+        ("let v=mem::Vec::<i32>()", "E1001"),
+        ("let x=mem::box_in(42)", "E1001"),
+        ("let x=mem::vec_in::<i32>(42)", "E0103"),
         (
-            "let mut s=mem.string(\"hello\");let v=mem_view_mut(&mut s)",
+            "let mut s=mem::string(\"hello\");let v=mem_view_mut(&mut s)",
             "E1001",
         ),
         ("let bytes=\"hi\";bytes[0]=u8(1)", "E0301"),
     ] {
         let src = format!(
-            "import std.memory as mem;#[immovable] struct Fixed{{x:i32}}fn main()->i32{{{body};42}}"
+            "import std::memory as mem;#[immovable] struct Fixed{{x:i32}}fn main()->i32{{{body};42}}"
         );
         let err = ir(&src).unwrap_err();
         assert!(err.contains(code), "{body}: {err}");
     }
-    let stale = "import std.memory as mem;fn main()->i32{let mut v=mem.vec::<i32>();(&mut v).push(1);let view=(&v).as_slice();(&mut v).push(2);view[0]}";
+    let stale = "import std::memory as mem;fn main()->i32{let mut v=mem::vec::<i32>();(&mut v).push(1);let view=(&v).as_slice();(&mut v).push(2);view[0]}";
     let warnings =
         deox_compiler::check_source(stale, "test.dx", &mut Timer::new(false), false).unwrap();
     assert!(warnings.contains("W0303"), "{warnings}");

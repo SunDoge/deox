@@ -4,5 +4,5 @@ pub enum Result<T,E> { Ok(T), Err(E) }
 impl<T: Copy,E: Copy> Copy for Result<T,E> {}
 
 pub fn unwrap_or<T: Copy>(value: Option<T>, fallback: T) -> T {
-    match value { Some(x) => x, None => fallback }
+    match value { Option::Some(x) => x, Option::None => fallback }
 }

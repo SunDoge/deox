@@ -25,9 +25,9 @@ def timed(command, status):
 
 with TemporaryDirectory(dir="target") as tmp:
     source = Path(tmp) / "loop.dx"
-    source.write_text("""import std.memory as mem;
+    source.write_text("""import std::memory as mem;
 fn main()->i32{
-    let mut v=mem.vec::<i32>()
+    let mut v=mem::vec::<i32>()
     let mut i=0
     while i<100000 {
         (&mut v).push(i)

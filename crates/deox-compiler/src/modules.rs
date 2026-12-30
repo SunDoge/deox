@@ -289,7 +289,7 @@ impl Sources {
     }
     fn standard(&mut self, name: &str) -> Result<usize, String> {
         let Some(root) = &self.std_dir else {
-            let key = format!("std.{name}");
+            let key = format!("std::{name}");
             let src = bundled(name).ok_or_else(|| format!("E0505 unknown module {key}"))?;
             return self.add(Path::new(&key), src, usize::MAX, Some(name));
         };
@@ -319,7 +319,7 @@ impl Sources {
         let (name, tail) = parts.split_first().unwrap();
         if name == "std" {
             let [module] = tail else {
-                return Err(format!("E0505 unknown module {}", parts.join(".")));
+                return Err(format!("E0505 unknown module {}", parts.join("::")));
             };
             // Formatting expands into calls to these private helpers.
             if matches!(module.as_str(), "io" | "fmt") {

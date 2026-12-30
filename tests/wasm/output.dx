@@ -1,9 +1,9 @@
-import std.io;
-import std.log;
-import std.fmt;
+import std::io;
+import std::log;
+import std::fmt;
 fn main()->i32 {
-    let text=fmt.format("FPS: {:.2}",59.875)
-    io.println("{} 中文",text)
-    log.info("ticks {}",42)
+    let text=fmt::format("FPS: {:.2}",59.875)
+    io::println("{} 中文",text)
+    log::info("ticks {}",42)
     42
 }

@@ -1,17 +1,17 @@
-import std.io;
-import std.log;
-import std.fmt;
-import std.memory as mem;
+import std::io;
+import std::log;
+import std::fmt;
+import std::memory as mem;
 
 fn main() -> i32 {
     let frames = 42u32
     let fps: f32 = 59.875
-    io.println("Hello, 世界!")
-    io.print("Count: {} ", frames)
-    io.println("FPS: {:.2}", fps)
-    let mut label = fmt.format_in(mem.allocator(), "Color: #{:X}", 0xffa090ffu32)
-    fmt.write(&mut label, " ({} frames)", frames)
-    log.debug("label bytes: {}", label.len())
-    io.println("{}", label)
+    io::println("Hello, 世界!")
+    io::print("Count: {} ", frames)
+    io::println("FPS: {:.2}", fps)
+    let mut label = fmt::format_in(mem::allocator(), "Color: #{:X}", 0xffa090ffu32)
+    fmt::write(&mut label, " ({} frames)", frames)
+    log::debug("label bytes: {}", label.len())
+    io::println("{}", label)
     0
 }

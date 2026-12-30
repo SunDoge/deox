@@ -174,7 +174,7 @@ impl Checker<'_> {
                 let mut dest = self.expr(args.next().unwrap())?;
                 if !matches!(dest.info,Ty::Ref(i,true) if self.types.storage_of(self.types.elem(i))==Some(Storage::String))
                 {
-                    return Err(dest.span.error("E1302 fmt.write requires &mut String"));
+                    return Err(dest.span.error("E1302 fmt::write requires &mut String"));
                 }
                 let ty = dest.info;
                 self.auto_borrow(&mut dest, ty)?;

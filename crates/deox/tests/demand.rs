@@ -8,23 +8,23 @@ fn ir(src: &str, debug: bool) -> Result<String, String> {
 #[test]
 fn inactive_files_are_never_opened_and_branches_are_expressions() {
     let src = r#"
-    if comptime build.debug {import app.absent;}
-    comptime if build.release {fn value()->i32{42}} else {fn value()->i32{missing()}}
+    if comptime build::debug {import app::absent;}
+    comptime if build::release {fn value()->i32{42}} else {fn value()->i32{missing()}}
     fn main()->i32 {
-        if comptime build.debug {absent.missing()}
-        let x=if comptime build.release {value()} else {unknown()}
+        if comptime build::debug {absent::missing()}
+        let x=if comptime build::release {value()} else {unknown()}
         x
     }"#;
     assert!(ir(src, true).unwrap_err().contains("absent.dx"));
     let code = ir(src, false).unwrap();
     assert!(code.contains("ret i32 42"));
     assert!(!code.contains("br i1"));
-    assert!(ir("fn main()->i32 { if comptime build.debug {if comptime build.release {bad()} else {42}} else {bad()} }",true).is_ok());
+    assert!(ir("fn main()->i32 { if comptime build::debug {if comptime build::release {bad()} else {42}} else {bad()} }",true).is_ok());
 }
 
 #[test]
 fn named_imports_trigger_loading_and_validate_names() {
-    let src = "import app.never_read as other;fn main()->i32{42}";
+    let src = "import app::never_read as other;fn main()->i32{42}";
     assert!(ir(src, true).is_ok());
     assert!(
         Sources::configured("test.dx", src, true, true)
@@ -33,19 +33,19 @@ fn named_imports_trigger_loading_and_validate_names() {
             .contains("never_read.dx")
     );
     assert!(
-        ir(&src.replace("{42}", "{other.unused()}"), true)
+        ir(&src.replace("{42}", "{other::unused()}"), true)
             .unwrap_err()
             .contains("never_read.dx")
     );
     assert!(
         ir(
-            "import std.core;fn main()->i32{core.unwrap_or(core.Option::Some(42),0)}",
+            "import std::core;fn main()->i32{core::unwrap_or(core::Option::Some(42),0)}",
             true
         )
         .is_ok()
     );
     assert!(
-        ir("import std.core;fn main()->i32{core.unknown()}", true)
+        ir("import std::core;fn main()->i32{core::unknown()}", true)
             .unwrap_err()
             .contains("E0506")
     );
@@ -75,7 +75,7 @@ fn declarations_are_checked_and_dead_bodies_do_not_lower() {
             .contains("duplicate")
     );
     let code = ir(
-        r#"import std.memory as mem;
+        r#"import std::memory as mem;
         struct Unused{n:i32}
         extern fn log(data:&[u8]);
         impl Drop for Unused {fn drop(self){log("secret")}}
@@ -101,7 +101,7 @@ fn declarations_are_checked_and_dead_bodies_do_not_lower() {
 
 #[test]
 fn profile_is_part_of_the_source_cache_key() {
-    let src = "fn main()->i32{if comptime build.debug {41} else {42}}";
+    let src = "fn main()->i32{if comptime build::debug {41} else {42}}";
     let dir = std::env::temp_dir().join(format!("dx-profile-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let input = dir.join("state.dx");
@@ -165,11 +165,11 @@ size_t load_bytes(unsigned char *p,size_t n){return fread(p,1,n,stdin);}"#,
         );
     };
     build(
-        r#"import std.memory as mem;
+        r#"import std::memory as mem;
     extern fn save_bytes(data:&[u8]);
-    #[persist] struct State { count:i32, query:mem.String, active:bool, old:u8, index:usize, large:u64 }
+    #[persist] struct State { count:i32, query:mem::String, active:bool, old:u8, index:usize, large:u64 }
     fn main()->i32 {
-        let state=State(-42,mem.string("世界"),true,8u8,17,0xffff_ffff_ffff_ffffu64)
+        let state=State(-42,mem::string("世界"),true,8u8,17,0xffff_ffff_ffff_ffffu64)
         let bytes=state.save()
         save_bytes(bytes.as_slice())
         0
@@ -181,16 +181,16 @@ size_t load_bytes(unsigned char *p,size_t n){return fread(p,1,n,stdin);}"#,
     assert!(saved.stdout.starts_with(b"DX\x01"));
     fs::write(dir.join("snapshot"), &saved.stdout).unwrap();
     build(
-        r#"import std.memory as mem;
+        r#"import std::memory as mem;
     extern fn load_bytes(data:&mut [u8])->usize;
-    #[persist] struct State { large:u64, active:i32, #[rename("count")] total:i32, query:mem.String,
+    #[persist] struct State { large:u64, active:i32, #[rename("count")] total:i32, query:mem::String,
         index:usize, added:u8, #[transient] texture:u64 }
     fn main()->i32 {
-        let mut data=mem.Vec::<u8>.new()
+        let mut data=mem::Vec::<u8>::new()
         for i in 0..512 {data.push(0u8)}
         let n=load_bytes(data.as_mut_slice())
         let v=data.as_slice()
-        let mut state=State(0u64,7,0,mem.string(""),0,5u8,9u64)
+        let mut state=State(0u64,7,0,mem::string(""),0,5u8,9u64)
         assert(!state.restore(&v[0..n-1]))
         assert(state.total==0)
         assert(state.restore(&v[0..n]))
@@ -208,7 +208,7 @@ size_t load_bytes(unsigned char *p,size_t n){return fread(p,1,n,stdin);}"#,
         Some(42)
     );
     fs::remove_dir_all(dir).unwrap();
-    let code=ir("#[persist] struct State{x:i32} fn main()->i32{let state=State(42); if comptime build.debug {state.save();};state.x}",false).unwrap();
+    let code=ir("#[persist] struct State{x:i32} fn main()->i32{let state=State(42); if comptime build::debug {state.save();};state.x}",false).unwrap();
     for name in ["@dx_", "@text.", "@malloc", "save", "restore"] {
         assert!(!code.contains(name), "{code}");
     }
@@ -221,14 +221,14 @@ fn invalid_string_does_not_partially_restore_other_fields() {
     fs::write(
         root.join("app.dx"),
         r#"
-        import std.memory as mem;
-        #[persist] struct State { count:i32, name:mem.String }
+        import std::memory as mem;
+        #[persist] struct State { count:i32, name:mem::String }
         fn main()->i32 {
-            let old=State(1,mem.string("abc"))
+            let old=State(1,mem::string("abc"))
             let mut bytes=old.save()
             let last=bytes.len()-1
             bytes[last]=255u8
-            let mut current=State(42,mem.string("kept"))
+            let mut current=State(42,mem::string("kept"))
             assert(!current.restore(bytes.as_slice()))
             assert((&current.name).as_bytes().len()==4)
             current.count

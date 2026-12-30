@@ -6,7 +6,7 @@
 
 ## 在 Plico 里开发界面
 
-[桌面计数器](examples/plico/src/main.dx) 支持在启动时注入业务状态。控件和布局各自提供 `show`，例如 `plico.button(11, "+").primary().show(ui)`。自定义组件也可以像 `counter(10, "Local A", state.local_a).show(cells)` 一样组合。Linux 上指定本地 Plico 仓库后，可以打开原生窗口，或直接生成 PNG。
+[桌面计数器](examples/plico/src/main.dx) 支持在启动时注入业务状态。控件和布局各自提供 `show`，例如 `plico::button(11, "+").primary().show(ui)`。自定义组件也可以像 `counter(10, "Local A", state.local_a).show(cells)` 一样组合。Linux 上指定本地 Plico 仓库后，可以打开原生窗口，或直接生成 PNG。
 
 ```sh
 export PLICO_DIR=/path/to/plico
@@ -40,7 +40,7 @@ pixi run target/debug/deox test lib/collections.dx --cache-dir target/test-cache
 - 测试是无参数、无泛型的同步函数，返回 `()`。测试文件可以没有 main。入口文件和通过 `app` 导入的本包模块参与测试，不运行外部包中的测试。
 - `deox test` 编译一个原生可执行文件，每个测试在独立子进程中运行。断言失败打印源码位置，进程异常退出也记为失败，其他测试继续运行。有失败或没有匹配项时命令返回非零状态。
 - `--list` 只列出测试。`--filter` 按 `路径::函数名` 子串筛选执行项，编译时仍检查整套测试。可用 `--link` 链接本地库。启用运行时检查时跳过缓存。测试程序使用 libc 的 atoi、puts 和 exit，请勿在测试构建中重复声明这些符号。
-- 普通 build 和 check 排除测试函数。测试专用的导入与辅助函数可以放在 `if comptime build.test { ... }` 中。`--profile release` 切换编译期配置，测试仍以原生 -O0 运行。见[完整示例](examples/unit_tests.dx)。
+- 普通 build 和 check 排除测试函数。测试专用的导入与辅助函数可以放在 `if comptime build::test { ... }` 中。`--profile release` 切换编译期配置，测试仍以原生 -O0 运行。见[完整示例](examples/unit_tests.dx)。
 
 ## Zig CC 交叉编译
 
@@ -176,17 +176,19 @@ target/hash
 [GUI 基础 API](spec/gui.md) 包含浮点数学、格式化、分级日志、字符串解析和单调时间。[业务示例](examples/gui.dx) 把输入解析、进度插值、颜色和标签更新放在同一帧，复用字符串分配。用 `pixi run target/debug/deox build examples/println.dx -o target/hello` 构建[完整示例](examples/println.dx)，运行 `target/hello` 查看输出。
 
 ```deox
-import std.io;
+import std::io;
 
 fn main() -> i32 {
-    io.println("Count: {}  FPS: {:.2}", 42, 59.875f32)
+    io::println("Count: {}  FPS: {:.2}", 42, 59.875f32)
     0
 }
 ```
 
-使用 `import std.core` 后，通过 `core.unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build.debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
+使用 `import std::core` 后，通过 `core::unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build::debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
 
-每个文件独立命名。`import app.pages.home as page` 引入当前包的页面，`page.render()` 调用其公开函数。依赖包由 `deox.toml` 中的本地路径声明。`pub` 控制跨文件访问，`#[export]` 控制 ABI 导出，两者可写成 `#[export] pub fn`。见[模块与包](spec/modules.md)。
+模块、关联函数和枚举变体统一使用 `::`，字段和实例方法使用 `.`。例如 `mem::Vec::<i32>::new()` 和 `values.push(42)`。详见[路径和实例](spec/syntax.md)。
+
+每个文件独立命名。`import app::pages::home as page` 引入当前包的页面，`page::render()` 调用其公开函数。依赖包由 `deox.toml` 中的本地路径声明。`pub` 控制跨文件访问，`#[export]` 控制 ABI 导出，两者可写成 `#[export] pub fn`。见[模块与包](spec/modules.md)。
 
 标准库的 core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
 
@@ -304,7 +306,7 @@ fn main() -> i32 {
 
 ## try 块与错误传播
 
-`import std.core` 提供 `core.Result<T,E>` 和 `core.Option<T>`。[示例](examples/try.dx) 中的 `checked` 返回 `Result<i32,i32>`。
+`import std::core` 提供 `core::Result<T,E>` 和 `core::Option<T>`。[示例](examples/try.dx) 中的 `checked` 返回 `Result<i32,i32>`。
 
 ```rust
 let value = try {
@@ -312,7 +314,7 @@ let value = try {
     let y = checked(b)?
     x + y
 }
-match value { Ok(sum) => sum, Err(code) => code }
+match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 ```
 
 - `?` 只求值一次。成功时取出负载，失败时清理当前作用域并将 Err 或 None 交给最近的 try 块。成功执行到块末尾时，自动将最后的表达式包装成 Ok 或 Some。return、break 和 continue 仍指向原来的函数或循环。
@@ -322,17 +324,17 @@ match value { Ok(sum) => sum, Err(code) => code }
 
 ## 分配器和容器
 
-`import std.collections as c` 提供 `c.HashMap<K,V>`、`c.HashSet<K>` 和 `c.VecDeque<T>`。三者都支持 `.new()` 和 `.new_in(allocator)`。参见[事件队列示例](examples/collections.dx)和[容器接口](spec/collections.md)。
+`import std::collections as c` 提供 `c::HashMap<K,V>`、`c::HashSet<K>` 和 `c::VecDeque<T>`。三者都支持 `::new()` 和 `::new_in(allocator)`。参见[事件队列示例](examples/collections.dx)和[容器接口](spec/collections.md)。
 
 ```rust
-import std.memory as mem
+import std::memory as mem
 
 fn main() -> i32 {
-    let a = mem.limited_allocator(usize(128))
-    let mut values = mem.vec_in::<i32>(a)
+    let a = mem::limited_allocator(usize(128))
+    let mut values = mem::vec_in::<i32>(a)
     values.push(40)
-    let extra = mem.box_init_in(a) [] || { 2 }
-    let mut label = mem.string_in(a)
+    let extra = mem::box_init_in(a) [] || { 2 }
+    let mut label = mem::string_in(a)
     label.push_str("Deox")
     *values.get(usize(0)) + *extra.get()
 }

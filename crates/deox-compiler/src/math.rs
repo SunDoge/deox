@@ -1,4 +1,4 @@
-//! The scalar intrinsics in std.math are overloaded by operand type. The
+//! The scalar intrinsics in std::math are overloaded by operand type. The
 //! checker and MIR verifier share the signature rules. CTFE and MIR folding
 //! share evaluation, including domain failures that must trap at runtime.
 use crate::syntax::{Ty, Types, Value};

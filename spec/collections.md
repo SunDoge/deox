@@ -1,20 +1,21 @@
 # 标准库容器
 
 ```deox
-import std.collections as c
-import std.memory as mem
+import std::collections as c
+import std::core
+import std::memory as mem
 
 fn main()->i32 {
-    let mut counts=c.HashMap::<i32,i32>.new_in(mem.allocator())
+    let mut counts=c::HashMap::<i32,i32>::new_in(mem::allocator())
     let id=7
     counts.insert(id,40)
-    let .Some(value)=counts.get_mut(&id) else { return 1 }
+    let core::Option::Some(value)=counts.get_mut(&id) else { return 1 }
     *value+=2
     *value
 }
 ```
 
-容器持有元素，元素和键必须满足 Move。不可移动值可以放进 Box。使用 `.new()` 选择系统分配器，`.new_in(a)` 让所有内部缓冲区使用同一个分配策略，`.allocator()` 查询策略。分配上限按每次分配计算。三种容器均提供 len、is_empty 和 clear。改变容器后重新获取元素引用或切片。
+容器持有元素，元素和键必须满足 Move。不可移动值可以放进 Box。使用 `::new()` 选择系统分配器，`::new_in(a)` 让所有内部缓冲区使用同一个分配策略，`.allocator()` 查询策略。分配上限按每次分配计算。三种容器均提供 len、is_empty 和 clear。改变容器后重新获取元素引用或切片。
 
 ## HashMap 和 HashSet
 
@@ -22,7 +23,7 @@ fn main()->i32 {
 - keys、values、values_mut 返回连续切片，相同下标对应同一条记录。删除时用最后一条记录填空，不保证迭代顺序。
 - `set.insert(k)` 返回是否新增，`set.remove(&k)` 返回是否删除，contains 测试存在性，keys 返回元素切片。
 - reserve 和 try_reserve 按额外元素数预留。try_reserve 失败时保留内容，部分内部缓冲区可能已经扩容。需要处理分配失败时先调用 try_reserve，普通插入遇到分配失败会 trap。
-- 键支持 i32、u8、usize、u64、mem.String。自定义类型实现 `c.Key`，提供 `key_hash(&self)->usize` 和 `key_eq(&self,other:&类型名)->bool`。相等键的哈希值必须相同，存入后保持稳定。当前哈希确定且无随机种子，面向可信业务数据，恶意碰撞可使查找退化。
+- 键支持 i32、u8、usize、u64、mem::String。自定义类型实现 `c::Key`，提供 `key_hash(&self)->usize` 和 `key_eq(&self,other:&类型名)->bool`。相等键的哈希值必须相同，存入后保持稳定。当前哈希确定且无随机种子，面向可信业务数据，恶意碰撞可使查找退化。
 
 [实现](../lib/collections.dx)参考 hashbrown 0.17.2 的控制字节和三角探测序列，保留了 [MIT 许可](../lib/LICENSE-hashbrown)。每组用一个 u64 同时比较八个标签，最多占用 7/8 的槽位。固定对齐组内已有空槽时，删除可直接标空，否则保留删除标记以延续探测。插入达到阈值时重建索引。键和值由独立 Vec 管理，避免直接访问未初始化的桶。此实现没有移植 SIMD 后端。
 

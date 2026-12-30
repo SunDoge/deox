@@ -68,7 +68,7 @@ fn main() -> i32 {
 - CT-11 普通函数和固有方法可用 `#[caller_site]` 请求调用点标识。函数体用 `caller_site()` 读取隐式传入的 u64。编译器在调用处生成常量，调用者无需手填参数。这个值按普通参数传递，同一类型的多次调用共用一个函数实例。
 - CT-12 默认标识来自逻辑模块、调用方定义、被调方定义和该调用方中对同一被调方的序号。序号从 0 开始，闭包沿用外层计数。文件绝对路径、行列号、内部定义编号、运行时参数和泛型实参均不参与。相同调用点在循环内重复执行时得到同一值。改变同类调用的顺序可能改变标识。
 - CT-13 `#[caller_site(mapper)]` 使用上例签名的无泛型 `comptime fn`。前三个参数依次为调用方模块、调用方函数和已限定被调方的 u64 哈希。最后一个参数是 u32 序号。映射只在编译期执行。上例只演示序号，在多个调用方之间可能重复。
-- CT-14 `#[component]` 和 `#[component(mapper)]` 还会在函数体内建立作用域。上下文类型为 `&mut T`，T 实现 [std.component.ComponentScope](../lib/component.dx)。普通函数的第一个参数是上下文。方法用 `&mut self` 自身作上下文，或在 `self`、`&self` 后紧跟上下文参数，例如 `fn show(self, ui: &mut Ui)`。进入时调用 `enter_component`，正常退出、提前 return 或通过 `?` 传播错误时，作用域守卫的 Drop 调用 `leave_component`。组件属性用于运行时函数，不能与 `#[caller_site]` 叠加。见 [Plico 示例](plico.md) 和 [调用点测试](../crates/deox/tests/caller_sites.rs)。
+- CT-14 `#[component]` 和 `#[component(mapper)]` 还会在函数体内建立作用域。上下文类型为 `&mut T`，T 实现 [std::component::ComponentScope](../lib/component.dx)。普通函数的第一个参数是上下文。方法用 `&mut self` 自身作上下文，或在 `self`、`&self` 后紧跟上下文参数，例如 `fn show(self, ui: &mut Ui)`。进入时调用 `enter_component`，正常退出、提前 return 或通过 `?` 传播错误时，作用域守卫的 Drop 调用 `leave_component`。组件属性用于运行时函数，不能与 `#[caller_site]` 叠加。见 [Plico 示例](plico.md) 和 [调用点测试](../crates/deox/tests/caller_sites.rs)。
 
 [可执行示例](../examples/specialize.dx) · [测试](../crates/deox/tests/comptime.rs)
 
