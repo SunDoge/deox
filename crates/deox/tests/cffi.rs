@@ -471,8 +471,11 @@ fn c_data_models_follow_the_target() {
             r#"
             import std::ffi
             import std::core
+            type Count = ffi::c_ulong
             fn main()->i32 {{
                 comptime {{
+                    assert(ffi::c_long(42usize)==42)
+                    assert(Count(1024usize)==1024)
                     assert(same_type::<ffi::c_long,{long}>())
                     assert(same_type::<ffi::wchar_t,{wchar}>())
                     assert(same_type::<ffi::c_char,{char_type}>())

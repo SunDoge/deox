@@ -246,9 +246,12 @@ pub fn parse(
                 enumeration: true,
             })
         } else if p.eat("type") {
-            p.name()?;
+            let name = p.name()?;
             p.need("=")?;
-            p.ty()?;
+            let ty = p.ty()?;
+            if ty.numeric() {
+                p.types.numeric_aliases.insert(name.0, ty);
+            }
             p.eat(";");
         } else if p.eat("trait") {
             let name = p.name()?;

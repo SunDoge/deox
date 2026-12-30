@@ -1,10 +1,12 @@
 use crate::syntax::*;
 impl Builtin {
-    pub fn named(name: &str) -> Option<Self> {
+    pub fn named(name: &str, types: &Types) -> Option<Self> {
         Some(match name {
             ".len" | "len" => Self::Len,
             "assert" => Self::Assert,
-            _ => Self::Cast(Ty::number_type(name)?),
+            _ => Self::Cast(
+                Ty::number_type(name).or_else(|| types.numeric_aliases.get(name).copied())?,
+            ),
         })
     }
     pub fn views_first(self) -> bool {

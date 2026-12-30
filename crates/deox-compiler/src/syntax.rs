@@ -263,6 +263,7 @@ pub struct Types {
     pub coroutines: std::collections::BTreeMap<String, usize>,
     pub imports: std::collections::HashSet<String>,
     pub link_names: std::collections::HashMap<String, String>,
+    pub numeric_aliases: std::collections::HashMap<String, Ty>,
     pub opaque: Vec<Name>,
     pub callback_imports: std::collections::HashMap<String, CallbackImport>,
     pub system_imports: std::collections::HashSet<String>,

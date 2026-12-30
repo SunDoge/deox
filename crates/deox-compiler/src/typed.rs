@@ -149,7 +149,7 @@ pub fn check(
         {
             return Err(f.name.1.error("E1001 reserved memory operation"));
         }
-        if Builtin::named(&f.name.0).is_some()
+        if Builtin::named(&f.name.0, types).is_some()
             || types.record(&f.name.0).is_some()
             || types.trace && symbol == "trace"
         {
@@ -1564,7 +1564,7 @@ impl<'a> Checker<'a> {
                     });
                 }
 
-                if !explicit.is_empty() && Builtin::named(&n.0).is_some() {
+                if !explicit.is_empty() && Builtin::named(&n.0, self.types).is_some() {
                     return Err(n.1.error("E0401 unexpected type arguments"));
                 }
                 if matches!(n.0.as_str(), ".len" | "len") && args.len() == 1 {
@@ -1612,7 +1612,7 @@ impl<'a> Checker<'a> {
                         span: e.span,
                     });
                 }
-                if let Some(op) = Builtin::named(&n.0) {
+                if let Some(op) = Builtin::named(&n.0, self.types) {
                     return self.builtin(op, args, e.span);
                 }
                 if !self.types.storage.is_empty()
