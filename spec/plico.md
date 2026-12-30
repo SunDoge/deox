@@ -86,15 +86,15 @@ impl Counter {
     #[component]
     fn show(self, ui: &mut plico::Ui) {
         plico::card().padding(18).gap(12).show(ui) [self] |panel| {
-            heading(self.title).show(panel)
-            plico::button(self.action, "+").primary().show(panel)
+            heading(self.title).show(panel);
+            plico::button(self.action, "+").primary().show(panel);
         }
     }
 }
 
 fn page(ui: &mut plico::Ui) {
-    Counter(11, "Local A").show(ui)
-    Counter(21, "Local B").show(ui)
+    Counter(11, "Local A").show(ui);
+    Counter(21, "Local B").show(ui);
 }
 ```
 

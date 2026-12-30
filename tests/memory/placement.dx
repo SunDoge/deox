@@ -8,11 +8,11 @@ fn make(n:i32)->Entry { Entry(n) }
 fn pair()->Pair { Pair(make(20),make(22)) }
 
 fn main()->i32 {
-    let local=mem::init() [] || { pair() }
-    let heap=mem::box_init_in(mem::allocator()) [] || { pair() }
-    let view=(&heap).get()
-    let moved=heap
-    let other=(&moved).get()
-    assert(other.left.data==local.left.data)
+    let local=mem::init() [] || { pair() };
+    let heap=mem::box_init_in(mem::allocator()) [] || { pair() };
+    let view=(&heap).get();
+    let moved=heap;
+    let other=(&moved).get();
+    assert(other.left.data==local.left.data);
     view.right.data+other.left.data
 }

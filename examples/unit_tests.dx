@@ -2,21 +2,21 @@ fn step(n:i32)->i32 { n+1 }
 
 #[test]
 fn increments() {
-    assert(step(41)==42)
+    assert(step(41)==42);
 }
 
 if comptime build::test {
-    import std::core
-    import std::collections as c
+    import std::core;
+    import std::collections as c;
 
     #[test]
     fn event_order() {
-        let mut events=c::VecDeque::<i32>::new()
-        events.push_back(41)
-        events.push_front(1)
-        let core::Option::Some(first)=events.pop_front() else { assert(false); return }
-        assert(first==1)
-        assert(step(*events.get(0))==42)
+        let mut events=c::VecDeque::<i32>::new();
+        events.push_back(41);
+        events.push_front(1);
+        let core::Option::Some(first)=events.pop_front() else { assert(false); return; };
+        assert(first==1);
+        assert(step(*events.get(0))==42);
     }
 }
 

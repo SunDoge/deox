@@ -31,12 +31,12 @@ echo $?  # 42
 ## 例子
 
 ```deox
-import std::memory as mem
+import std::memory as mem;
 fn main()->i32 {
-    let mut v=vec::<i32>()
-    v.push(42)
-    let r=v.get(usize(0))
-    v.reserve(usize(100))
+    let mut v=mem::vec::<i32>();
+    v.push(42);
+    let r=v.get(usize(0));
+    v.reserve(usize(100));
     *r
 }
 ```

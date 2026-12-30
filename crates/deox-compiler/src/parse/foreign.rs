@@ -70,7 +70,7 @@ impl Parser<'_> {
                 return Err(span.error("E0504 link_name requires an imported function"));
             }
             self.name()?;
-            return self.need(";");
+            return self.terminator();
         }
         self.need("fn")?;
         let name = self.name()?;
@@ -81,7 +81,7 @@ impl Parser<'_> {
             return Err(span.error("E0504 cannot import main"));
         }
         let (params, ret) = self.signature(None, false, true, None)?;
-        self.need(";")?;
+        self.terminator()?;
         if standard {
             self.types.system_imports.insert(name.0.clone());
         }

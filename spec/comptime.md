@@ -17,8 +17,8 @@ fn length<T, comptime N: usize>(b: Buffer<T, N>) -> usize { N }
 fn add(x: i32, comptime k: i32) -> i32 { x + k }
 
 fn main() -> i32 {
-    let b = Buffer([1, 2])
-    assert(length(b) == 2)
+    let b = Buffer([1, 2]);
+    assert(length(b) == 2);
     add(40, 1 + 1)
 }
 ```
@@ -38,7 +38,7 @@ fn Storage(comptime T: type, comptime N: usize) -> type { [T; N] }
 
 fn main() -> i32 {
     comptime {
-        assert(size_of::<Storage(UInt(8), 42)>() == 42)
+        assert(size_of::<Storage(UInt(8), 42)>() == 42);
     }
     42
 }
@@ -59,8 +59,8 @@ comptime fn order(module: u64, caller: u64, callee: u64, ordinal: u32) -> u64 {
 fn index() -> u64 { caller_site() }
 
 fn main() -> i32 {
-    assert(index() == 1u64)
-    assert(index() == 2u64)
+    assert(index() == 1u64);
+    assert(index() == 2u64);
     42
 }
 ```

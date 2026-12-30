@@ -4,13 +4,12 @@ use crate::syntax::*;
 pub struct Token<'a> {
     pub text: &'a str,
     pub span: Span,
-    pub newline: bool,
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
     let b = src.as_bytes();
     let mut out = vec![];
-    let (mut i, mut depth, mut newline) = (0, 0usize, false);
+    let mut i = 0;
     loop {
         let start = i;
         let span = |end| Span {
@@ -23,16 +22,10 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
                 out.push(Token {
                     text: "",
                     span: span(i),
-                    newline,
                 });
                 break;
             }
-            Some(b' ' | b'\t' | b'\r') => {
-                i += 1;
-                continue;
-            }
-            Some(b'\n') => {
-                newline |= depth == 0;
+            Some(b' ' | b'\t' | b'\r' | b'\n') => {
                 i += 1;
                 continue;
             }
@@ -99,14 +92,7 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
                     }
                 }
             }
-            Some(b'(') => {
-                depth += 1;
-                i += 1
-            }
-            Some(b')') => {
-                depth = depth.saturating_sub(1);
-                i += 1
-            }
+            Some(b'(' | b')') => i += 1,
             Some(b'#') if b.get(i + 1) == Some(&b'[') => i += 1,
             Some(b':') if b.get(i + 1) == Some(&b':') => i += 2,
             Some(b'.') if b.get(i + 1) == Some(&b'.') => {
@@ -131,9 +117,7 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
         out.push(Token {
             text: &src[start..i],
             span: span(i),
-            newline,
         });
-        newline = false;
     }
     Ok(out)
 }

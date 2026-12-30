@@ -3,15 +3,15 @@ import std::task;
 extern "C" fn timer_after(ms:u64)->u64;
 
 async fn wait_input(ms:u64)->i64 {
-    let request=task::from_host(timer_after(ms))
+    let request=task::from_host(timer_after(ms));
     task::join(request).await
 }
 
 #[export]
 async fn update(ms:u64, count:i64)->i64 {
-    let snapshot=count
-    let view=&snapshot
-    yield_now()
-    let step=wait_input(ms).await
+    let snapshot=count;
+    let view=&snapshot;
+    yield_now();
+    let step=wait_input(ms).await;
     *view+step
 }

@@ -268,9 +268,11 @@ impl Collector<'_> {
                     self.block(body, sites, inst)?
                 }
                 Stmt::Jump(..) => (),
-                Stmt::Let(_, _, e) | Stmt::Set(_, e) | Stmt::Return(e) | Stmt::Discard(e) => {
-                    self.expr(e, sites, inst)?
-                }
+                Stmt::Let(_, _, e)
+                | Stmt::Set(_, e)
+                | Stmt::Return(e)
+                | Stmt::BlockExpr(e)
+                | Stmt::Discard(e) => self.expr(e, sites, inst)?,
             }
         }
         if let Some(e) = &mut b.tail {

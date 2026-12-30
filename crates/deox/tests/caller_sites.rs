@@ -57,7 +57,7 @@ fn mapped_sites_are_constants_and_not_specializations() {
         fn record<T>(value:T)->u64 {{ caller_site() }}
         fn main()->i32 {{ {} 0 }}
     "#,
-        "record(42)\n".repeat(1000)
+        "record(42);\n".repeat(1000)
     );
     let output = ir(&code).unwrap();
     assert_eq!(output.matches("define internal i64 @record.").count(), 1);
@@ -124,29 +124,29 @@ fn scoped_components_dispatch_by_trait_and_restore_after_early_exit() {
         struct Context { active:u64, entered:i32, restored:i32 }
         impl component::ComponentScope for Context {
             fn enter_component(&mut self, site:u64)->u64 {
-                let saved=self.active
-                self.active=site
-                self.entered+=1
+                let saved=self.active;
+                self.active=site;
+                self.entered+=1;
                 saved
             }
             fn leave_component(&mut self, saved:u64) {
-                self.active=saved
-                self.restored+=1
+                self.active=saved;
+                self.restored+=1;
             }
         }
         impl Context {
             fn enter_component(&mut self, site:u64)->u64 {assert(false); 0}
             #[component]
             fn child(&mut self, quit:bool)->core::Option<u64> {
-                if quit { return core::Option::None() }
-                let x=core::Option::Some(7)?
-                assert(x==7 && self.active==caller_site())
+                if quit { return core::Option::None(); }
+                let x=core::Option::Some(7)?;
+                assert(x==7 && self.active==caller_site());
                 core::Option::Some(self.active)
             }
         }
         #[component]
         fn propagate(ctx:&mut Context)->core::Option<u64> {
-            let value=ctx.child(true)?
+            let value=ctx.child(true)?;
             core::Option::Some(value)
         }
         #[component]
@@ -155,30 +155,30 @@ fn scoped_components_dispatch_by_trait_and_restore_after_early_exit() {
         impl Badge {
             #[component]
             fn show(self, ctx:&mut Context)->u64 {
-                assert(self.value==8 && ctx.active==caller_site())
+                assert(self.value==8 && ctx.active==caller_site());
                 ctx.active
             }
             #[component]
             fn inspect(&self, ctx:&mut Context)->u64 {
-                assert(self.value==9 && ctx.active==caller_site())
+                assert(self.value==9 && ctx.active==caller_site());
                 ctx.active
             }
         }
         #[caller_site]
         comptime fn id()->u64 { caller_site() }
         fn main()->i32 {
-            assert(comptime(id())!=comptime(id()))
-            let mut ctx=Context(7,0,0)
-            propagate(&mut ctx)
-            assert(ctx.active==7 && ctx.restored==2)
-            ctx.child(false)
-            let a=nested(&mut ctx)
-            let b=nested(&mut ctx)
-            assert(a!=b && ctx.active==7 && ctx.entered==5 && ctx.restored==5)
-            let x=Badge(8).show(&mut ctx)
-            let y=Badge(8).show(&mut ctx)
-            let z=Badge(9).inspect(&mut ctx)
-            assert(x!=y && y!=z && ctx.active==7 && ctx.entered==8 && ctx.restored==8)
+            assert(comptime(id())!=comptime(id()));
+            let mut ctx=Context(7,0,0);
+            propagate(&mut ctx);
+            assert(ctx.active==7 && ctx.restored==2);
+            ctx.child(false);
+            let a=nested(&mut ctx);
+            let b=nested(&mut ctx);
+            assert(a!=b && ctx.active==7 && ctx.entered==5 && ctx.restored==5);
+            let x=Badge(8).show(&mut ctx);
+            let y=Badge(8).show(&mut ctx);
+            let z=Badge(9).inspect(&mut ctx);
+            assert(x!=y && y!=z && ctx.active==7 && ctx.entered==8 && ctx.restored==8);
             42
         }
     "#;
@@ -226,7 +226,7 @@ fn diagnoses_wrong_site_signatures_and_missing_protocols() {
             "ComponentScope",
         ),
         (
-            "trait T{fn f(&self)} struct S{} impl T for S { #[caller_site] fn f(&self){} }",
+            "trait T{fn f(&self);} struct S{} impl T for S { #[caller_site] fn f(&self){} }",
             "E0605",
         ),
         (
@@ -301,7 +301,7 @@ fn trait_methods_named_alike_do_not_share_a_site() {
     for name in ["a", "b"] {
         fs::write(
             root.join(format!("{name}.dx")),
-            "pub trait Render {fn show(&self)->u64}",
+            "pub trait Render {fn show(&self)->u64;}",
         )
         .unwrap();
     }
@@ -313,8 +313,8 @@ fn trait_methods_named_alike_do_not_share_a_site() {
         impl a::Render for Item {fn show(&self)->u64 {key()}}
         impl b::Render for Item {fn show(&self)->u64 {key()}}
         fn main()->i32 {
-            let item=Item()
-            assert(a::Render::show(&item)!=b::Render::show(&item))
+            let item=Item();
+            assert(a::Render::show(&item)!=b::Render::show(&item));
             0
         }
     "#;

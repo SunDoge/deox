@@ -217,7 +217,7 @@ impl Parser<'_> {
             return Err(name.1.error("E0503 use if let for borrowed patterns"));
         }
         self.need("=")?;
-        let value = self.expr_mode(0, d + 1, true)?;
+        let value = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
         let yes = if decl {
             let x = binding
                 .clone()
@@ -273,7 +273,7 @@ impl Parser<'_> {
             vec![self.name()?]
         };
         self.need("in")?;
-        let mut source = self.expr_mode(0, d + 1, true)?;
+        let mut source = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
         if names.len() == 2 {
             let Kind::Call(n, mut args, _) = source.kind else {
                 return Err(span.error("E0205 expected .enumerate()"));
@@ -286,7 +286,7 @@ impl Parser<'_> {
         let mut args = vec![source];
         let inclusive = self.at("..=");
         if self.eat("..") || self.eat("..=") {
-            args.push(self.expr_mode(0, d + 1, true)?);
+            args.push(self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?);
         }
         let body = self.block(d + 1)?;
         let end = body.end;

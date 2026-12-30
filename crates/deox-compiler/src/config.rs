@@ -26,13 +26,17 @@ pub fn select(
     let mut output = Vec::with_capacity(tokens.len());
     let mut i = 0;
     let mut depth = 0usize;
-    let mut selected = vec![];
+    let mut selected: Vec<(usize, usize, bool)> = vec![];
     while i < tokens.len() {
         if let Some(&(end, resume, block)) = selected.last()
             && i == end
         {
             if block {
-                output.push(tokens[end]);
+                // The closing brace still belongs to the chosen branch, but
+                // a missing terminator goes after the entire conditional.
+                let mut close = tokens[end];
+                close.span.end = tokens[resume - 1].span.end;
+                output.push(close);
             }
             selected.pop();
             i = resume;
@@ -74,10 +78,6 @@ pub fn select(
                     token.text = "$selected";
                     output.push(token);
                     output.push(tokens[chosen]);
-                } else if token.newline {
-                    // Flattening a top-level condition must not join its first
-                    // declaration to a preceding, newline-terminated import.
-                    tokens[chosen + 1].newline = true;
                 }
                 selected.push((ends[chosen], resume, block));
                 i = if yes || has_else { chosen + 1 } else { close };

@@ -8,14 +8,14 @@ fn adder(offset: i32) -> impl Fn(i32) -> i32 {
 
 fn counter(start: i32) -> impl FnMut() -> i32 {
     [mut start] || {
-        start += 1
+        start += 1;
         start
     }
 }
 
 fn main() -> i32 {
-    let add = adder(2)
-    let mut next = counter(38)
-    assert(next() == 39)
+    let add = adder(2);
+    let mut next = counter(38);
+    assert(next() == 39);
     apply(add, next())
 }

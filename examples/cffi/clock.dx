@@ -1,14 +1,14 @@
 // Import the package generated from time.h by scripts/cffi-check.sh.
-import clock
-import std::ffi
-import std::io
+import clock;
+import std::ffi;
+import std::io;
 
 fn main() -> i32 {
-    let mut now=clock::timespec(0,0)
+    let mut now=clock::timespec(0,0);
     if clock::clock_gettime(clock::CLOCK_MONOTONIC(),ffi::as_mut_ptr(&mut now))!=0 {
-        return 1
+        return 1;
     }
-    assert(now.tv_nsec>=0 && now.tv_nsec<1000000000)
-    io::println("Monotonic clock reads {} s and {} ns", now.tv_sec, now.tv_nsec)
+    assert(now.tv_nsec>=0 && now.tv_nsec<1000000000);
+    io::println("Monotonic clock reads {} s and {} ns", now.tv_sec, now.tv_nsec);
     0
 }

@@ -1,22 +1,22 @@
-import std::memory as mem
-import std::core
+import std::memory as mem;
+import std::core;
 
 // Two stacks. The end of left is the front, the end of right is the back.
 pub struct VecDeque<T:Move> { left:mem::Vec<T>, right:mem::Vec<T> }
 
 fn take_end<T:Move>(near:&mut mem::Vec<T>, far:&mut mem::Vec<T>)->core::Option<T> {
-    if !near.is_empty() { return near.pop() }
-    if far.is_empty() { return core::Option::None() }
-    let half=far.len()/2
-    if half==0 || !near.try_reserve(half) { return core::Option::Some(far.remove(0)) }
-    far.reverse()
-    let value=far.pop()
+    if !near.is_empty() { return near.pop(); }
+    if far.is_empty() { return core::Option::None(); }
+    let half=far.len()/2;
+    if half==0 || !near.try_reserve(half) { return core::Option::Some(far.remove(0)); }
+    far.reverse();
+    let value=far.pop();
     for i in 0usize..half {
-        let core::Option::Some(item)=far.pop() else { break }
-        near.push(item)
+        let core::Option::Some(item)=far.pop() else { break; };
+        near.push(item);
     }
-    far.reverse()
-    near.reverse()
+    far.reverse();
+    near.reverse();
     value
 }
 
@@ -28,27 +28,27 @@ impl<T:Move> VecDeque<T> {
     pub fn allocator(&self)->mem::Allocator { self.left.allocator() }
     pub fn len(&self)->usize { self.left.len()+self.right.len() }
     pub fn is_empty(&self)->bool { self.len()==0 }
-    pub fn push_front(&mut self,x:T) { self.left.push(x) }
-    pub fn push_back(&mut self,x:T) { self.right.push(x) }
+    pub fn push_front(&mut self,x:T) { self.left.push(x); }
+    pub fn push_back(&mut self,x:T) { self.right.push(x); }
     pub fn try_push_front(&mut self,x:T)->bool { self.left.try_push(x) }
     pub fn try_push_back(&mut self,x:T)->bool { self.right.try_push(x) }
     pub fn pop_front(&mut self)->core::Option<T> { take_end(&mut self.left,&mut self.right) }
     pub fn pop_back(&mut self)->core::Option<T> { take_end(&mut self.right,&mut self.left) }
     pub fn get(&self,i:usize)->&T {
-        let n=self.left.len()
+        let n=self.left.len();
         if i<n { self.left.get(n-1-i) } else { self.right.get(i-n) }
     }
     pub fn get_mut(&mut self,i:usize)->&mut T {
-        let n=self.left.len()
+        let n=self.left.len();
         if i<n { self.left.get_mut(n-1-i) } else { self.right.get_mut(i-n) }
     }
-    pub fn clear(&mut self) { self.left.clear(); self.right.clear() }
+    pub fn clear(&mut self) { self.left.clear(); self.right.clear(); }
 }
 
 // Equal keys must have equal hashes. Keys are never exposed mutably.
 pub trait Key {
-    fn key_hash(&self)->usize
-    fn key_eq(&self,other:&Self)->bool
+    fn key_hash(&self)->usize;
+    fn key_eq(&self,other:&Self)->bool;
 }
 impl Key for usize {
     fn key_hash(&self)->usize { *self }
@@ -70,16 +70,16 @@ impl Key for u64 {
 }
 impl Key for mem::String {
     fn key_hash(&self)->usize {
-        let bytes=self.as_bytes()
-        let mut h=5381u64
-        for i in 0usize..bytes.len() { h=(h*33u64+u64(bytes[i])) & 0xffff_ffffu64 }
+        let bytes=self.as_bytes();
+        let mut h=5381u64;
+        for i in 0usize..bytes.len() { h=(h*33u64+u64(bytes[i])) & 0xffff_ffffu64; }
         usize(h)
     }
     fn key_eq(&self,other:&mem::String)->bool {
-        let a=self.as_bytes()
-        let b=other.as_bytes()
-        if a.len()!=b.len() { return false }
-        for i in 0usize..a.len() { if a[i]!=b[i] { return false } }
+        let a=self.as_bytes();
+        let b=other.as_bytes();
+        if a.len()!=b.len() { return false; }
+        for i in 0usize..a.len() { if a[i]!=b[i] { return false; } }
         true
     }
 }
@@ -98,22 +98,22 @@ pub struct HashMap<K:Move,V:Move> {
 
 // Test eight bytes for equality without cross-byte borrows.
 fn matches_byte(group:u64,tag:u64)->u64 {
-    let x=group ^ (tag*0x0101_0101_0101_0101u64)
-    let low=0x7f7f_7f7f_7f7f_7f7fu64
+    let x=group ^ (tag*0x0101_0101_0101_0101u64);
+    let low=0x7f7f_7f7f_7f7f_7f7fu64;
     ~(((x & low)+low) | x | low)
 }
 
 fn lane(bits:u64)->usize {
-    let mut x=bits
-    let mut i=0usize
-    if (x & 0xffff_ffffu64)==0 { i=4; x=x >> 32u64 }
-    if (x & 0xffffu64)==0 { i+=2; x=x >> 16u64 }
-    if (x & 0xffu64)==0 { i+=1 }
+    let mut x=bits;
+    let mut i=0usize;
+    if (x & 0xffff_ffffu64)==0 { i=4; x=x >> 32u64; }
+    if (x & 0xffffu64)==0 { i+=2; x=x >> 16u64; }
+    if (x & 0xffu64)==0 { i+=1; }
     i
 }
 
 fn mixed<K:Key>(key:&K)->u64 {
-    let h=u64(key.key_hash())
+    let h=u64(key.key_hash());
     ((h ^ (h >> 16u64)) & 0xffff_ffffu64)*2654435761u64
 }
 
@@ -129,130 +129,130 @@ impl<K:Move+Key,V:Move> HashMap<K,V> {
     pub fn values(&self)->&[V] { self.values.as_slice() }
     pub fn values_mut(&mut self)->&mut [V] { self.values.as_mut_slice() }
     fn mark(&mut self,pos:usize,tag:u64) {
-        let shift=u64(pos & 7usize)*8u64
-        let p=self.groups.get_mut(pos/8)
-        *p=(*p & ~(255u64 << shift)) | (tag << shift)
+        let shift=u64(pos & 7usize)*8u64;
+        let p=self.groups.get_mut(pos/8);
+        *p=(*p & ~(255u64 << shift)) | (tag << shift);
     }
     fn probe(&self,key:&K,hash:u64)->usize {
-        let mask=self.groups.len()-1
-        let tag=(hash >> 25u64) & 127u64
-        let mut group=usize((hash >> 7u64) & u64(mask))
-        let mut stride=0usize
-        let mut vacant=self.slots.len()
+        let mask=self.groups.len()-1;
+        let tag=(hash >> 25u64) & 127u64;
+        let mut group=usize((hash >> 7u64) & u64(mask));
+        let mut stride=0usize;
+        let mut vacant=self.slots.len();
         while true {
-            let word=self.groups[group]
-            let mut hits=matches_byte(word,tag)
+            let word=self.groups[group];
+            let mut hits=matches_byte(word,tag);
             while hits!=0 {
-                let pos=group*8+lane(hits)
-                if key.key_eq(self.keys.get(self.slots[pos]-1)) { return pos }
-                hits=hits & (hits-1)
+                let pos=group*8+lane(hits);
+                if key.key_eq(self.keys.get(self.slots[pos]-1)) { return pos; }
+                hits=hits & (hits-1);
             }
-            let free=word & 0x8080_8080_8080_8080u64
+            let free=word & 0x8080_8080_8080_8080u64;
             if free!=0 {
-                if vacant==self.slots.len() { vacant=group*8+lane(free) }
-                if matches_byte(word,255)!=0 { return vacant }
+                if vacant==self.slots.len() { vacant=group*8+lane(free); }
+                if matches_byte(word,255)!=0 { return vacant; }
             }
-            stride+=1
-            group=(group+stride) & mask
+            stride+=1;
+            group=(group+stride) & mask;
         }
         vacant
     }
     fn place(&mut self,pos:usize,idx:usize,hash:u64) {
         if self.slots[pos]==0 && ((self.groups[pos/8] >> (u64(pos & 7usize)*8u64)) & 255u64)==255 {
-            self.used+=1
+            self.used+=1;
         }
-        self.mark(pos,(hash >> 25u64) & 127u64)
-        self.slots[pos]=idx
+        self.mark(pos,(hash >> 25u64) & 127u64);
+        self.slots[pos]=idx;
     }
     fn lookup(&self,key:&K)->usize {
-        if self.is_empty() { return 0 }
+        if self.is_empty() { return 0; }
         self.slots[self.probe(key,mixed(key))]
     }
     pub fn contains_key(&self,key:&K)->bool { self.lookup(key)!=0 }
     pub fn get(&self,key:&K)->core::Option<&V> {
-        let idx=self.lookup(key)
-        if idx==0 { return core::Option::None() }
+        let idx=self.lookup(key);
+        if idx==0 { return core::Option::None(); }
         core::Option::Some(self.values.get(idx-1))
     }
     pub fn get_mut(&mut self,key:&K)->core::Option<&mut V> {
-        let idx=self.lookup(key)
-        if idx==0 { return core::Option::None() }
+        let idx=self.lookup(key);
+        if idx==0 { return core::Option::None(); }
         core::Option::Some(self.values.get_mut(idx-1))
     }
     pub fn try_reserve(&mut self,extra:usize)->bool {
-        if extra==0 { return true }
-        if !self.keys.try_reserve(extra) || !self.values.try_reserve(extra) { return false }
-        let need=self.len()+extra
-        let mut n=self.slots.len()
-        if extra<=n-n/8-self.used { return true }
-        if n==0 { n=8 }
+        if extra==0 { return true; }
+        if !self.keys.try_reserve(extra) || !self.values.try_reserve(extra) { return false; }
+        let need=self.len()+extra;
+        let mut n=self.slots.len();
+        if extra<=n-n/8-self.used { return true; }
+        if n==0 { n=8; }
         while n-n/8<need {
-            if n>(~0usize)/2 { return false }
-            n*=2
+            if n>(~0usize)/2 { return false; }
+            n*=2;
         }
-        if !self.slots.try_reserve(n-self.slots.len()) { return false }
-        if !self.groups.try_reserve(n/8-self.groups.len()) { return false }
-        self.used=0
-        self.groups.clear()
-        for i in 0usize..n/8 { self.groups.push(~0u64) }
-        self.slots.clear()
-        for i in 0usize..n { self.slots.push(0) }
+        if !self.slots.try_reserve(n-self.slots.len()) { return false; }
+        if !self.groups.try_reserve(n/8-self.groups.len()) { return false; }
+        self.used=0;
+        self.groups.clear();
+        for i in 0usize..n/8 { self.groups.push(~0u64); }
+        self.slots.clear();
+        for i in 0usize..n { self.slots.push(0); }
         for i in 0usize..self.len() {
-            let hash=mixed(self.keys.get(i))
-            let pos=self.probe(self.keys.get(i),hash)
-            self.place(pos,i+1,hash)
+            let hash=mixed(self.keys.get(i));
+            let pos=self.probe(self.keys.get(i),hash);
+            self.place(pos,i+1,hash);
         }
         true
     }
-    pub fn reserve(&mut self,extra:usize) { assert(self.try_reserve(extra)) }
+    pub fn reserve(&mut self,extra:usize) { assert(self.try_reserve(extra)); }
     pub fn insert(&mut self,key:K,value:V)->core::Option<V> {
-        let hash=mixed(&key)
-        let mut pos=0usize
+        let hash=mixed(&key);
+        let mut pos=0usize;
         if !self.is_empty() {
-            pos=self.probe(&key,hash)
-            let idx=self.slots[pos]
-            if idx!=0 { return core::Option::Some(self.values.replace(idx-1,value)) }
+            pos=self.probe(&key,hash);
+            let idx=self.slots[pos];
+            if idx!=0 { return core::Option::Some(self.values.replace(idx-1,value)); }
         }
-        let n=self.slots.len()
+        let n=self.slots.len();
         if self.is_empty() || self.used>=n-n/8 {
-            self.reserve(1)
-            pos=self.probe(&key,hash)
+            self.reserve(1);
+            pos=self.probe(&key,hash);
         }
-        self.keys.push(key)
-        self.values.push(value)
-        self.place(pos,self.len(),hash)
+        self.keys.push(key);
+        self.values.push(value);
+        self.place(pos,self.len(),hash);
         core::Option::None()
     }
     pub fn remove(&mut self,key:&K)->core::Option<V> {
-        if self.is_empty() { return core::Option::None() }
-        let hole=self.probe(key,mixed(key))
-        let idx=self.slots[hole]
-        if idx==0 { return core::Option::None() }
+        if self.is_empty() { return core::Option::None(); }
+        let hole=self.probe(key,mixed(key));
+        let idx=self.slots[hole];
+        if idx==0 { return core::Option::None(); }
         // Redirect the last dense entry before removing the old key.
         if idx!=self.len() {
-            let tail=self.keys.get(self.len()-1)
-            let last=self.probe(tail,mixed(tail))
-            self.slots[last]=idx
+            let tail=self.keys.get(self.len()-1);
+            let last=self.probe(tail,mixed(tail));
+            self.slots[last]=idx;
         }
-        self.keys.swap_remove(idx-1)
-        let old=self.values.swap_remove(idx-1)
+        self.keys.swap_remove(idx-1);
+        let old=self.values.swap_remove(idx-1);
         // Every probe visits the whole aligned group. Only groups with
         // no empty byte can have later groups depending on this one.
         if matches_byte(self.groups[hole/8],255)!=0 {
-            self.mark(hole,255)
-            self.used-=1
+            self.mark(hole,255);
+            self.used-=1;
         } else {
-            self.mark(hole,128)
+            self.mark(hole,128);
         }
-        self.slots[hole]=0
+        self.slots[hole]=0;
         core::Option::Some(old)
     }
     pub fn clear(&mut self) {
-        self.used=0
-        for i in 0usize..self.groups.len() { self.groups[i]=~0u64 }
-        self.keys.clear()
-        self.values.clear()
-        for i in 0usize..self.slots.len() { self.slots[i]=0 }
+        self.used=0;
+        for i in 0usize..self.groups.len() { self.groups[i]=~0u64; }
+        self.keys.clear();
+        self.values.clear();
+        for i in 0usize..self.slots.len() { self.slots[i]=0; }
     }
 }
 
@@ -264,7 +264,7 @@ impl<K:Move+Key> HashSet<K> {
     pub fn len(&self)->usize { self.map.len() }
     pub fn is_empty(&self)->bool { self.map.is_empty() }
     pub fn try_reserve(&mut self,extra:usize)->bool { self.map.try_reserve(extra) }
-    pub fn reserve(&mut self,extra:usize) { self.map.reserve(extra) }
+    pub fn reserve(&mut self,extra:usize) { self.map.reserve(extra); }
     pub fn keys(&self)->&[K] { self.map.keys() }
     pub fn insert(&mut self,key:K)->bool {
         match self.map.insert(key,true) { core::Option::None=>true,core::Option::Some(_)=>false }
@@ -273,34 +273,34 @@ impl<K:Move+Key> HashSet<K> {
     pub fn remove(&mut self,key:&K)->bool {
         match self.map.remove(key) { core::Option::None=>false,core::Option::Some(_)=>true }
     }
-    pub fn clear(&mut self) { self.map.clear() }
+    pub fn clear(&mut self) { self.map.clear(); }
 }
 
 #[test]
 fn replace_existing_key() {
-    let mut m=HashMap::<i32,i32>::new()
-    let k=7
-    m.insert(k,10)
-    assert(core::unwrap_or(m.insert(k,42),0)==10)
-    assert(m.len()==1)
-    assert(core::unwrap_or(m.remove(&k),0)==42)
-    assert(m.is_empty())
+    let mut m=HashMap::<i32,i32>::new();
+    let k=7;
+    m.insert(k,10);
+    assert(core::unwrap_or(m.insert(k,42),0)==10);
+    assert(m.len()==1);
+    assert(core::unwrap_or(m.remove(&k),0)==42);
+    assert(m.is_empty());
 }
 
 #[test]
 fn unique_members() {
-    let mut set=HashSet::<i32>::new()
-    let key=42
-    assert(set.insert(key))
-    assert(!set.insert(key))
-    assert(set.remove(&key))
-    assert(!set.contains(&key))
+    let mut set=HashSet::<i32>::new();
+    let key=42;
+    assert(set.insert(key));
+    assert(!set.insert(key));
+    assert(set.remove(&key));
+    assert(!set.contains(&key));
 }
 
 #[test]
 fn queue_order() {
-    let mut q=VecDeque::<i32>::new()
-    for i in 0..32 { q.push_back(i) }
-    for i in 0..32 { assert(core::unwrap_or(q.pop_front(),-1)==i) }
-    assert(q.is_empty())
+    let mut q=VecDeque::<i32>::new();
+    for i in 0..32 { q.push_back(i); }
+    for i in 0..32 { assert(core::unwrap_or(q.pop_front(),-1)==i); }
+    assert(q.is_empty());
 }

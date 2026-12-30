@@ -6,7 +6,7 @@ pub struct Ui { bytes: &mut [u8], cursor: usize, valid: bool, scope: u64 }
 
 // Stable across targets. Do not truncate a business key to the host's usize.
 pub trait WidgetKey {
-    fn widget_key(&self) -> u64
+    fn widget_key(&self) -> u64;
 }
 impl WidgetKey for u8 { fn widget_key(&self) -> u64 { u64(*self) } }
 impl WidgetKey for u32 { fn widget_key(&self) -> u64 { u64(*self) } }
@@ -26,7 +26,7 @@ impl WidgetKey for i64 {
 // Keep the identity policy here. Only the static part runs at comptime.
 // A scope distinguishes different uses of a component and keyed list items.
 fn combine(parent: u64, child: u64) -> u64 {
-    let word = (parent ^ child) * 0x9e37_79b1_85eb_ca87u64
+    let word = (parent ^ child) * 0x9e37_79b1_85eb_ca87u64;
     word ^ (word >> 32u64)
 }
 comptime fn widget_site(module: u64, caller: u64, callee: u64, ordinal: u32) -> u64 {
@@ -37,56 +37,56 @@ comptime fn widget_site(module: u64, caller: u64, callee: u64, ordinal: u32) -> 
 
 impl component::ComponentScope for Ui {
     fn enter_component(&mut self, site: u64) -> u64 {
-        let previous = self.scope
-        self.scope = combine(previous, site)
+        let previous = self.scope;
+        self.scope = combine(previous, site);
         previous
     }
     fn leave_component(&mut self, previous: u64) {
-        self.scope = previous
+        self.scope = previous;
     }
 }
 
 impl Ui {
     // Write straight into the disjoint reply buffer owned by the host.
     pub fn new(output: &mut [u8], snapshot: &[u8]) -> Ui {
-        let mut ui = Ui(output, 0, true, 0)
-        ui.string(snapshot)
+        let mut ui = Ui(output, 0, true, 0);
+        ui.string(snapshot);
         ui
     }
 
     fn byte(&mut self, value: u8) {
         if self.cursor == self.bytes.len() {
-            self.valid = false
-            return
+            self.valid = false;
+            return;
         }
-        self.bytes[self.cursor] = value
-        self.cursor += 1
+        self.bytes[self.cursor] = value;
+        self.cursor += 1;
     }
 
     fn string(&mut self, bytes: &[u8]) {
         if bytes.len() > 65535 || bytes.len() + 2 > self.bytes.len() - self.cursor {
-            self.valid = false
-            return
+            self.valid = false;
+            return;
         }
-        self.byte(u8(bytes.len() & 255usize))
-        self.byte(u8(bytes.len() >> 8usize))
-        for i in 0usize..bytes.len() { self.bytes[self.cursor + i] = bytes[i] }
-        self.cursor += bytes.len()
+        self.byte(u8(bytes.len() & 255usize));
+        self.byte(u8(bytes.len() >> 8usize));
+        for i in 0usize..bytes.len() { self.bytes[self.cursor + i] = bytes[i]; }
+        self.cursor += bytes.len();
     }
 
     #[caller_site(widget_site)]
     #[trailing]
     pub fn keyed(&mut self, key: impl WidgetKey, body: impl Fn(&mut Ui)) {
-        let site = combine(caller_site(), WidgetKey::widget_key(&key))
-        let mut scope = component::enter(self, site)
-        body(component::context(&mut scope))
+        let site = combine(caller_site(), WidgetKey::widget_key(&key));
+        let mut scope = component::enter(self, site);
+        body(component::context(&mut scope));
     }
 
     fn header(&mut self, kind: u8, site: u64) {
-        self.byte(kind)
-        let key = combine(self.scope, site)
+        self.byte(kind);
+        let key = combine(self.scope, site);
         for i in 0u64..8u64 {
-            self.byte(u8((key >> (i * 8u64)) & 255u64))
+            self.byte(u8((key >> (i * 8u64)) & 255u64));
         }
     }
 
@@ -116,12 +116,12 @@ impl Layout {
     #[caller_site(widget_site)]
     #[trailing]
     pub fn show(self, ui: &mut Ui, body: impl Fn(&mut Ui)) {
-        ui.header(self.kind, caller_site())
-        ui.byte(self.padding)
-        ui.byte(self.gap)
-        if self.kind == 4 { ui.byte(self.columns) }
-        body(ui)
-        ui.byte(0)
+        ui.header(self.kind, caller_site());
+        ui.byte(self.padding);
+        ui.byte(self.gap);
+        if self.kind == 4 { ui.byte(self.columns); }
+        body(ui);
+        ui.byte(0);
     }
 }
 
@@ -137,13 +137,13 @@ impl Text {
     #[caller_site(widget_site)]
     pub fn show(self, ui: &mut Ui) {
         if self.weight < 100 || self.weight > 900 || self.weight % 100 != 0 {
-            ui.valid = false
-            return
+            ui.valid = false;
+            return;
         }
-        ui.header(5, caller_site())
-        ui.byte(self.size)
-        ui.byte(u8(self.weight / 100))
-        ui.string(self.value)
+        ui.header(5, caller_site());
+        ui.byte(self.size);
+        ui.byte(u8(self.weight / 100));
+        ui.string(self.value);
     }
 }
 
@@ -158,41 +158,41 @@ impl Button {
 
     #[caller_site(widget_site)]
     pub fn show(self, ui: &mut Ui) {
-        ui.header(6, caller_site())
-        ui.byte(self.style)
+        ui.header(6, caller_site());
+        ui.byte(self.style);
         for i in 0u32..4u32 {
-            ui.byte(u8((self.action >> (i * 8u32)) & 255u32))
+            ui.byte(u8((self.action >> (i * 8u32)) & 255u32));
         }
-        ui.string(self.label)
+        ui.string(self.label);
     }
 }
 
 #[test]
 fn exact_fit_and_utf8() {
-    let mut bytes = [0u8; 18]
-    let mut ui = Ui::new(&mut bytes[0..18], "a")
-    text("é").show(&mut ui)
-    assert(ui.finish() == 18)
-    assert(bytes[0] == 1 && bytes[2] == 97 && bytes[3] == 5)
-    assert(bytes[14] == 2 && bytes[16] == 195 && bytes[17] == 169)
+    let mut bytes = [0u8; 18];
+    let mut ui = Ui::new(&mut bytes[0..18], "a");
+    text("é").show(&mut ui);
+    assert(ui.finish() == 18);
+    assert(bytes[0] == 1 && bytes[2] == 97 && bytes[3] == 5);
+    assert(bytes[14] == 2 && bytes[16] == 195 && bytes[17] == 169);
 }
 
 #[test]
 fn short_buffer_rejects_the_whole_reply() {
-    let mut bytes = [42u8; 16]
-    let mut ui = Ui::new(&mut bytes[0..8], "")
-    button(7, "Click").show(&mut ui)
-    assert(ui.finish() == 0 && bytes[8] == 42)
+    let mut bytes = [42u8; 16];
+    let mut ui = Ui::new(&mut bytes[0..8], "");
+    button(7, "Click").show(&mut ui);
+    assert(ui.finish() == 0 && bytes[8] == 42);
 }
 
 #[test]
 fn nested_layout_and_action_bytes() {
-    let mut bytes = [0u8; 32]
-    let mut ui = Ui::new(&mut bytes[0..32], "")
-    row().gap(8).show(&mut ui) [] |buttons| { button(0x01020304u32, "+").primary().show(buttons) }
-    assert(ui.finish() == 31)
-    assert(bytes[2] == 2 && bytes[12] == 8 && bytes[13] == 6 && bytes[22] == 1)
-    assert(bytes[23] == 4 && bytes[26] == 1 && bytes[29] == 43 && bytes[30] == 0)
+    let mut bytes = [0u8; 32];
+    let mut ui = Ui::new(&mut bytes[0..32], "");
+    row().gap(8).show(&mut ui) [] |buttons| { button(0x01020304u32, "+").primary().show(buttons); }
+    assert(ui.finish() == 31);
+    assert(bytes[2] == 2 && bytes[12] == 8 && bytes[13] == 6 && bytes[22] == 1);
+    assert(bytes[23] == 4 && bytes[26] == 1 && bytes[29] == 43 && bytes[30] == 0);
 }
 
 if comptime build::test {
@@ -204,9 +204,9 @@ if comptime build::test {
     }
 
     fn key_at(bytes: &[u8], offset: usize) -> u64 {
-        let mut key = 0u64
+        let mut key = 0u64;
         for i in 0usize..8usize {
-            key |= u64(bytes[offset + i]) << (u64(i) * 8u64)
+            key |= u64(bytes[offset + i]) << (u64(i) * 8u64);
         }
         key
     }
@@ -217,79 +217,79 @@ if comptime build::test {
 
     #[component]
     fn entry(ui: &mut Ui, action: u32) {
-        button(action, "x").show(ui)
+        button(action, "x").show(ui);
     }
 }
 
 #[test]
 fn builders_emit_only_at_show_and_preserve_their_defaults() {
-    let mut bytes = [0u8; 32]
-    let mut ui = Ui::new(&mut bytes[0..32], "")
-    let title = heading("A")
-    let small = title.font_size(12).weight(400)
-    assert(ui.finish() == 2)
-    title.show(&mut ui)
-    small.show(&mut ui)
-    assert(ui.finish() == 30)
-    assert(bytes[11] == 26 && bytes[12] == 7 && bytes[15] == 65)
-    assert(bytes[25] == 12 && bytes[26] == 4 && bytes[29] == 65)
-    let data = &bytes[0..30]
-    assert(key_at(data, 3) != key_at(data, 17))
+    let mut bytes = [0u8; 32];
+    let mut ui = Ui::new(&mut bytes[0..32], "");
+    let title = heading("A");
+    let small = title.font_size(12).weight(400);
+    assert(ui.finish() == 2);
+    title.show(&mut ui);
+    small.show(&mut ui);
+    assert(ui.finish() == 30);
+    assert(bytes[11] == 26 && bytes[12] == 7 && bytes[15] == 65);
+    assert(bytes[25] == 12 && bytes[26] == 4 && bytes[29] == 65);
+    let data = &bytes[0..30];
+    assert(key_at(data, 3) != key_at(data, 17));
 }
 
 #[test]
 fn grid_and_button_variants_keep_the_wire_format() {
-    let mut bytes = [0u8; 49]
-    let mut ui = Ui::new(&mut bytes[0..49], "")
-    let layout = grid(2).padding(24).gap(16)
+    let mut bytes = [0u8; 49];
+    let mut ui = Ui::new(&mut bytes[0..49], "");
+    let layout = grid(2).padding(24).gap(16);
     layout.show(&mut ui) [] |panel| {
-        button(7, "a").ghost().show(panel)
-        button(8, "b").show(panel)
+        button(7, "a").ghost().show(panel);
+        button(8, "b").show(panel);
     }
-    assert(ui.finish() == 49)
-    assert(bytes[2] == 4 && bytes[11] == 24 && bytes[12] == 16 && bytes[13] == 2)
-    assert(bytes[14] == 6 && bytes[23] == 2 && bytes[24] == 7)
-    assert(bytes[31] == 6 && bytes[40] == 0 && bytes[41] == 8 && bytes[48] == 0)
+    assert(ui.finish() == 49);
+    assert(bytes[2] == 4 && bytes[11] == 24 && bytes[12] == 16 && bytes[13] == 2);
+    assert(bytes[14] == 6 && bytes[23] == 2 && bytes[24] == 7);
+    assert(bytes[31] == 6 && bytes[40] == 0 && bytes[41] == 8 && bytes[48] == 0);
 }
 
 #[test]
 fn changing_button_style_keeps_the_show_site() {
-    let mut first = 0u64
+    let mut first = 0u64;
     for active in [false, true] {
-        let mut bytes = [0u8; 20]
-        let mut ui = Ui::new(&mut bytes[0..20], "")
-        let control = if active { button(2, "b").primary() } else { button(1, "a").ghost() }
-        control.show(&mut ui)
-        assert(ui.finish() == 19)
-        let key = key_at(&bytes[0..19], 3)
-        if active { assert(first == key) } else { first = key }
+        let mut bytes = [0u8; 20];
+        let mut ui = Ui::new(&mut bytes[0..20], "");
+        let control = if active { button(2, "b").primary() } else { button(1, "a").ghost() };
+        control.show(&mut ui);
+        assert(ui.finish() == 19);
+        let key = key_at(&bytes[0..19], 3);
+        if active { assert(first == key) } else { first = key; }
     }
 }
 
 #[test]
 fn scoped_keys_keep_all_bits_and_ignore_action_and_position() {
-    let mut bytes = [0u8; 128]
-    let mut ui = Ui::new(&mut bytes[0..128], "")
-    let mut action = 0u32
+    let mut bytes = [0u8; 128];
+    let mut ui = Ui::new(&mut bytes[0..128], "");
+    let mut action = 0u32;
     for project in [0u32, 1u32, 0u32] {
-        action += 1
-        ui.keyed(RowId(project, 5)) [action] |item| { entry(item, action) }
+        action += 1;
+        ui.keyed(RowId(project, 5)) [action] |item| { entry(item, action); }
     }
-    assert(ui.scope == 0)
-    assert(ui.finish() == 53)
+    assert(ui.scope == 0);
+    assert(ui.finish() == 53);
     // Three 17-byte button commands, each with a one-byte tag.
-    let data = &bytes[0..53]
-    assert(key_at(data, 3) != key_at(data, 20))
-    assert(key_at(data, 3) == key_at(data, 37))
+    let data = &bytes[0..53];
+    assert(key_at(data, 3) != key_at(data, 20));
+    assert(key_at(data, 3) == key_at(data, 37));
 }
 
 #[test]
 fn integer_widget_keys() {
-    let mut bytes = [0u8; 128]
-    let mut ui = Ui::new(&mut bytes[0..128], "")
-    ui.keyed(9u32) [] |item| { text("x").show(item) }
-    ui.keyed(9u64) [] |item| { text("x").show(item) }
-    ui.keyed(-1) [] |item| { text("x").show(item) }
-    assert(ui.finish() == 44)
-    assert(WidgetKey::widget_key(&-1i64) == ~0u64)
+    let mut bytes = [0u8; 128];
+    let mut ui = Ui::new(&mut bytes[0..128], "");
+    ui.keyed(9u32) [] |item| { text("x").show(item); }
+    ui.keyed(9u64) [] |item| { text("x").show(item); }
+    ui.keyed(-1) [] |item| { text("x").show(item); }
+    assert(ui.finish() == 44);
+    assert(WidgetKey::widget_key(&-1i64) == ~0u64);
 }

@@ -9,16 +9,16 @@ impl Copy for State {}
 fn initial() -> State { State(0, 0, 0) }
 
 fn change(value: i32, action: u32, base: u32) -> i32 {
-    if action == base { return value - 1 }
-    if action == base + 1 { return value + 1 }
-    if action == base + 2 { return 0 }
+    if action == base { return value - 1; }
+    if action == base + 1 { return value + 1; }
+    if action == base + 2 { return 0; }
     value
 }
 
 fn update(state: &mut State, action: u32) {
-    state.local_a = change(state.local_a, action, 10)
-    state.local_b = change(state.local_b, action, 20)
-    state.shared = change(change(state.shared, action, 30), action, 40)
+    state.local_a = change(state.local_a, action, 10);
+    state.local_b = change(state.local_b, action, 20);
+    state.shared = change(change(state.shared, action, 30), action, 40);
 }
 
 struct Counter { action_base: u32, title: &[u8], value: i32 }
@@ -33,28 +33,28 @@ impl Counter {
     #[component]
     fn show(self, ui: &mut plico::Ui) {
         plico::card().padding(18).gap(12).show(ui) [self] |panel| {
-            plico::text(self.title).font_size(15).weight(600).show(panel)
-            let label = fmt::format("{}", self.value)
-            plico::text(label.as_bytes()).font_size(36).weight(600).show(panel)
-            let action_base = self.action_base
+            plico::text(self.title).font_size(15).weight(600).show(panel);
+            let label = fmt::format("{}", self.value);
+            plico::text(label.as_bytes()).font_size(36).weight(600).show(panel);
+            let action_base = self.action_base;
             plico::row().gap(8).show(panel) [action_base] |buttons| {
-                plico::button(action_base, "−").ghost().show(buttons)
-                plico::button(action_base + 1, "+").primary().show(buttons)
-                plico::button(action_base + 2, "Reset").show(buttons)
+                plico::button(action_base, "−").ghost().show(buttons);
+                plico::button(action_base + 1, "+").primary().show(buttons);
+                plico::button(action_base + 2, "Reset").show(buttons);
             }
         }
     }
 }
 
 fn view(state: &State, output: &mut [u8], snapshot: &[u8]) -> usize {
-    let mut ui = plico::Ui::new(output, snapshot)
+    let mut ui = plico::Ui::new(output, snapshot);
     plico::column().padding(24).gap(16).show(&mut ui) [state] |page| {
-        plico::text("Counters").font_size(26).weight(700).show(page)
+        plico::text("Counters").font_size(26).weight(700).show(page);
         plico::grid(2).gap(16).show(page) [state] |cells| {
-            counter(10, "Local A", state.local_a).show(cells)
-            counter(20, "Local B", state.local_b).show(cells)
-            counter(30, "Shared A", state.shared).show(cells)
-            counter(40, "Shared B", state.shared).show(cells)
+            counter(10, "Local A", state.local_a).show(cells);
+            counter(20, "Local B", state.local_b).show(cells);
+            counter(30, "Shared A", state.shared).show(cells);
+            counter(40, "Shared B", state.shared).show(cells);
         }
     }
     ui.finish()
@@ -63,31 +63,31 @@ fn view(state: &State, output: &mut [u8], snapshot: &[u8]) -> usize {
 if comptime build::debug {
     #[export]
     fn deox_ui(action: u32, previous: &[u8], out: &mut [u8]) -> usize {
-        let mut state = initial()
-        if previous.len() > 0 && !state.restore(previous) { return 0 }
-        if action != 0 { update(&mut state, action) }
-        let snapshot = state.save()
+        let mut state = initial();
+        if previous.len() > 0 && !state.restore(previous) { return 0; }
+        if action != 0 { update(&mut state, action); }
+        let snapshot = state.save();
         view(&state, out, snapshot.as_slice())
     }
 } else {
     #[export]
     fn deox_native(action: u32, state: &mut State, out: &mut [u8]) -> usize {
-        let mut next = if action == 0 { initial() } else { *state }
-        if action != 0 { update(&mut next, action) }
-        let written = view(&next, out, "")
-        if written != 0 { *state = next }
+        let mut next = if action == 0 { initial() } else { *state };
+        if action != 0 { update(&mut next, action); }
+        let written = view(&next, out, "");
+        if written != 0 { *state = next; }
         written
     }
 }
 
 #[test]
 fn independent_and_shared_counts() {
-    let mut state = initial()
-    update(&mut state, 11)
-    update(&mut state, 20)
-    update(&mut state, 31)
-    update(&mut state, 41)
-    assert(state.local_a == 1 && state.local_b == -1 && state.shared == 2)
-    update(&mut state, 42)
-    assert(state.local_a == 1 && state.local_b == -1 && state.shared == 0)
+    let mut state = initial();
+    update(&mut state, 11);
+    update(&mut state, 20);
+    update(&mut state, 31);
+    update(&mut state, 41);
+    assert(state.local_a == 1 && state.local_b == -1 && state.shared == 2);
+    update(&mut state, 42);
+    assert(state.local_a == 1 && state.local_b == -1 && state.shared == 0);
 }

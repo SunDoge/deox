@@ -1,8 +1,8 @@
 fn both(b: bool) -> i32 {
-    if b { return 10 } else { return 11 }
+    if b { return 10; } else { return 11; }
 }
 fn one(b: bool) -> i32 {
-    let x = if b { return 10 } else { 1 }
+    let x = if b { return 10; } else { 1 };
     x + 10
 }
 fn nested(x: bool, y: bool) -> i32 {

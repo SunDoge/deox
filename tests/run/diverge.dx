@@ -1,11 +1,11 @@
 fn test(x: bool) -> bool { x == false }
 fn choose(x: bool) -> i32 {
-    let y = if test(x) { return 20 } else { return 22 }
+    let y = if test(x) { return 20; } else { return 22; };
 }
 fn main() -> i32 {
-    let x = 20
+    let x = 20;
     if true {
-        let x = choose(false) + choose(true)
+        let x = choose(false) + choose(true);
         x
     } else { x }
 }

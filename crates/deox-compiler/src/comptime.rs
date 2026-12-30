@@ -295,7 +295,7 @@ impl Eval<'_> {
                     frame.insert(l.0, v);
                 }
                 Stmt::Return(e) => return Err(Exit::Return(self.expr(e, frame)?)),
-                Stmt::Discard(e) => {
+                Stmt::BlockExpr(e) | Stmt::Discard(e) => {
                     self.expr(e, frame)?;
                 }
                 Stmt::Jump(br, _) => return Err(Exit::Jump(*br)),

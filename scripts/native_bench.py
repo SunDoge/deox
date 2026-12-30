@@ -33,7 +33,7 @@ def functions(root, env, args):
         f"fn step{i}(x:i32)->i32{{x+1}}\n" for i in range(count))
     # Runtime input keeps every call live. The exit code checks the changed callee.
     source = prefix + "fn main()->i32{let p=getpid();let mut n=p;\n" + "".join(
-        f"n=step{i}(n)\n" for i in range(count)) + f"n-p-{count-42}" + "}"
+        f"n=step{i}(n);\n" for i in range(count)) + f"n-p-{count-42}" + "}"
     edited = f"step{count//2}(x:i32)->i32{{x+1}}"
     src, exe = root / "main.dx", root / "program"
     step = 1

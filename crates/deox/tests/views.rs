@@ -31,18 +31,18 @@ fn native(label: &str, src: &str, trap: bool) {
 #[test]
 fn optional_values_require_explicit_handling_without_ffi() {
     let src = r#"
-        import std::core
+        import std::core;
         fn next(count:core::Option<&i32>) -> core::Option<i32> {
-            let n = count?
+            let n = count?;
             core::Option::Some(*n + 1)
         }
         fn main() -> i32 {
-            let n = 41
-            let none:core::Option<&i32> = core::Option::None()
-            assert(core::unwrap_or(next(none), 0) == 0)
-            let empty:core::Option<&[u8]> = core::Option::Some("")
-            let core::Option::Some(bytes) = empty else {return 1}
-            assert(bytes.len() == 0)
+            let n = 41;
+            let none:core::Option<&i32> = core::Option::None();
+            assert(core::unwrap_or(next(none), 0) == 0);
+            let empty:core::Option<&[u8]> = core::Option::Some("");
+            let core::Option::Some(bytes) = empty else {return 1;};
+            assert(bytes.len() == 0);
             core::unwrap_or(next(core::Option::Some(&n)), 0)
         }
     "#;
@@ -113,12 +113,12 @@ fn bounds_and_writes() {
     native(
         "mut",
         r#"fn main()->i32{
- let mut a=[10,20]
- let s=&mut a[0..2]
- s[0]=22
- let mut b=s[1]
- let r=&mut b
- *r=*r+s[0]
+ let mut a=[10,20];
+ let s=&mut a[0..2];
+ s[0]=22;
+ let mut b=s[1];
+ let r=&mut b;
+ *r=*r+s[0];
  b
 }"#,
         false,
@@ -155,7 +155,7 @@ fn warnings_are_independent() {
             "W0303",
         ),
         (
-            "fn main()->i32{let p=if true {let a=1;&a}else{return 0}; *p}",
+            "fn main()->i32{let p=if true {let a=1;&a}else{return 0;}; *p}",
             "W0303",
         ),
     ] {
@@ -179,30 +179,30 @@ fn warnings_are_independent() {
 fn view_origins_survive_calls_joins_and_loop_back_edges() {
     let src = r#"
         struct Frame { n:i32 }
-        fn draw(f:&mut Frame) {f.n+=1}
+        fn draw(f:&mut Frame) {f.n+=1;}
         fn branch(b:bool)->i32 {
-            let mut frame=Frame(40)
-            let current=&mut frame
-            draw(current)
+            let mut frame=Frame(40);
+            let current=&mut frame;
+            draw(current);
             if b {draw(&mut frame)}
-            draw(current)
+            draw(current);
             frame.n
         }
         fn repeat(n:i32)->i32 {
-            let mut frame=Frame(40)
-            let current=&mut frame
+            let mut frame=Frame(40);
+            let current=&mut frame;
             for i in 0..n {
-                draw(current)
+                draw(current);
                 draw(&mut frame)
             }
             frame.n
         }
         fn id(x:&i32)->&i32 {x}
         fn read(b:bool)->i32 {
-            let a=Frame(1)
-            let other=Frame(2)
-            let p=if b {id(&a.n)} else {id(&other.n)}
-            let moved=a
+            let a=Frame(1);
+            let other=Frame(2);
+            let p=if b {id(&a.n)} else {id(&other.n)};
+            let moved=a;
             *p
         }
         fn main()->i32 {branch(false)+repeat(1)+read(false)}
@@ -239,9 +239,9 @@ fn borrowed_method_and_inline_storage() {
  struct Buffer { values:[i32;2] }
  impl Buffer {fn view(&self)->&[i32] { &self.values[0..2] }}
  fn main()->i32 {
-    let mut buf=Buffer([20,21])
-    let v=(&buf).view()
-    buf.values[1]=22
+    let mut buf=Buffer([20,21]);
+    let v=(&buf).view();
+    buf.values[1]=22;
     v[0]+v[1]
  }
  "#;
@@ -255,10 +255,10 @@ fn freeze_pointer_and_project_writable_views() {
         "freeze",
         r#"
  fn main()->i32{
- let mut a=0
- let mut b=0
- let mut p=&mut a
- *p=if true {p=&mut b;42} else {0}
+ let mut a=0;
+ let mut b=0;
+ let mut p=&mut a;
+ *p=if true {p=&mut b;42} else {0};
  a
  }
  "#,
@@ -269,12 +269,12 @@ fn freeze_pointer_and_project_writable_views() {
         r#"
  struct View{pixels:&mut [i32]}
  fn main()->i32{
- let mut a=[0,0]
- let view=View(&mut a[0..2])
- view.pixels[1]=40
- let r=&mut view.pixels[1]
- let s=&mut *r
- *s=*r+2
+ let mut a=[0,0];
+ let view=View(&mut a[0..2]);
+ view.pixels[1]=40;
+ let r=&mut view.pixels[1];
+ let s=&mut *r;
+ *s=*r+2;
  a[1]
  }
  "#,
@@ -297,23 +297,23 @@ fn mutable_reference_arguments_reborrow_only_for_reference_parameters() {
         struct Frame { count:i32 }
         struct Add { n:i32 }
         impl Add {
-            fn show(self, frame:&mut Frame) {frame.count+=self.n}
+            fn show(self, frame:&mut Frame) {frame.count+=self.n;}
         }
-        trait Draw { fn draw(self, frame:&mut Frame) }
+        trait Draw { fn draw(self, frame:&mut Frame); }
         impl Draw for Add {
             fn draw(self, frame:&mut Frame) {self.show(frame)}
         }
-        fn add(frame:&mut Frame, n:i32) {frame.count+=n}
+        fn add(frame:&mut Frame, n:i32) {frame.count+=n;}
         fn forward<T>(target:&mut T, f:impl Fn(&mut T)) {
-            f(target)
+            f(target);
             f(target)
         }
         fn build(frame:&mut Frame) {
-            add(frame,1)
-            Add(2).show(frame)
-            Add(3).draw(frame)
-            Draw::draw(Add(4),frame)
-            forward(frame,[] |f| {add(f,10)})
+            add(frame,1);
+            Add(2).show(frame);
+            Add(3).draw(frame);
+            Draw::draw(Add(4),frame);
+            forward(frame,[] |f| {add(f,10)});
             for i in 0..3 {Add(4).show(frame)}
             assert(frame.count==42)
         }
@@ -339,7 +339,7 @@ fn mutable_reference_arguments_reborrow_only_for_reference_parameters() {
     }
     for arg in ["x", "&x"] {
         let code =
-            format!("fn add(r:&mut i32){{*r=42}} fn main()->i32 {{let mut x=0; add({arg}); x}}");
+            format!("fn add(r:&mut i32){{*r=42;}} fn main()->i32 {{let mut x=0; add({arg}); x}}");
         assert!(compile(&code, "borrow.dx", false, &mut Timer::new(false)).is_err());
     }
 }

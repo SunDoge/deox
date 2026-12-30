@@ -223,6 +223,17 @@ fn pipeline_with_bindings(
     compile_module(sources, output, timer, trace, bindings)
 }
 
+fn diagnostic(path: &str, src: &str, offset: usize, message: &str) -> String {
+    let before = &src[..offset];
+    let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
+    let col = before.rsplit('\n').next().unwrap().chars().count() + 1;
+    let code = src.split('\n').nth(line - 1).unwrap_or("");
+    format!(
+        "{path}:{line}:{col}: {message}\n{code}\n{}^",
+        " ".repeat(col - 1)
+    )
+}
+
 fn compile_module(
     sources: &Sources,
     output: Output,
@@ -234,14 +245,7 @@ fn compile_module(
     let src = sources.text.as_str();
     let report = |syntax::Error(span, msg): syntax::Error| {
         let (path, src, offset) = sources.location(span.start);
-        let before = &src[..offset];
-        let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
-        let col = before.rsplit('\n').next().unwrap().chars().count() + 1;
-        let code = src.split('\n').nth(line - 1).unwrap_or("");
-        format!(
-            "{path}:{line}:{col}: {msg}\n{code}\n{}^",
-            " ".repeat(col - 1)
-        )
+        diagnostic(path, src, offset, &msg)
     };
     let ast = parse::parse(
         src,

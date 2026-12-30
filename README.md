@@ -27,7 +27,7 @@ fn step(n:i32)->i32 { n+1 }
 
 #[test]
 fn increments() {
-    assert(step(41)==42)
+    assert(step(41)==42);
 }
 ```
 
@@ -121,14 +121,14 @@ target/debug/deox build examples/pick.dx --emit=llvm-ir -o target/pick.ll
 
 ## 语言子集
 
-```rust
+```deox
 fn pick(flag: bool, a: i32, b: i32) -> i32 {
     if flag { a } else { b }
 }
 
 fn main() -> i32 {
-    let mut x = 40
-    x = x + 2
+    let mut x = 40;
+    x = x + 2;
     pick(x == 42, x, 1)
 }
 ```
@@ -136,7 +136,7 @@ fn main() -> i32 {
 - UTF-8 文件，ASCII 标识符和 // 行注释。入口为唯一的 fn main() -> i32。
 - 函数可前向调用和递归。参数和返回类型必写。let 从初值推断类型，let mut 允许重新赋值。
 - i8、i16、i32、i64、isize、u8、u16、u32、u64、usize、f32、f64、bool，支持数值运算、显式转换、同类型相等 ==、带 else 的 if 表达式和带值的 return。
-- 分号或换行分隔语句。右花括号前无分号的尾表达式提供块值。详见[语义规则](spec/README.md)和[设计决定](spec/decisions.md)。
+- 换行视为空白。`import`、`let`、赋值、`return` 和普通表达式语句以 `;` 结束。尾表达式保留块值。无返回值的独立控制流块和尾随闭包调用可省略分号。详见[语句与分号](spec/syntax.md#语句与分号)。
 
 [deox-compiler](crates/deox-compiler) 包含前端、MIR 和 LLVM IR 生成，构建这个库无需编译原生 LLVM 工具。[deox](crates/deox) 提供 CLI、缓存、后端工具和链接。标准库与 Deox 测试用例保留在根目录的 lib/ 和 tests/。[deox-ffi](crates/deox-ffi) 是 Rust SDK 入口，[deox-macros](crates/deox-macros) 和 [deox-bindgen](crates/deox-bindgen) 共享 [deox-abi](crates/deox-abi) 的接口描述。运行 `cargo test --workspace --all-features` 覆盖核心 crate 和异步适配器。Plico 宿主依赖本地 checkout，保留[独立工作区](crates/deox-plico)。
 
@@ -194,16 +194,16 @@ target/hash
 import std::io;
 
 fn main() -> i32 {
-    io::println("Count: {}  FPS: {:.2}", 42, 59.875f32)
+    io::println("Count: {}  FPS: {:.2}", 42, 59.875f32);
     0
 }
 ```
 
-使用 `import std::core` 后，通过 `core::unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build::debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
+使用 `import std::core;` 后，通过 `core::unwrap_or` 等限定名触发模块加载。普通构建和检查跳过确定未使用的函数体，完整检查请运行 `deox check --all`。通过 `if comptime build::debug` 控制开发依赖，`#[persist]` 为开发状态生成快照方法。见[按需编译与状态恢复](spec/demand.md)和[示例](examples/restart.dx)。
 
 模块、关联函数和枚举变体统一使用 `::`，字段和实例方法使用 `.`。例如 `mem::Vec::<i32>::new()` 和 `values.push(42)`。详见[路径和实例](spec/syntax.md)。
 
-每个文件独立命名。`import app::pages::home as page` 引入当前包的页面，`page::render()` 调用其公开函数。依赖包由 `deox.toml` 中的本地路径声明。`pub` 控制跨文件访问，`#[export]` 控制 ABI 导出，两者可写成 `#[export] pub fn`。见[模块与包](spec/modules.md)。
+每个文件独立命名。`import app::pages::home as page;` 引入当前包的页面，`page::render()` 调用其公开函数。依赖包由 `deox.toml` 中的本地路径声明。`pub` 控制跨文件访问，`#[export]` 控制 ABI 导出，两者可写成 `#[export] pub fn`。见[模块与包](spec/modules.md)。
 
 标准库的 core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
 
@@ -226,7 +226,7 @@ fn adjust<T>(x: i32, comptime delta: i32) -> i32 {
 }
 
 fn main() -> i32 {
-    assert(adjust::<i32>(0, 1 + 1) == 2)
+    assert(adjust::<i32>(0, 1 + 1) == 2);
     adjust::<i32>(40, 2)
 }
 ```
@@ -297,22 +297,23 @@ echo $?
 
 在普通函数或固有方法上标记 `#[trailing]` 后，最后一个 `impl Fn` 或 `impl FnMut` 参数可以写在调用括号外。两种写法使用同一套闭包类型、捕获规则和静态分发机制。
 
-```rust
+```deox
 #[trailing]
 fn map<T, U>(value: T, transform: impl Fn(T) -> U) -> U {
     transform(value)
 }
 
 fn main() -> i32 {
-    let offset = 2
-    let a = map(40, [offset] |x| { x + offset })
-    let b = map(40) [offset] |x| { x + offset }
-    assert(a == b)
+    let offset = 2;
+    let a = map(40, [offset] |x| { x + offset });
+    let b = map(40) [offset] |x| { x + offset };
+    assert(a == b);
     b
 }
 ```
 
-- 捕获列表与调用的右括号写在同一行。无捕获时保留 `[]`，无参数时保留 `||`，没有其他实参时也保留 `()`，例如 `once() [] || { 42 }`。
+- 调用括号与捕获列表之间可以换行。无捕获时保留 `[]`，无参数时保留 `||`，没有其他实参时也保留 `()`，例如 `once() [] || { 42 }`。
+- 独立的 `repeat(4) [&mut total] |i| { total += i; }` 可以省略末尾的分号。写成 `let b = map(40) [offset] |x| { x + offset };` 时，分号结束整个绑定。
 - 调用可直接出现在条件中，例如 `if map(1) [] |x| { x == 1 } { 42 } else { 0 }`。
 - 从旧语法迁移时，将回调类型 `fn(T) -> U` 改为 `impl Fn(T) -> U`，需要修改捕获状态时使用 `impl FnMut`。将 `{ x -> ... }` 改为带捕获列表的 `[] |x| { ... }`，并显式列出外部变量。
 - 闭包可以按值传递和返回。闭包体是独立的同步函数，`return` 只退出闭包。协程挂起操作写在外层 async 函数里。内联由优化器决定。
@@ -321,14 +322,14 @@ fn main() -> i32 {
 
 ## try 块与错误传播
 
-`import std::core` 提供 `core::Result<T,E>` 和 `core::Option<T>`。[示例](examples/try.dx) 中的 `checked` 返回 `Result<i32,i32>`。
+`import std::core;` 提供 `core::Result<T,E>` 和 `core::Option<T>`。[示例](examples/try.dx) 中的 `checked` 返回 `Result<i32,i32>`。
 
-```rust
+```deox
 let value = try {
-    let x = checked(a)?
-    let y = checked(b)?
+    let x = checked(a)?;
+    let y = checked(b)?;
     x + y
-}
+};
 match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 ```
 
@@ -339,18 +340,18 @@ match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 
 ## 分配器和容器
 
-`import std::collections as c` 提供 `c::HashMap<K,V>`、`c::HashSet<K>` 和 `c::VecDeque<T>`。三者都支持 `::new()` 和 `::new_in(allocator)`。参见[事件队列示例](examples/collections.dx)和[容器接口](spec/collections.md)。
+`import std::collections as c;` 提供 `c::HashMap<K,V>`、`c::HashSet<K>` 和 `c::VecDeque<T>`。三者都支持 `::new()` 和 `::new_in(allocator)`。参见[事件队列示例](examples/collections.dx)和[容器接口](spec/collections.md)。
 
-```rust
-import std::memory as mem
+```deox
+import std::memory as mem;
 
 fn main() -> i32 {
-    let a = mem::limited_allocator(usize(128))
-    let mut values = mem::vec_in::<i32>(a)
-    values.push(40)
-    let extra = mem::box_init_in(a) [] || { 2 }
-    let mut label = mem::string_in(a)
-    label.push_str("Deox")
+    let a = mem::limited_allocator(usize(128));
+    let mut values = mem::vec_in::<i32>(a);
+    values.push(40);
+    let extra = mem::box_init_in(a) [] || { 2 };
+    let mut label = mem::string_in(a);
+    label.push_str("Deox");
     *values.get(usize(0)) + *extra.get()
 }
 ```

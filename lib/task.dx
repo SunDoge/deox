@@ -5,25 +5,25 @@ extern "C" fn dx_task_release(id:u64);
 pub struct Request { id:u64 }
 
 pub fn from_host(id:u64)->Request {
-    assert(id!=0)
+    assert(id!=0);
     Request(id)
 }
 
 impl Drop for Request {
     fn drop(self) {
-        dx_task_release(self.id)
+        dx_task_release(self.id);
     }
 }
 
 // The host installs the current executor's waker before returning Pending.
 // Spurious wakes are allowed. Dropping this frame releases a pending request.
 pub async fn join(request:Request)->i64 {
-    let mut value=0i64
-    let mut status=dx_task_poll(request.id,&mut value)
+    let mut value=0i64;
+    let mut status=dx_task_poll(request.id,&mut value);
     while status==0 {
-        wait_for_wake()
-        status=dx_task_poll(request.id,&mut value)
+        wait_for_wake();
+        status=dx_task_poll(request.id,&mut value);
     }
-    assert(status==1)
+    assert(status==1);
     value
 }

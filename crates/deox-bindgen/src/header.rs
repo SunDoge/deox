@@ -195,7 +195,7 @@ impl Bindings {
             let size = probes.integer(&format!("size_{i}"))?.0;
             let align = probes.integer(&format!("align_{i}"))?.0;
             writeln!(self.code, "#[repr(C)]\npub struct {name} {{").unwrap();
-            writeln!(self.checks,"assert(size_of::<{name}>()=={size})\nassert(align_of::<{name}>()=={align})\nlet mut off{i}=0").unwrap();
+            writeln!(self.checks,"assert(size_of::<{name}>()=={size});\nassert(align_of::<{name}>()=={align});\nlet mut off{i}=0;").unwrap();
             let mut fields = vec![];
             for (j, field) in record.fields.iter().enumerate() {
                 let cty = probes.ty(&format!("field_{i}_{j}"))?;
@@ -207,7 +207,7 @@ impl Bindings {
                 writeln!(self.code, "    pub {dx_field}: {ty},").unwrap();
                 // Evaluate the layout with the Deox target, including the
                 // alignment of arrays, nested records, and optional pointers.
-                writeln!(self.checks,"let a{i}_{j}=align_of::<{ty}>()\noff{i}=(off{i}+a{i}_{j}-1)/a{i}_{j}*a{i}_{j}\nassert(off{i}=={offset})\noff{i}+=size_of::<{ty}>()").unwrap();
+                writeln!(self.checks,"let a{i}_{j}=align_of::<{ty}>();\noff{i}=(off{i}+a{i}_{j}-1)/a{i}_{j}*a{i}_{j};\nassert(off{i}=={offset});\noff{i}+=size_of::<{ty}>();").unwrap();
                 fields.push(json!({"name":field,"type":ty,"offset":offset}));
             }
             writeln!(self.code, "}}\nimpl Copy for {name} {{}}\n").unwrap();
@@ -291,7 +291,7 @@ impl Bindings {
         for module in ["core", "ffi"] {
             let prefix = format!("{module}::");
             if self.code.contains(&prefix) || self.imports.contains(&prefix) {
-                writeln!(source, "import std::{module}").unwrap();
+                writeln!(source, "import std::{module};").unwrap();
             }
         }
         if !self.imports.is_empty() || !types.opaque.is_empty() {
@@ -310,8 +310,8 @@ impl Bindings {
     }
     fn validate(&self, source: &str, types: &Types, target: Target) -> Result<()> {
         let mut test = String::new();
-        if !types.aliases.is_empty() && !source.contains("import std::ffi\n") {
-            test.push_str("import std::ffi\n");
+        if !types.aliases.is_empty() && !source.contains("import std::ffi;\n") {
+            test.push_str("import std::ffi;\n");
         }
         test.push_str(source);
         test.push_str("\nfn main()->i32 { comptime {\n");
@@ -323,7 +323,7 @@ impl Bindings {
                 ("isize", _) => "i64",
                 _ => alias,
             };
-            writeln!(test, "assert(same_type::<{actual},{canonical}>())").unwrap();
+            writeln!(test, "assert(same_type::<{actual},{canonical}>());").unwrap();
         }
         test.push_str(&self.checks);
         test.push_str("\n}\n0 }\n");

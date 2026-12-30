@@ -4,12 +4,12 @@ struct Sample { tag: u8, value: i32, count: usize }
 extern "C" fn rust_sum(data: &[u8]) -> i32;
 
 #[export] fn dx_update(sample: &mut Sample, data: &[u8]) {
-    sample.value += rust_sum(data)
-    sample.count = data.len()
+    sample.value += rust_sum(data);
+    sample.count = data.len();
 }
 
 #[export] fn dx_first(data: &[u8], enabled: bool) -> u8 {
-    if enabled { return data[0] }
+    if enabled { return data[0]; }
     0
 }
 
@@ -17,9 +17,9 @@ extern "C" fn rust_sum(data: &[u8]) -> i32;
 struct Viewport { zoom: f32, elapsed: f64, frame: i64, color: u32 }
 
 #[export] fn dx_zoom(view: &mut Viewport, factor: f32, dt: f64, color: u32) -> i64 {
-    view.zoom *= factor
-    view.elapsed += dt
-    view.color = color
-    view.frame += 1
+    view.zoom *= factor;
+    view.elapsed += dt;
+    view.color = color;
+    view.frame += 1;
     view.frame
 }

@@ -27,10 +27,10 @@ fn tokens_and_container() {
         r#"
  import std::core; import std::stack as stacklib;
  fn main()->i32{
- let mut s=stacklib::stack()
- let z=core::unwrap_or((&mut s).pop(),0)
- (&mut s).push(40)
- (&mut s).push(2)
+ let mut s=stacklib::stack();
+ let z=core::unwrap_or((&mut s).pop(),0);
+ (&mut s).push(40);
+ (&mut s).push(2);
  z+core::unwrap_or((&mut s).pop(),0)+core::unwrap_or((&mut s).pop(),0)
  }
  "#,
@@ -155,7 +155,7 @@ fn visibility_and_abi_are_independent() {
     let build = |expr: &str| {
         compile(
             &format!(
-                "import app::pages::home as h\nimport app::pages::other\nfn main()->i32{{let s=h::state();{expr}}}"
+                "import app::pages::home as h;\nimport app::pages::other;\nfn main()->i32{{let s=h::state();{expr}}}"
             ),
             path.to_str().unwrap(),
             false,
@@ -365,17 +365,17 @@ fn paths_and_value_members_are_distinct() {
     run(
         "paths",
         r#"
-        import std::memory as mem
-        import std::core
+        import std::memory as mem;
+        import std::core;
         struct Local { value:i32 }
         enum Size { Small, Large }
         impl Size { fn initial()->Size { Size::Small() } }
         fn main()->i32 {
-            let mem=Local(40)
-            let mut values=mem::Vec::<i32>::new()
-            values.push(mem.value)
-            let item=core::Option::<i32>::Some(2)
-            let core::Option::Some(delta)=item else {return 0}
+            let mem=Local(40);
+            let mut values=mem::Vec::<i32>::new();
+            values.push(mem.value);
+            let item=core::Option::<i32>::Some(2);
+            let core::Option::Some(delta)=item else {return 0;};
             match Size::initial() {
                 Size::Small=>values[0]+delta,
                 Size::Large=>0

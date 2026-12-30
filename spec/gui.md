@@ -36,10 +36,10 @@ import std::log;
 import std::memory as mem;
 
 fn main() -> i32 {
-    let mut title = fmt::format_in(mem::allocator(), "Count: {}", 42)
-    fmt::write(&mut title, "  FPS: {:.2}", 59.875f32)
-    io::println("{}", title)
-    log::debug("bytes: {}", title.len())
+    let mut title = fmt::format_in(mem::allocator(), "Count: {}", 42);
+    fmt::write(&mut title, "  FPS: {:.2}", 59.875f32);
+    io::println("{}", title);
+    log::debug("bytes: {}", title.len());
     0
 }
 ```
@@ -68,7 +68,7 @@ import std::io;
 fn event(text: &[u8]) { io::println("[event] {}", text) }
 
 fn main() -> i32 {
-    event("clicked {} times", 42)
+    event("clicked {} times", 42);
     0
 }
 ```
@@ -82,8 +82,8 @@ import std::str;
 import std::core;
 
 fn parse_width(input: str::View) -> core::Option<f32> {
-    let core::Option::Some(pair) = str::split_once(input, "=") else { return core::Option::None() }
-    if !str::eq(str::trim(pair.left), "width") { return core::Option::None() }
+    let core::Option::Some(pair) = str::split_once(input, "=") else { return core::Option::None(); };
+    if !str::eq(str::trim(pair.left), "width") { return core::Option::None(); }
     str::parse_f32(str::trim(pair.right))
 }
 ```
@@ -102,10 +102,10 @@ import std::time;
 import std::io;
 
 fn main() -> i32 {
-    let start = time::Instant::now()
-    let budget = time::Duration::from_micros(16667)
-    let elapsed = start.elapsed()
-    io::println("{:.3} ms, budget {} µs", elapsed.as_secs_f64() * 1000, budget.as_micros())
+    let start = time::Instant::now();
+    let budget = time::Duration::from_micros(16667);
+    let elapsed = start.elapsed();
+    io::println("{:.3} ms, budget {} µs", elapsed.as_secs_f64() * 1000, budget.as_micros());
     0
 }
 ```

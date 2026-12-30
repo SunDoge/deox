@@ -18,22 +18,22 @@ fn ticks_ns()->u64 {
         dx_web_now()
     } else {
         comptime if build::wasi {
-            let mut ns=0u64
-            assert(__wasi_clock_time_get(1,1,&mut ns)==0)
+            let mut ns=0u64;
+            assert(__wasi_clock_time_get(1,1,&mut ns)==0);
             ns
         } else {
             comptime if build::windows {
-                let mut count=0i64
-                let mut frequency=0i64
-                assert(QueryPerformanceFrequency(&mut frequency)!=0 && frequency>0)
-                assert(QueryPerformanceCounter(&mut count)!=0)
-                let seconds=u64(count/frequency)
-                let fraction=f64(count%frequency)/f64(frequency)
+                let mut count=0i64;
+                let mut frequency=0i64;
+                assert(QueryPerformanceFrequency(&mut frequency)!=0 && frequency>0);
+                assert(QueryPerformanceCounter(&mut count)!=0);
+                let seconds=u64(count/frequency);
+                let fraction=f64(count%frequency)/f64(frequency);
                 seconds*1000000000+u64(fraction*1000000000)
             } else {
-                let mut stamp=[0i64;2]
-                let clock=if build::macos {6} else {1}
-                assert(clock_gettime(clock,&mut stamp)==0)
+                let mut stamp=[0i64;2];
+                let clock=if build::macos {6} else {1};
+                assert(clock_gettime(clock,&mut stamp)==0);
                 u64(stamp[0])*1000000000+u64(stamp[1])
             }
         }
@@ -44,13 +44,13 @@ pub fn now()->Instant { Instant(ticks_ns()) }
 impl Instant {
     pub fn now()->Instant { now() }
     pub fn duration_since(&self, earlier:Instant)->Duration {
-        if self.ticks<earlier.ticks {return Duration(0)}
+        if self.ticks<earlier.ticks {return Duration(0);}
         Duration(self.ticks-earlier.ticks)
     }
     pub fn elapsed(&self)->Duration { now().duration_since(*self) }
 }
 fn scaled(value:u64,unit:u64)->Duration {
-    assert(value<=~0u64/unit)
+    assert(value<=~0u64/unit);
     Duration(value*unit)
 }
 impl Duration {
@@ -59,7 +59,7 @@ impl Duration {
     pub fn from_millis(value:u64)->Duration {scaled(value,1000000)}
     pub fn from_secs(value:u64)->Duration {scaled(value,1000000000)}
     pub fn from_secs_f64(value:f64)->Duration {
-        assert(value>=0 && math::is_finite(value))
+        assert(value>=0 && math::is_finite(value));
         Duration(u64(math::round(value*1000000000)))
     }
     pub fn as_nanos(&self)->u64 {self.nanos}
@@ -73,18 +73,18 @@ impl Duration {
 
 #[test]
 fn monotonic() {
-    let a=now()
-    let b=Instant::now()
-    assert(a.duration_since(b).is_zero())
-    assert(a.elapsed().as_nanos()>=b.duration_since(a).as_nanos())
+    let a=now();
+    let b=Instant::now();
+    assert(a.duration_since(b).is_zero());
+    assert(a.elapsed().as_nanos()>=b.duration_since(a).as_nanos());
 }
 #[test]
 fn conversions() {
-    let frame=Duration::from_micros(16666)
-    assert(frame.as_nanos()==16666000)
-    assert(frame.as_millis()==16 && frame.as_secs()==0)
-    assert(Duration::from_millis(1250).as_secs_f32()==1.25)
-    assert(Duration::from_secs_f64(2.25).as_millis()==2250)
-    assert(Duration::from_secs(42).as_secs_f64()==42)
-    assert(Duration::from_nanos(0).is_zero())
+    let frame=Duration::from_micros(16666);
+    assert(frame.as_nanos()==16666000);
+    assert(frame.as_millis()==16 && frame.as_secs()==0);
+    assert(Duration::from_millis(1250).as_secs_f32()==1.25);
+    assert(Duration::from_secs_f64(2.25).as_millis()==2250);
+    assert(Duration::from_secs(42).as_secs_f64()==42);
+    assert(Duration::from_nanos(0).is_zero());
 }

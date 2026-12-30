@@ -52,11 +52,11 @@ impl Counter {
 ```
 
 ```deox
-import desk
+import desk;
 
 fn main()->i32 {
-    let mut counter = desk::Counter::new(40)
-    counter.add(2)
+    let mut counter = desk::Counter::new(40);
+    counter.add(2);
     counter.value()
 }
 ```
@@ -87,11 +87,11 @@ fn main()->i32 {
 启用 `deox-ffi` 的 `async` 功能，Rust 宿主与 SDK 共同链接一份 [deox-async](../crates/deox-async) 和一份请求表。示例用 `rlib` 接入宿主，把 Deox 编译为静态库。独立动态库若各自带有运行时，请求表会分离。导出的 Rust 异步函数接收拥有数据的参数，允许不透明对象的异步方法。同步工厂可返回实现 `futures_core::Stream` 的对象。
 
 ```deox
-let core::Result::Ok(text) = desk::lookup(mem::string("hello")).await else {return 1}
-let mut stream = desk::sequence()
+let core::Result::Ok(text) = desk::lookup(mem::string("hello")).await else { return 1; };
+let mut stream = desk::sequence();
 while true {
-    let core::Option::Some(n) = stream.next().await else {break}
-    sum += n
+    let core::Option::Some(n) = stream.next().await else { break; };
+    sum += n;
 }
 ```
 

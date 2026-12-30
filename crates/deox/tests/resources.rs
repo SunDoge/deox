@@ -41,23 +41,23 @@ fn run(name: &str, src: &str, expected: &[i32]) {
 #[test]
 fn move_and_cleanup() {
     let cases = [
-        ("transfer", "let a=R(1); let b=a", &[1][..]),
-        ("early", "let a=R(1); let b=R(2); return 42", &[2, 1]),
+        ("transfer", "let a=R(1); let b=a;", &[1][..]),
+        ("early", "let a=R(1); let b=R(2); return 42;", &[2, 1]),
         (
             "replace",
-            "let mut a=R(1); a=if true {trace(7); R(2)} else {R(3)}; trace(9)",
+            "let mut a=R(1); a=if true {trace(7); R(2)} else {R(3)}; trace(9);",
             &[7, 1, 9, 2],
         ),
-        ("reinit", "let mut a=R(1); take(a); a=R(2)", &[1, 2]),
-        ("temps", "let x=R(1).id + R(2).id; trace(x)", &[2, 1, 3]),
+        ("reinit", "let mut a=R(1); take(a); a=R(2);", &[1, 2]),
+        ("temps", "let x=R(1).id + R(2).id; trace(x);", &[2, 1, 3]),
         (
             "nested",
-            "let outer=R(1); while true { let a=R(2); while true {let b=R(3); break}; trace(4); break }",
+            "let outer=R(1); while true { let a=R(2); while true {let b=R(3); break;}; trace(4); break; }",
             &[3, 4, 2, 1],
         ),
         (
             "jump",
-            "let a=R(1); let b=R(2); pair(a,if true {return 42} else {b})",
+            "let a=R(1); let b=R(2); pair(a,if true {return 42;} else {b});",
             &[1, 2],
         ),
     ];
@@ -74,7 +74,7 @@ fn flags_and_loops() {
     run("flags", src, &[1, 9, 9, 1, 1, 2, 8]);
     run(
         "maybe_replace",
-        &program("let mut a=R(1); if true {take(a)}; a=R(2)"),
+        &program("let mut a=R(1); if true {take(a)}; a=R(2);"),
         &[1, 2],
     );
 }
@@ -88,14 +88,14 @@ fn returns_fields_methods() {
  impl R { fn get(self)->i32 { self.id } }
  struct P { x:i32 }
  impl Copy for P {}
- fn make(n:i32)->R {let x=R(n);return x}
+ fn make(n:i32)->R {let x=R(n);return x;}
  fn main()->i32 {
-    let p=P(21)
-    let q=p
-    let r=make(5)
-    trace(9)
-    let pair=Pair { b: R(2), a: R(1) }
-    trace(r.get())
+    let p=P(21);
+    let q=p;
+    let r=make(5);
+    trace(9);
+    let pair=Pair { b: R(2), a: R(1) };
+    trace(r.get());
     q.x+p.x
  }
  "#
@@ -105,15 +105,15 @@ fn returns_fields_methods() {
 #[test]
 fn reject_moves() {
     for (body, code) in [
-        ("let a=R(1); let b=a; trace(a.id)", "E0201"),
-        ("let a=R(1); if true {take(a)}; take(a)", "E0202"),
+        ("let a=R(1); let b=a; trace(a.id);", "E0201"),
+        ("let a=R(1); if true {take(a)}; take(a);", "E0202"),
         ("let a=R(1); while true {take(a)}", "E0202"),
-        ("let a=R(1); while true {take(a); continue}", "E0202"),
-        ("let mut a=R(1); a=a", "E0204"),
-        ("let p=Pair(R(1)); take(p.a)", "E0204"),
-        ("let a=R {}", "E0203"),
-        ("break", "E0205"),
-        ("continue", "E0205"),
+        ("let a=R(1); while true {take(a); continue;}", "E0202"),
+        ("let mut a=R(1); a=a;", "E0204"),
+        ("let p=Pair(R(1)); take(p.a);", "E0204"),
+        ("let a=R {};", "E0203"),
+        ("break;", "E0205"),
+        ("continue;", "E0205"),
     ] {
         let msg = ir(&(program(body) + "struct Pair {a:R}")).unwrap_err();
         assert!(msg.contains(code), "{body}: {msg}");
@@ -153,26 +153,26 @@ fn stackless_resume_and_cancel() {
         "{PRE}{}",
         r#"
 async fn child(x:R)->i32 {
-    let y=R(3)
-    trace(8)
-    yield_now()
+    let y=R(3);
+    trace(8);
+    yield_now();
     42
 }
 async fn parent(x:R, move_it:bool)->i32 {
     if move_it {take(x)}
-    let first=R(1)
+    let first=R(1);
     child(R(2)).await
 }
 fn main()->i32 {
-    let fresh=parent(R(4),false)
-    let mut suspended=parent(R(5),true)
-    poll(&mut suspended)
-    trace(9)
-    let mut complete=parent(R(6),false)
-    poll(&mut complete)
-    poll(&mut complete)
-    poll(&mut complete)
-    trace(7)
+    let fresh=parent(R(4),false);
+    let mut suspended=parent(R(5),true);
+    poll(&mut suspended);
+    trace(9);
+    let mut complete=parent(R(6),false);
+    poll(&mut complete);
+    poll(&mut complete);
+    poll(&mut complete);
+    trace(7);
     result(&complete)
 }"#
     );
@@ -218,7 +218,7 @@ fn outer()->Wrap<Fixed>{ Wrap(make(42)) }
 fn inspect<T>(x:&T)->i32 { 42 }
 fn identity<T:Move>(x:T)->T{x}
 fn main()->i32{
-  let x=outer()
+  let x=outer();
   identity(inspect(&x.item))
 }"#;
     assert!(
@@ -250,19 +250,19 @@ fn trailing_ownership_and_async() {
 #[trailing]
 fn once(f:impl Fn()->i32)->i32 { f() }
 #[trailing]
-fn run(x:R,f:impl Fn(&R)->i32)->i32 { return f(&x) }
+fn run(x:R,f:impl Fn(&R)->i32)->i32 { return f(&x); }
 async fn task()->i32 {
-    let value=R(1)
-    let work=[move value] || {value.id}
-    yield_now()
-    let n=once(work)
+    let value=R(1);
+    let work=[move value] || {value.id};
+    yield_now();
+    let n=once(work);
     run(R(2)) [n] |r| {r.id + n + 39}
 }
 fn main()->i32 {
-    let mut a=task()
-    poll(&mut a)
-    trace(9)
-    poll(&mut a)
+    let mut a=task();
+    poll(&mut a);
+    trace(9);
+    poll(&mut a);
     result(&a)
 }"#
     );
@@ -283,23 +283,23 @@ fn try_cleanup() {
         "import std::core;{PRE}{}",
         r#"
 fn attempt(fail:bool)->core::Result<R,R>{
-    if fail {return core::Result::<R,R>::Err(R(5))}
+    if fail {return core::Result::<R,R>::Err(R(5));}
     core::Result::<R,R>::Ok(R(3))
 }
 fn work(fail:bool)->core::Result<i32,R>{
-    let outer=R(1)
+    let outer=R(1);
     let r=try {
-        let inner=R(2)
-        let value=attempt(fail)?
-        trace(8)
+        let inner=R(2);
+        let value=attempt(fail)?;
+        trace(8);
         value.id
-    }
-    trace(7)
+    };
+    trace(7);
     r
 }
 fn main()->i32{
-    let a=work(true)
-    let b=work(false)
+    let a=work(true);
+    let b=work(false);
     match a {core::Result::Err(ref x)=>x.id+37,core::Result::Ok(_)=>0}
 }"#
     );
@@ -311,23 +311,23 @@ fn try_short_circuit_and_loop_edges() {
     let src = r#"
 import std::core;
 fn step(n:i32)->core::Option<i32>{
-    trace(n)
-    if n==2 {return core::Option::<i32>::None()}
+    trace(n);
+    if n==2 {return core::Option::<i32>::None();}
     core::Option::Some(n)
 }
 fn main()->i32 {
-    let mut i=0
+    let mut i=0;
     let output=try {
         while i<5 {
-            i=i+1
-            step(i)?
-            if i==1 {continue}
+            i=i+1;
+            step(i)?;
+            if i==1 {continue;}
             trace(8)
         }
-        trace(9)
+        trace(9);
         0
-    }
-    trace(3)
+    };
+    trace(3);
     core::unwrap_or(output,42)
 }"#;
     run("try-loop", src, &[1, 2, 3]);
@@ -410,33 +410,33 @@ fn async_owned_results_transfer_once_and_drop_on_cancel() {
             async fn fetch(&self)->R { make(R(self.n)).await }
         }
         async fn read()->i32 {
-            let source=Source(5)
-            let obj=source.fetch().await
+            let source=Source(5);
+            let obj=source.fetch().await;
             obj.id+37
         }
-        fn fresh(){let t=make(R(1))}
+        fn fresh(){let t=make(R(1));}
         fn pending(){let mut t=make(R(2));assert(!poll(&mut t))}
         fn ready(){
-            let mut t=make(R(3))
-            assert(!poll(&mut t))
-            assert(poll(&mut t))
+            let mut t=make(R(3));
+            assert(!poll(&mut t));
+            assert(poll(&mut t));
             assert(poll(&mut t))
         }
         fn consumed(){
-            let mut t=make(R(4))
-            assert(!poll(&mut t))
-            assert(poll(&mut t))
-            take(result(&mut t))
+            let mut t=make(R(4));
+            assert(!poll(&mut t));
+            assert(poll(&mut t));
+            take(result(&mut t));
             trace(40)
         }
         fn main()->i32 {
-            fresh()
-            pending()
-            ready()
-            consumed()
-            let mut t=read()
-            assert(!poll(&mut t))
-            assert(poll(&mut t))
+            fresh();
+            pending();
+            ready();
+            consumed();
+            let mut t=read();
+            assert(!poll(&mut t));
+            assert(poll(&mut t));
             result(&t)
         }
     "#

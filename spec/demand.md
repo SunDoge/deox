@@ -6,7 +6,7 @@
 
 ```deox
 if comptime build::debug {
-    import app::inspector
+    import app::inspector;
 }
 
 fn main() -> i32 {
@@ -30,8 +30,8 @@ pixi run target/debug/deox build examples/restart.dx -O2 --profile debug --timin
 ## 显式引入模块
 
 ```deox
-import std::core
-import app::theme
+import std::core;
+import app::theme;
 
 fn main() -> i32 {
     core::unwrap_or(core::Option::Some(42), 0)
@@ -43,7 +43,7 @@ fn main() -> i32 {
 ## 开发状态快照
 
 ```deox
-import std::memory as mem
+import std::memory as mem;
 
 #[persist]
 struct State {

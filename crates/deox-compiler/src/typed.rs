@@ -562,6 +562,7 @@ impl<'a> Checker<'a> {
         let mut stmts = vec![];
         let mut exited = false;
         for stmt in b.stmts {
+            let require_unit = matches!(stmt, Stmt::BlockExpr(_));
             let s = match stmt {
                 Stmt::Jump(br, span) => {
                     if self.loops == 0 {
@@ -633,8 +634,14 @@ impl<'a> Checker<'a> {
                     exited = true;
                     Stmt::Return(e)
                 }
-                Stmt::Discard(e) => {
+                Stmt::BlockExpr(e) | Stmt::Discard(e) => {
+                    let end = e.span.after();
                     let e = self.expr(e)?;
+                    if require_unit && !matches!(e.info, Ty::Unit | Ty::Never) {
+                        return Err(end.error(
+                            "E0109 add ';' to discard the block value or parenthesize the block to use its result",
+                        ));
+                    }
                     exited |= e.info == Ty::Never;
                     Stmt::Discard(e)
                 }

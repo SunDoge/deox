@@ -1,7 +1,7 @@
 #[trailing]
 fn repeat(n: i32, action: impl FnMut(i32)) {
     for i in 0..n {
-        action(i)
+        action(i);
     }
 }
 
@@ -11,9 +11,9 @@ fn map<T, U>(value: T, transform: impl Fn(T) -> U) -> U {
 }
 
 fn main() -> i32 {
-    let mut total = 0
+    let mut total = 0;
     repeat(4) [&mut total] |i| {
-        total += i
+        total += i;
     }
     map(total) [] |x| { x * 7 }
 }

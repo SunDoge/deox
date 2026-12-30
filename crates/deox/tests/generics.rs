@@ -46,10 +46,10 @@ fn conflict_and_well_formedness() {
         "impl<T> Hash for Vec<Option<T>> {}",
         "type A=B type B=A",
         "fn unused<T>(x:&T)->u64{x.hash()}",
-        "trait Bad{fn a(self)->i32 fn a(self)->i32}",
+        "trait Bad{fn a(self)->i32; fn a(self)->i32}",
         "fn invalid<T>(x:T)->i32{let a=x;let b=x;0}",
         "struct Pair<A,B>{a:A,b:B} impl<T> Hash for Pair<T,T>{}",
-        "trait Bad{fn a(&self)->i32} impl Bad for Image {fn a(self)->i32{0}}",
+        "trait Bad{fn a(&self)->i32;} impl Bad for Image {fn a(self)->i32{0}}",
     ] {
         assert!(ir(&format!("{HASH}\n{decl}")).is_err(), "{decl}")
     }
@@ -58,11 +58,11 @@ fn conflict_and_well_formedness() {
 fn qualified_methods_and_priority() {
     let base = r#"
  struct Data{x:i32}
- trait A{fn read(&self)->i32}
- trait B{fn read(&self)->i32}
+ trait A{fn read(&self)->i32;}
+ trait B{fn read(&self)->i32;}
  impl A for Data{fn read(&self)->i32{self.x}}
  impl B for Data{fn read(&self)->i32{2}}
- type Db=Data
+ type Db=Data;
  fn get(x:&Db)->i32{x.read()}
  fn main()->i32{let d=Data(40);get(&d)}
  "#;
@@ -80,7 +80,7 @@ fn qualified_methods_and_priority() {
 fn one_hundred_calls_one_body() {
     let calls = "digest(&x);".repeat(99);
     let src = format!(
-        "trait Hash{{fn hash(&self)->i32}} struct X{{n:i32}} impl Hash for X{{fn hash(&self)->i32{{self.n}}}} fn digest<T:Hash>(x:&T)->i32{{x.hash()}} fn main()->i32{{let x=X(42);{calls}digest::<X>(&x)}}"
+        "trait Hash{{fn hash(&self)->i32;}} struct X{{n:i32}} impl Hash for X{{fn hash(&self)->i32{{self.n}}}} fn digest<T:Hash>(x:&T)->i32{{x.hash()}} fn main()->i32{{let x=X(42);{calls}digest::<X>(&x)}}"
     );
     let stats = run("count", &src);
     for line in [
@@ -108,12 +108,12 @@ fn generic_copy_and_scalar_impl() {
     let src = r#"
  struct Pair<T>{left:T,right:T}
  impl<T:Copy> Copy for Pair<T>{}
- trait Count { fn count(&self)->i32 }
+ trait Count { fn count(&self)->i32; }
  impl Count for i32 { fn count(&self)->i32{*self} }
  fn twice<T:Copy>(x:T)->Pair<T>{Pair(x,x)}
  fn main()->i32{
- let a=twice(21)
- let b=a
+ let a=twice(21);
+ let b=a;
  (&a.left).count()+b.right
  }
  "#;
@@ -144,7 +144,7 @@ fn once(f:impl Fn()->i32)->i32 { f() }
 #[trailing]
 fn forward(f:impl Fn()->i32)->i32 { once() [move f] || { f() } }
 fn main()->i32 {
-    let x=10
+    let x=10;
     forward() [] || { pair() [] |x,y| { x+y } }
 }"#,
     );
@@ -158,8 +158,8 @@ impl X {
 }
 fn yes()->bool{true}
 fn main()->i32{
-    let x=X{n:40}
-    while yes() {break}
+    let x=X{n:40};
+    while yes() {break;}
     if yes() { (&x).map() [] |v| { v+2 } } else { 0 }
 }"#,
     );
@@ -199,15 +199,15 @@ fn try_blocks() {
 import std::core;
 fn pass<T,E>(r:core::Result<T,E>)->core::Result<T,E>{try {r?}}
 fn inc(v:core::Option<i32>)->core::Option<i32>{
-    let x=v?
+    let x=v?;
     core::Option::Some(x+1)
 }
 fn main()->i32{
     let x=try {
-        let y=try { inc(core::Option::<i32>::None())? + 10 }
-        let a=core::unwrap_or(y,40)
+        let y=try { inc(core::Option::<i32>::None())? + 10 };
+        let a=core::unwrap_or(y,40);
         pass(core::Result::<i32,i32>::Ok(a))?+2
-    }
+    };
     match x { core::Result::Ok(n)=>n, core::Result::Err(_)=>0 }
 }"#,
     );
@@ -217,14 +217,14 @@ fn main()->i32{
 import std::core;
 #[trailing]
 fn apply(cb:impl Fn()->core::Result<i32,i32>)->core::Result<bool,i32>{
-    let n=cb()?
+    let n=cb()?;
     core::Result::<bool,i32>::Ok(n==42)
 }
 fn main()->i32{
     let value=try {
-        let b=apply() [] || { try {core::Result::<i32,i32>::Err(42)?} }?
+        let b=apply() [] || { try {core::Result::<i32,i32>::Err(42)?} }?;
         if b {1} else {0}
-    }
+    };
     match value {core::Result::Err(e)=>e, core::Result::Ok(_)=>0}
 }"#,
     );
@@ -234,16 +234,16 @@ fn main()->i32{
 import std::core;
 async fn task()->i32{
     let answer=try {
-        let x=core::Option::Some(41)?
-        yield_now()
+        let x=core::Option::Some(41)?;
+        yield_now();
         x+1
-    }
+    };
     core::unwrap_or(answer,0)
 }
 fn main()->i32{
-    let mut t=task()
-    poll(&mut t)
-    poll(&mut t)
+    let mut t=task();
+    poll(&mut t);
+    poll(&mut t);
     result(&t)
 }"#,
     );
@@ -252,8 +252,8 @@ fn main()->i32{
         r#"
 import std::core;
 fn main()->i32{
-    let ok=try::<core::Result<(),i32>> {}
-    let x=try::<core::Option<i32>> {42}
+    let ok=try::<core::Result<(),i32>> {};
+    let x=try::<core::Option<i32>> {42};
     match ok {core::Result::Ok=>core::unwrap_or(x,0), core::Result::Err(_)=>0}
 }"#,
     );
@@ -282,10 +282,10 @@ fn save(f:impl Fn(i32)->i32)->impl Fn(i32)->i32 { f }
 fn run(f:impl FnMut()->i32)->i32 { f() }
 fn flags()->[bool;2]{[false,true]}
 fn main()->i32{
-    let offset=2
-    let add=save() [offset] |n| {n+offset}
-    let i:usize=0
-    assert(flags()[i] || true)
+    let offset=2;
+    let add=save() [offset] |n| {n+offset};
+    let i:usize=0;
+    assert(flags()[i] || true);
     run() [move add] || {add(40)}
 }"#;
     let ordinary = src
@@ -310,8 +310,8 @@ fn numeric_bounds_share_specialization_and_ctfe() {
         comptime fn half<T:Float>(x:T)->T{x*0.5}
         fn literal<T:Number>()->T{256}
         fn main()->i32{
-            assert(comptime(half(1f32))==0.5)
-            assert(comptime(math::clamp(42,0,12))==12)
+            assert(comptime(half(1f32))==0.5);
+            assert(comptime(math::clamp(42,0,12))==12);
             i32(twice(21u32))
         }"#;
     let compile = |text: &str| {
@@ -339,12 +339,12 @@ fn argument_impl_traits_are_independently_inferred() {
     run(
         "anonymous",
         r#"
-        trait Key {fn value(&self)->i32}
+        trait Key {fn value(&self)->i32;}
         impl Key for i32 {fn value(&self)->i32 {*self}}
         struct Record {n:i32}
         impl Key for Record {fn value(&self)->i32 {self.n}}
         fn sum<T: Key>(a:T, b:impl Key+Copy, c:impl Key)->i32 {
-            let copied=b
+            let copied=b;
             a.value()+b.value()+copied.value()+c.value()
         }
         fn main()->i32 {sum::<i32>(12,10,Record(10))}
@@ -357,40 +357,40 @@ fn postfix_await_chains_and_propagates_errors() {
     run(
         "postfix-await",
         r#"
-import std::core
+import std::core;
 struct Value{n:i32}
 impl Value{
     fn add(&self,n:i32)->i32{self.n+n}
 }
 fn count(c:&mut i32)->i32{*c+=1;*c}
 async fn request(x:i32)->core::Result<Value,i32>{
-    yield_now()
-    yield_now()
+    yield_now();
+    yield_now();
     if x==1 {core::Result::<Value,i32>::Ok(Value(40))}
     else {core::Result::<Value,i32>::Err(x)}
 }
 async fn read(x:i32)->core::Result<i32,i32>{
     let n=request(x)
         .await?
-        .add(1)
+        .add(1);
     core::Result::<i32,i32>::Ok(n)
 }
 async fn value()->i32 {yield_now();1}
 async fn test()->i32 {
-    let mut c=0
-    let core::Result::Ok(n)=read(count(&mut c)).await else {return 1}
-    let core::Result::Err(e)=read(count(&mut c)).await else {return 2}
-    assert(c==2 && e==2)
-    let mut a=value()
-    let mut b=value()
-    assert((&mut a).await==1)
+    let mut c=0;
+    let core::Result::Ok(n)=read(count(&mut c)).await else {return 1;};
+    let core::Result::Err(e)=read(count(&mut c)).await else {return 2;};
+    assert(c==2 && e==2);
+    let mut a=value();
+    let mut b=value();
+    assert((&mut a).await==1);
     n+b.await
 }
 fn main()->i32{
-    let mut task=test()
-    let mut pending=0
-    while !poll(&mut task){pending+=1}
-    assert(pending==6)
+    let mut task=test();
+    let mut pending=0;
+    while !poll(&mut task){pending+=1;}
+    assert(pending==6);
     result(&task)
 }"#,
     );

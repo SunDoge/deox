@@ -2,17 +2,44 @@
 
 完整程序见 [modern.dx](../examples/modern.dx)，正反例见 [modern.rs](../crates/deox/tests/modern.rs)。
 
+## 语句与分号
+
+换行和空格一样分隔词法单元。`//` 注释到行尾结束。把 `let n = 44 - 2;` 中的减号移到下一行，结果仍然是 42。
+
+```deox
+fn choose(ready: bool) -> i32 {
+    let x = if ready { 42 } else { 0 };
+    if x == 0 { return 1; }
+    x
+}
+```
+
+分号结束整条语句。判断是否需要分号时，先看最外层的语法。
+
+| 写法 | 结尾规则 |
+| --- | --- |
+| `import std::core;`、`type Count = i32;`、trait 方法原型、外部函数和不透明类型声明 | 必须写 `;` |
+| `let x = …;`、`let … else { … };`、`x = …;`、`x += …;` | 必须写 `;`，右侧可以是 `if`、`match`、`try` 或尾随闭包调用 |
+| `return;`、`return x;`、`break;`、`continue;` | 必须写 `;`，紧接右花括号时也一样 |
+| 普通表达式语句，如 `draw();` | 用 `;` 丢弃结果。块末尾不带分号的表达式提供块的值 |
+| 独立的 `if`、`if let`、`match`、`comptime` 等控制流块 | 结果为 `()` 或所有路径都跳出时可省略 `;`。丢弃其他值时必须加 `;`，包括 `try` 块的结果 |
+| `while`、`for` 和独立的[尾随闭包调用](#尾随闭包) | 可以省略 `;`。即使调用有返回值，后面还有语句时也能直接结束调用 |
+
+独立块后可以直接接下一条语句，包括以 `*p =` 开头的写入。`.` 成员访问和 `?` 会继续前面的表达式。需要对语句开头的块结果做运算、调用或索引时，先用圆括号分组，例如 `(if ready { 44 } else { 2 }) - 2`。在赋值右侧等值位置可以直接续写运算，例如 `let n = if ready { 44 } else { 2 } - 2;`。
+
+`match` 的表达式分支之间用逗号分隔。花括号包裹的分支和最后一个分支可省略逗号。
+
 ## 路径和实例
 
 模块、类型、Trait 和变体之间使用 `::`。实例的字段和方法使用 `.`。模块与同名局部值可以共存。编译器只将路径用作模块依赖，访问值的字段不会触发模块加载。构建属性也写成路径，如 `build::debug`。
 
 ```deox
-import std::memory as mem
-import std::core
+import std::memory as mem;
+import std::core;
 
 fn main()->i32 {
-    let mut v = mem::Vec::<i32>::new()
-    v.push(42)
+    let mut v = mem::Vec::<i32>::new();
+    v.push(42);
     match v.pop() {
         core::Option::Some(n) => n,
         core::Option::None => 0
@@ -27,17 +54,17 @@ fn main()->i32 {
 所有类型都没有隐式的空值。`null` 是保留字，不能用作表达式。整数 `0` 不能转换成指针或引用。需要表达缺失时，写 `core::Option<T>`，其中 `T` 可以是普通值、引用、切片或指针。空字符串和空切片仍是值，`Some("")` 和 `None()` 可以明确区分。
 
 ```deox
-import std::core
+import std::core;
 
 fn next(count:core::Option<&i32>) -> core::Option<i32> {
-    let n = count?
+    let n = count?;
     core::Option::Some(*n + 1)
 }
 
 fn main() -> i32 {
-    let n = 41
-    let none:core::Option<&i32> = core::Option::None()
-    assert(core::unwrap_or(next(none), 0) == 0)
+    let n = 41;
+    let none:core::Option<&i32> = core::Option::None();
+    assert(core::unwrap_or(next(none), 0) == 0);
     core::unwrap_or(next(core::Option::Some(&n)), 0)
 }
 ```
@@ -53,9 +80,9 @@ fn main() -> i32 {
 ```deox
 let value = request(input)
     .await?
-    .value()
-let mut task = read()
-let n = task.await + 1
+    .value();
+let mut task = read();
+let n = task.await + 1;
 ```
 
 `await` 是保留字。只接受 `expr.await`，旧的前缀调用和 `expr.await()` 均报 E0701。命名任务需要可变绑定，等待时按可变引用访问原帧。状态、取消和结果所有权见[异步互操作](async.md)。
@@ -65,28 +92,28 @@ let n = task.await + 1
 类型位置写 `Vec<Pixel>`，声明写 `fn id<T>(x: T) -> T`。表达式显式指定泛型实参时必须写 `::<...>`。能推断实参时可以直接写 `id(42)`。
 
 ```deox
-let mut pixels: Vec<Pixel> = Vec::<Pixel>::new_in(allocator())
-let n = id::<usize>(42)
-let item = Box::<Pixel>::init_in(allocator()) [] || { Pixel { red: 1, green: 2 } }
+let mut pixels: Vec<Pixel> = Vec::<Pixel>::new_in(allocator());
+let n = id::<usize>(42);
+let item = Box::<Pixel>::init_in(allocator()) [] || { Pixel { red: 1, green: 2 } };
 ```
 
 表达式中的 `<` 不根据空格猜测泛型调用。`both(lo<hi,hi>(lo))` 的两个实参都是比较表达式。
 
 点调用根据方法签名自动借用接收者。调用 `&mut self` 方法需要可写位置，按值方法仍遵守移动规则。传普通值给引用参数时仍需显式借用。已有的 `&mut T` 局部绑定传给声明为 `&mut T` 的形参时会[自动重借用](views.md)，可连续调用 `a.show(ui)`、`b.show(ui)`。只有声明标记了 `#[trailing]` 的函数和方法允许尾随 lambda。
 
-函数和回调签名省略返回类型时默认返回 `()`。裸 `return` 后可接换行、分号或右花括号。返回值需从同一行开始。
+函数和回调签名省略返回类型时默认返回 `()`。用 `return;` 提前返回 `()`。带值的 `return` 允许在关键字和表达式之间换行。
 
 ## 类型上下文与更新
 
 局部标注、返回类型、已知参数和字段类型可以为字面量、枚举和记录提供上下文。不会从后续语句倒推局部变量类型。
 
 ```deox
-let red: u8 = 0xff
-let p: Pixel = .{ red, green: 0b1010 }
-let value: core::Option<Pixel> = core::Option::Some(p)
+let red: u8 = 0xff;
+let p: Pixel = .{ red, green: 0b1010 };
+let value: core::Option<Pixel> = core::Option::Some(p);
 ```
 
-具名初始化也可写 `Pixel { red, green: 10 }`。同名字段省略值时取当前作用域的变量。没有期望类型的 `let x = core::Option::None()` 会报错。
+具名初始化也可写 `Pixel { red, green: 10 }`。同名字段省略值时取当前作用域的变量。没有期望类型的 `let x = core::Option::None();` 会报错。
 
 整数支持十进制、十六进制、八进制、二进制和下划线分组。后缀可以是 `i8`、`i16`、`i32`、`i64`、`isize`、`u8`、`u16`、`u32`、`u64` 或 `usize`。无上下文时默认 i32。越界字面量报错。`isize` 和 `usize` 使用目标指针宽度，前者与定宽有符号整数一样在加减乘时回绕，后者检查溢出。
 
@@ -102,15 +129,15 @@ let value: core::Option<Pixel> = core::Option::Some(p)
 
 ```deox
 for i in 0..=2 {
-    let core::Option::Some(p) = pixel(u8(i)) else { continue }
-    pixels.push(p)
+    let core::Option::Some(p) = pixel(u8(i)) else { continue; };
+    pixels.push(p);
 }
 for (i, p) in (&mut pixels).enumerate() {
-    if i == 0 { p.red += 1 }
+    if i == 0 { p.red += 1; }
 }
 ```
 
-`if let core::Option::Some(x) = value { ... }` 在成功分支绑定载荷，可接 else。`let core::Option::Some(x) = value else { return }` 的失败分支必须退出当前执行路径。两者支持单层枚举模式。
+`if let core::Option::Some(x) = value { ... }` 在成功分支绑定载荷，可接 else。`let core::Option::Some(x) = value else { return; };` 的失败分支必须退出当前执行路径。两者支持单层枚举模式。
 
 `..` 排除上界，`..=` 包含上界，切片也支持闭区间。整数循环起止值各求值一次，闭区间允许终点为类型最大值。
 
@@ -130,10 +157,10 @@ fn adder(n: i32) -> impl Fn(i32) -> i32 {
 }
 
 fn main() -> i32 {
-    let plus = adder(2)
-    let mut total = 0
-    let mut add = [&mut total] |x: i32| { total += x }
-    add(apply(plus, 40))
+    let plus = adder(2);
+    let mut total = 0;
+    let mut add = [&mut total] |x: i32| { total += x; };
+    add(apply(plus, 40));
     total
 }
 ```
@@ -151,23 +178,25 @@ fn main() -> i32 {
 
 含 `mut x` 或 `&mut x` 的闭包具有 `FnMut` 签名，局部调用需要 `let mut`。其余闭包具有 `Fn` 签名。普通自由函数可在参数和返回位置写 `impl Fn(...)` 或 `impl FnMut(...)`，Fn 可以传给要求 FnMut 的参数，反向传递会报错。闭包参数按值传入，形参 `impl FnMut` 可直接调用。返回闭包的函数使用尾表达式或末尾的 return。返回的具体类型必须唯一，编译器拒绝直接返回借用局部变量的闭包。泛型和间接引用仍受现有借用检查能力限制。
 
-局部闭包写明参数类型，如 `[] |x: i32| { x + 1 }`。直接传给已知签名的函数或直接作为工厂尾表达式时，可以省略上下文已确定的参数类型。结果从尾表达式推断，或写成 `[] |x: i32| -> i32 { return x }`。
+局部闭包写明参数类型，如 `[] |x: i32| { x + 1 }`。直接传给已知签名的函数或直接作为工厂尾表达式时，可以省略上下文已确定的参数类型。结果从尾表达式推断，或写成 `[] |x: i32| -> i32 { return x; }`。
 
 每个闭包表达式有独立的匿名结构体类型。捕获存储在结构体字段中，调用复用泛型特化并直接分发，无需为环境单独分配堆内存。同一工厂在相同特化下产生的闭包可放入同一个 Vec。不同表达式即使签名相同仍有不同类型。当前不支持动态类型擦除和消费自身的 FnOnce。
 
 ## 尾随闭包
 
-`#[trailing]` 只开启调用语法。普通函数或固有方法的最后一个参数必须声明为 `impl Fn(...)` 或 `impl FnMut(...)`。标记后仍可使用普通调用。尾随实参必须是闭包字面量，捕获列表与调用右括号在同一行。调用括号、捕获列表和参数分隔符都必须保留。
+`#[trailing]` 只开启调用语法。普通函数或固有方法的最后一个参数必须声明为 `impl Fn(...)` 或 `impl FnMut(...)`。标记后仍可使用普通调用。尾随实参必须是闭包字面量，捕获列表可以在调用右括号后换行。调用括号、捕获列表和参数分隔符都必须保留。
+
+调用以尾随闭包的 `}` 结束时，可以独立成句。在块末尾省略分号会保留调用结果，写分号则丢弃结果。普通调用 `run([] || { draw(); });` 作为语句时仍需要分号。若继续写 `.finish()` 或 `?`，按完整表达式判断结尾。闭包体内的语句遵循同样的规则。
 
 ```deox
 #[trailing]
 fn apply(x: i32, f: impl Fn(i32) -> i32) -> i32 { f(x) }
 
 fn main() -> i32 {
-    let offset = 2
-    let a = apply(40, [offset] |x| { x + offset })
-    let b = apply(40) [offset] |x| { x + offset }
-    assert(a == b)
+    let offset = 2;
+    let a = apply(40, [offset] |x| { x + offset });
+    let b = apply(40) [offset] |x| { x + offset };
+    assert(a == b);
     b
 }
 ```

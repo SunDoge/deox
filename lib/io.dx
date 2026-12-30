@@ -5,28 +5,28 @@ struct Stream { fd: i32, used: usize }
 fn start(fd:i32) -> Stream { Stream(fd,0) }
 fn finish(out:&mut Stream, data:&mut [u8;512]) {
     if out.used > 0 {
-        send(out.fd, &data[0..out.used])
-        out.used = 0
+        send(out.fd, &data[0..out.used]);
+        out.used = 0;
     }
 }
 fn put(out:&mut Stream, data:&mut [u8;512], bytes:&[u8]) {
     if bytes.len() > 512usize - out.used {
-        finish(&mut *out, &mut *data)
+        finish(&mut *out, &mut *data);
         if bytes.len() > 512 {
-            send(out.fd,bytes)
-            return
+            send(out.fd,bytes);
+            return;
         }
     }
-    for i in 0usize..bytes.len() { data[out.used + i] = bytes[i] }
-    out.used += bytes.len()
+    for i in 0usize..bytes.len() { data[out.used + i] = bytes[i]; }
+    out.used += bytes.len();
 }
 
 fn send(fd:i32, data:&[u8]) {
-    let mut at=0usize
+    let mut at=0usize;
     while at<data.len() {
-        let wrote=raw_write(fd,&data[at..data.len()])
-        if wrote==0 || wrote>data.len()-at {return}
-        at+=wrote
+        let wrote=raw_write(fd,&data[at..data.len()]);
+        if wrote==0 || wrote>data.len()-at {return;}
+        at+=wrote;
     }
 }
 
@@ -41,11 +41,11 @@ fn raw_write(fd:i32,data:&[u8])->usize {
         dx_web_write(fd,data)
     } else {
         comptime if build::windows {
-            let n=if data.len()>2147483647 {2147483647u32} else {u32(data.len())}
-            let written=_write(fd,&data[0],n)
+            let n=if data.len()>2147483647 {2147483647u32} else {u32(data.len())};
+            let written=_write(fd,&data[0],n);
             if written<0 {0usize} else {usize(written)}
         } else {
-            let written=write(fd,data)
+            let written=write(fd,data);
             if written<0 {0usize} else {usize(written)}
         }
     }

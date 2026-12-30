@@ -88,8 +88,8 @@ fn specialize_before_expanding_dead_calls() {
      comptime if same_type::<T,Wrap<i32>>() {42} else {recurse(Wrap(x))}
  }
  fn main()->i32{
-     assert(adjust(true))
-     assert(adjust(21)==42)
+     assert(adjust(true));
+     assert(adjust(21)==42);
      recurse(1)
  }
  "#;
@@ -136,9 +136,9 @@ fn values_types_and_forwarding_form_one_key() {
     }
     fn forward<T,comptime flag:bool>(x:i32)->i32{choose::<T,flag>(x)}
     fn main()->i32{
-        choose::<i32,true>(0)
-        forward::<i32,true>(1)
-        choose::<i32,false>(2)
+        choose::<i32,true>(0);
+        forward::<i32,true>(1);
+        choose::<i32,false>(2);
         choose::<bool,true>(3)
     }
     "#)
@@ -153,8 +153,8 @@ fn inferred_lengths_and_type_functions() {
     struct Fixed<T, comptime N:usize>{data:Buffer(T,N)}
     fn count<T,comptime N:usize>(a:Fixed<T,N>)->i32{i32(N)}
     fn main()->i32{
-        count(Fixed([1,2]))
-        count(Fixed::<i32,2>([2,3]))
+        count(Fixed([1,2]));
+        count(Fixed::<i32,2>([2,3]));
         count(Fixed([1,2,3]))
     }
     "#)
@@ -184,13 +184,13 @@ fn blocks_and_reflection() {
     struct Pair<T>{first:T,second:u8}
     fn main()->i32{
         comptime {
-            assert(is_movable::<Token>()==false)
-            assert(is_copy::<i32>())
-            assert(field_count::<Pair<i32>>()==2)
-            assert(align_of::<Pair<i32>>()==4)
-            let mut total=36
+            assert(is_movable::<Token>()==false);
+            assert(is_copy::<i32>());
+            assert(field_count::<Pair<i32>>()==2);
+            assert(align_of::<Pair<i32>>()==4);
+            let mut total=36;
             comptime for field in fields(Pair<i32>){
-                total=total+field.size+field.index
+                total=total+field.size+field.index;
             }
             total
         }
@@ -221,7 +221,7 @@ fn invalid_comptime_inputs_are_diagnostics() {
             "E0103",
         ),
         ("fn main()->i32{comptime {assert(false);42}}", "E0601"),
-        ("fn main()->i32{let mut x=0;comptime {x=42};x}", "E0601"),
+        ("fn main()->i32{let mut x=0;comptime {x=42;};x}", "E0601"),
         ("fn main()->i32{comptime(i32(usize(0)-1))}", "E0601"),
         ("fn main()->i32{comptime for f in fields(i32){};0}", "E0604"),
         ("fn main()->i32{size_of::<3>()}", "E0604"),

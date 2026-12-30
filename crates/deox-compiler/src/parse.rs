@@ -10,6 +10,13 @@ use expressions::*;
 
 type Ast = Expr<Name, Name, Height>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExprMode {
+    Value,
+    BeforeBlock,
+    Statement,
+}
+
 pub fn parse(
     src: &str,
     file: impl Fn(usize) -> u32,
@@ -252,7 +259,7 @@ pub fn parse(
             if ty.numeric() {
                 p.types.numeric_aliases.insert(name.0, ty);
             }
-            p.eat(";");
+            p.terminator()?;
         } else if p.eat("trait") {
             let name = p.name()?;
             p.need("{")?;
@@ -275,7 +282,7 @@ pub fn parse(
                 if methods.insert(method.0, proto).is_some() {
                     return Err(method.1.error("E0401 duplicate method"));
                 }
-                p.eat(";");
+                p.terminator()?;
             }
             if matches!(
                 name.0.as_str(),
@@ -526,6 +533,18 @@ impl<'a> Parser<'a> {
         } else {
             Err(self.cur().span.error(format!("E0002 expected '{s}'")))
         }
+    }
+
+    fn terminator(&mut self) -> Result<()> {
+        if self.eat(";") {
+            return Ok(());
+        }
+        // Point to the insertion site even if the next token is on a
+        // different line or belongs to another module.
+        Err(self.tokens[self.pos - 1]
+            .span
+            .after()
+            .error("E0002 expected ';'"))
     }
 
     fn name(&mut self) -> Result<Name> {
@@ -1104,10 +1123,13 @@ impl<'a> Parser<'a> {
         let mut tail = None;
         while !self.at("}") {
             let tok = self.cur();
+            let mut block = false;
             let stmt = if self.eat("for") {
+                block = true;
                 Stmt::Discard(self.for_loop(d, tok.span)?)
             } else if self.eat("while") {
-                let c = self.expr_mode(0, d + 1, true)?;
+                block = true;
+                let c = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
                 Stmt::While(c, self.block(d + 1)?)
             } else if self.eat("break") || self.eat("continue") {
                 Stmt::Jump(tok.text == "break", tok.span)
@@ -1123,9 +1145,6 @@ impl<'a> Parser<'a> {
             } else if self.eat("let") {
                 let m = self.eat("mut");
                 let n = self.name()?;
-                if self.cur().newline {
-                    return Err(self.cur().span.error("E0002 expected '=' on same line"));
-                }
                 let ty = if self.eat(":") {
                     Some(self.ty()?)
                 } else {
@@ -1141,28 +1160,34 @@ impl<'a> Parser<'a> {
                 };
                 Stmt::Let(n, m, e)
             } else if self.eat("return") {
-                Stmt::Return(if self.cur().newline || self.at("}") || self.at(";") {
+                Stmt::Return(if self.at("}") || self.at(";") {
                     literal(Value::Unit, tok.span)
                 } else {
                     self.expr(0, d)?
                 })
             } else {
-                let e = self.expr(0, d)?;
-                if !self.cur().newline
-                    && let Some(op) = self.assignment_op()
-                {
+                let e = self.expr_mode(0, d, ExprMode::Statement)?;
+                if let Some(op) = self.assignment_op() {
                     self.assignment(e, d, op)?
                 } else {
                     if self.at("}") {
                         tail = Some(Box::new(e));
                         break;
                     }
-                    Stmt::Discard(e)
+                    block = self.ends_block(tok.text, &e);
+                    // Only a trailing call can implicitly discard a value.
+                    if block && !self.at(";") && !matches!(e.kind, Kind::Call(..)) {
+                        Stmt::BlockExpr(e)
+                    } else {
+                        Stmt::Discard(e)
+                    }
                 }
             };
             stmts.push(stmt);
-            if !self.eat(";") && !self.cur().newline && !self.at("}") {
-                return Err(self.cur().span.error("E0002 expected newline or ';'"));
+            if block {
+                self.eat(";");
+            } else {
+                self.terminator()?;
             }
         }
         let end = self.cur().span;
@@ -1171,11 +1196,28 @@ impl<'a> Parser<'a> {
     }
 
     fn expr(&mut self, min: u8, d: usize) -> Result<Ast> {
-        self.expr_mode(min, d, false)
+        self.expr_mode(min, d, ExprMode::Value)
+    }
+
+    // An expression ending with a brace is not necessarily a block statement.
+    // In particular a record, a closure value, and a call taking an ordinary
+    // closure argument still require a separator.
+    fn ends_block(&self, first: &str, e: &Ast) -> bool {
+        if self.tokens[self.pos - 1].text != "}" {
+            return false;
+        }
+        match &e.kind {
+            Kind::Call(name, ..) => name.0.starts_with("$trailing."),
+            Kind::If(..) | Kind::Match(..) | Kind::Try(..) => {
+                matches!(first, "if" | "$selected" | "match" | "try" | "comptime")
+            }
+            Kind::Builtin(Builtin::Fields(_) | Builtin::Eval, _) => first == "comptime",
+            _ => false,
+        }
     }
 
     // Unparenthesized conditions leave their opening brace for the control block.
-    fn expr_mode(&mut self, min: u8, d: usize, before_block: bool) -> Result<Ast> {
+    fn expr_mode(&mut self, min: u8, d: usize, mode: ExprMode) -> Result<Ast> {
         let t = self.cur();
         if d >= 96 {
             return Err(t.span.error("E0002 expression too deep"));
@@ -1240,7 +1282,7 @@ impl<'a> Parser<'a> {
             )
         } else if self.eat("comptime") {
             let is_if = self.at("if");
-            let mut e = self.expr_mode(11, d + 1, before_block)?;
+            let mut e = self.expr_mode(11, d + 1, mode)?;
             height += e.info;
             if is_if {
                 if let Kind::If(c, _, _) = &mut e.kind {
@@ -1271,14 +1313,15 @@ impl<'a> Parser<'a> {
             height += block_height(&body);
             Kind::Try(body, hint)
         } else if self.eat("match") {
-            let scrutinee = self.expr_mode(0, d + 1, true)?;
+            let scrutinee = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
             height += scrutinee.info;
             self.need("{")?;
             let mut arms = vec![];
             while !self.eat("}") {
                 let (name, binding, borrow) = self.pattern()?;
                 self.need("=>")?;
-                let body = if self.at("{") {
+                let block = self.at("{");
+                let body = if block {
                     self.block(d + 1)?
                 } else {
                     let expr = self.expr(0, d + 1)?;
@@ -1296,14 +1339,16 @@ impl<'a> Parser<'a> {
                     borrow,
                     body,
                 });
-                if !self.eat(",") && !self.cur().newline {
-                    self.need("}")?;
-                    break;
+                if !self.eat(",") && !block && !self.at("}") {
+                    return Err(self.tokens[self.pos - 1]
+                        .span
+                        .after()
+                        .error("E0002 expected ',' between match arms"));
                 }
             }
             Kind::Match(Box::new(scrutinee), arms)
         } else if self.eat("!") || self.eat("-") || self.eat("~") {
-            let v = self.expr_mode(11, d + 1, before_block)?;
+            let v = self.expr_mode(11, d + 1, mode)?;
             height += v.info;
             match t.text {
                 "!" => Kind::Binary(
@@ -1316,7 +1361,7 @@ impl<'a> Parser<'a> {
             }
         } else if self.eat("&") || self.eat("*") {
             let m = t.text == "&" && self.eat("mut");
-            let base = self.expr_mode(11, d + 1, before_block)?;
+            let base = self.expr_mode(11, d + 1, mode)?;
             height += base.info;
             if t.text == "&" {
                 match base.kind {
@@ -1367,7 +1412,7 @@ impl<'a> Parser<'a> {
             height = v.info;
             v.kind
         } else if self.eat("if") {
-            let cond = self.expr_mode(0, d + 1, true)?;
+            let cond = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
             let yes = self.block(d + 1)?;
             let no = if self.eat("else") {
                 self.block(d + 1)?
@@ -1473,7 +1518,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            if self.at(".") && !self.cur().newline && self.names.contains(&n.0.as_str()) {
+            if self.at(".") && self.names.contains(&n.0.as_str()) {
                 return Err(self
                     .cur()
                     .span
@@ -1482,10 +1527,7 @@ impl<'a> Parser<'a> {
             if !explicit.is_empty() && !self.at("(") && !self.at("{") {
                 return Err(n.1.error("E0401 expected generic call"));
             }
-            if self.at("{")
-                && (n.0 == "$record" || self.names.contains(&n.0.as_str()))
-                && !self.cur().newline
-            {
+            if self.at("{") && (n.0 == "$record" || self.names.contains(&n.0.as_str())) {
                 self.pos += 1;
                 let mut args = vec![];
                 while !self.eat("}") {
@@ -1507,7 +1549,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 Kind::Call(Name(format!("record.{}", n.0), n.1), args, explicit)
-            } else if self.at("(") && !self.cur().newline {
+            } else if self.at("(") {
                 if let Some(factory) = self.factory {
                     self.types
                         .factory_calls
@@ -1532,9 +1574,18 @@ impl<'a> Parser<'a> {
         };
         let mut eq = false;
 
-        // A leading dot continues a chain. A contextual record literal
-        // (.{ ... }) can still start a new statement.
-        while !self.cur().newline || self.at(".") && self.tokens[self.pos + 1].text != "{" {
+        loop {
+            // Prefer a complete block statement over swallowing the beginning
+            // of the next expression (e.g. *p = value). A chain or ? continues
+            // the expression. In value position all operators remain available.
+            if mode == ExprMode::Statement
+                && min == 0
+                && self.ends_block(t.text, &left)
+                && !self.at("?")
+                && (!self.at(".") || self.tokens[self.pos + 1].text == "{")
+            {
+                break;
+            }
             if self.at("(") {
                 let mut args = self.list(|p| p.expr(0, d + 1))?;
                 height = 1 + height.max(args.iter().map(|e| e.info).max().unwrap_or(0));
@@ -1584,7 +1635,8 @@ impl<'a> Parser<'a> {
                 args.push(closure);
                 continue;
             }
-            if !before_block && self.at("{") && matches!(left.kind, Kind::Call(..)) {
+            if mode != ExprMode::BeforeBlock && self.at("{") && matches!(left.kind, Kind::Call(..))
+            {
                 return Err(self
                     .cur()
                     .span
@@ -1632,11 +1684,11 @@ impl<'a> Parser<'a> {
                     self.name()?
                 };
                 let kind = if field.0 == "await" {
-                    if !self.cur().newline && (self.at("(") || self.at("::")) {
+                    if self.at("(") || self.at("::") {
                         return Err(field.1.error("E0701 use task.await without arguments"));
                     }
                     Kind::Call(field, vec![left], vec![])
-                } else if self.at("(") && !self.cur().newline {
+                } else if self.at("(") {
                     let mut args = self.list(|p| p.expr(0, d + 1))?;
                     height = height.max(1 + args.iter().map(|a| a.info).max().unwrap_or(0));
                     args.insert(0, left);
@@ -1666,7 +1718,7 @@ impl<'a> Parser<'a> {
             }
             eq = bp == 3;
             self.pos += width;
-            let right = self.expr_mode(bp + 1, d + 1, before_block)?;
+            let right = self.expr_mode(bp + 1, d + 1, mode)?;
             height = 1 + left.info.max(right.info);
             if height > 128 {
                 return Err(self.cur().span.error("E0002 expression too deep"));
@@ -1707,7 +1759,11 @@ fn block_height(block: &Block<Name, Name, Height>) -> Height {
         .map(|stmt| match stmt {
             Stmt::While(c, body) => c.info.max(block_height(body)),
             Stmt::Jump(..) => 0,
-            Stmt::Let(_, _, e) | Stmt::Set(_, e) | Stmt::Discard(e) | Stmt::Return(e) => e.info,
+            Stmt::Let(_, _, e)
+            | Stmt::Set(_, e)
+            | Stmt::BlockExpr(e)
+            | Stmt::Discard(e)
+            | Stmt::Return(e) => e.info,
         })
         .chain(block.tail.iter().map(|e| e.info))
         .max()

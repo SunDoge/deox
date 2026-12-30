@@ -164,7 +164,7 @@ def check_reload(win, app):
     win.plus()
     win.declared((17, 0, 0), "Updated")
     # A trap in the new guest's first call must not replace a healthy instance.
-    replace(app, changed.replace("let mut state = initial()", "assert(false)\n        let mut state = initial()"))
+    replace(app, changed.replace("let mut state = initial()", "assert(false);\n        let mut state = initial()"))
     win.wait("Deox reload rejected:")
     renamed = changed.replace("local_a", "total_a").replace(
         "total_a: i32", '#[rename("local_a")] total_a: i32')
@@ -241,10 +241,10 @@ def check_site_codegen(dx):
     # methods in the test, including the library-defined comptime mapper.
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         app = fixture(Path(directory))
-        buttons = "".join(f'    plico::button({i + 1}, "x").show(&mut ui)\n' for i in range(1000))
+        buttons = "".join(f'    plico::button({i + 1}, "x").show(&mut ui);\n' for i in range(1000))
         app.write_text("""import plico;
 #[export] fn declare(out: &mut [u8]) -> usize {
-    let mut ui = plico::Ui::new(out, "")
+    let mut ui = plico::Ui::new(out, "");
 """ + buttons + "    ui.finish()\n}\n")
         ir = sp.check_output([dx, "build", app, "--emit", "llvm-ir"], text=True)
         assert len(re.findall(r"^define .*@method\.\d+\.show\(", ir, re.M)) == 1
@@ -371,7 +371,7 @@ def check_injection():
         app.write_text(original)
         src = app.read_text().replace("State(0, 0, 0)", "State(4, 9, 5)")
         src = src.replace("local_a: i32, local_b: i32", '#[rename("count")] local_a: i32, #[transient] local_b: i32')
-        src = src.replace("    let mut ui =", "    if state.local_a == 4 { return 0 }\n    let mut ui =")
+        src = src.replace("    let mut ui =", "    if state.local_a == 4 { return 0; }\n    let mut ui =")
         app.write_text(src)
         data = app.parents[1] / "state.json"
         data.write_text('{"count":8}')

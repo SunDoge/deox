@@ -64,8 +64,8 @@ fn discover_same_named_tests_in_local_modules_only() {
     let p = Project::new(
         "modules",
         r#"
-import app::child
-import vendor
+import app::child;
+import vendor;
 fn private()->i32 {vendor::value()}
 #[test] fn same(){assert(private()==42)}
 if comptime build::release { #[test] fn release_only(){assert(build::release)} }
@@ -104,8 +104,8 @@ fn production_skips_test_imports_and_bodies() {
     let p = Project::new(
         "prune",
         r#"
-import app::missing
-if comptime build::test {import app::more}
+import app::missing;
+if comptime build::test {import app::more;}
 #[test] fn disabled(){missing::bad();more::bad()}
 fn main()->i32{if build::test {0} else {42}}
 "#,

@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(dir="target") as root:
     source = directory / "input.dx"
     pages = directory / "pages.dx"
     pages.write_text("".join(
-        f"fn page_{i}(x:i32)->i32 {{\n let y=x+{i}\n let z=y*3\n z+2\n}}\n"
+        f"fn page_{i}(x:i32)->i32 {{\n let y=x+{i};\n let z=y*3;\n z+2\n}}\n"
         for i in range(2000)
     ))
     for named in (False, True):

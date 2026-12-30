@@ -56,7 +56,7 @@ fn invalidation_and_address_reuse() {
         ),
         (
             "R0301",
-            "async fn calc(p:&i32)->i32{yield_now();*p} fn main()->i32{let mut t=if true{let n=42;calc(&n)}else{return 0};poll(&mut t);poll(&mut t);result(&t)}",
+            "async fn calc(p:&i32)->i32{yield_now();*p} fn main()->i32{let mut t=if true{let n=42;calc(&n)}else{return 0;};poll(&mut t);poll(&mut t);result(&t)}",
         ),
         (
             "R0302",

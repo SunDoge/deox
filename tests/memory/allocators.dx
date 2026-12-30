@@ -1,32 +1,32 @@
 import std::core; import std::memory as mem;
 fn test()->core::Option<i32>{
-    let a=mem::limited_allocator(usize(8))
-    assert(match a.allocate(usize(9)) { core::Option::None=>true,core::Option::Some(_)=>false })
-    let huge=usize(2147483647)*usize(2147483647)*usize(4)
-    assert(match mem::allocator().allocate(huge) {core::Option::None=>true,core::Option::Some(_)=>false})
-    let empty=a.allocate(usize(0))?
-    a.deallocate(empty)
-    let mut block=a.allocate(usize(8))?
-    let bytes=(&mut block).bytes_mut()
-    assert(bytes[0]==u8(0))
-    bytes[2]=u8(40)
-    let mut first=mem::vec_in::<i32>(a)
-    let mut second=mem::vec_in::<i32>(mem::limited_allocator(usize(12)))
-    assert((&first).allocator().limit==usize(8))
-    assert((&second).allocator().limit==usize(12))
-    (&mut first).push(i32(bytes[2]))
-    (&mut first).push(2)
-    assert((&mut first).try_push(3)==false)
-    assert(first.len()==usize(2))
-    assert((&mut first).try_reserve(usize(2147483647))==false)
-    assert((&first).capacity()==usize(2))
-    (&mut second).reserve(usize(3))
-    assert((&second).capacity()==usize(3))
-    let mut unlimited=mem::vec::<i32>()
-    assert((&mut unlimited).try_reserve(huge)==false)
-    let slot=(&mut first).get_mut(usize(0))
-    *slot=40
-    let popped=(&mut first).pop()?
+    let a=mem::limited_allocator(usize(8));
+    assert(match a.allocate(usize(9)) { core::Option::None=>true,core::Option::Some(_)=>false });
+    let huge=usize(2147483647)*usize(2147483647)*usize(4);
+    assert(match mem::allocator().allocate(huge) {core::Option::None=>true,core::Option::Some(_)=>false});
+    let empty=a.allocate(usize(0))?;
+    a.deallocate(empty);
+    let mut block=a.allocate(usize(8))?;
+    let bytes=(&mut block).bytes_mut();
+    assert(bytes[0]==u8(0));
+    bytes[2]=u8(40);
+    let mut first=mem::vec_in::<i32>(a);
+    let mut second=mem::vec_in::<i32>(mem::limited_allocator(usize(12)));
+    assert((&first).allocator().limit==usize(8));
+    assert((&second).allocator().limit==usize(12));
+    (&mut first).push(i32(bytes[2]));
+    (&mut first).push(2);
+    assert((&mut first).try_push(3)==false);
+    assert(first.len()==usize(2));
+    assert((&mut first).try_reserve(usize(2147483647))==false);
+    assert((&first).capacity()==usize(2));
+    (&mut second).reserve(usize(3));
+    assert((&second).capacity()==usize(3));
+    let mut unlimited=mem::vec::<i32>();
+    assert((&mut unlimited).try_reserve(huge)==false);
+    let slot=(&mut first).get_mut(usize(0));
+    *slot=40;
+    let popped=(&mut first).pop()?;
     core::Option::Some(popped+*(&first).get(usize(0)))
 }
 fn main()->i32 { core::unwrap_or(test(),1) }

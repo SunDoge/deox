@@ -1,24 +1,24 @@
 import std::memory as mem;
 fn main()->i32 {
-    let owned=mem::string("")
-    assert(owned.len()==usize(0))
-    let mut s=mem::string_in(mem::limited_allocator(usize(12)))
-    assert((&mut s).try_push_str("你好"))
-    let b=(&s).as_bytes()
-    assert((&mut s).try_push_str(b))
-    assert(s.len()==usize(12))
-    assert((&s).as_bytes()[6]==u8(228))
-    assert((&mut s).try_push_str("!")==false)
-    (&mut s).clear()
-    let bad=[u8(237),u8(160),u8(128)]
-    assert((&mut s).try_push_str(bad[0..3])==false)
-    (&mut s).push_str("a\0\n😀")
-    assert(s.len()==usize(7))
-    let overlong=[u8(192),u8(128)]
-    assert((&mut s).try_push_str(overlong[0..2])==false)
-    let partial=[u8(240),u8(159)]
-    assert((&mut s).try_push_str(partial[0..2])==false)
-    assert((&s).as_bytes()[1]==u8(0))
-    assert((&s).as_bytes()[2]==u8(10))
+    let owned=mem::string("");
+    assert(owned.len()==usize(0));
+    let mut s=mem::string_in(mem::limited_allocator(usize(12)));
+    assert((&mut s).try_push_str("你好"));
+    let b=(&s).as_bytes();
+    assert((&mut s).try_push_str(b));
+    assert(s.len()==usize(12));
+    assert((&s).as_bytes()[6]==u8(228));
+    assert((&mut s).try_push_str("!")==false);
+    (&mut s).clear();
+    let bad=[u8(237),u8(160),u8(128)];
+    assert((&mut s).try_push_str(bad[0..3])==false);
+    (&mut s).push_str("a\0\n😀");
+    assert(s.len()==usize(7));
+    let overlong=[u8(192),u8(128)];
+    assert((&mut s).try_push_str(overlong[0..2])==false);
+    let partial=[u8(240),u8(159)];
+    assert((&mut s).try_push_str(partial[0..2])==false);
+    assert((&s).as_bytes()[1]==u8(0));
+    assert((&s).as_bytes()[2]==u8(10));
     42
 }

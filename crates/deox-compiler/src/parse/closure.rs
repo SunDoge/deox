@@ -37,7 +37,7 @@ impl Parser<'_> {
                 _ => return false,
             }
         }
-        if token(i + 1) != "|" || self.tokens[i + 1].newline {
+        if token(i + 1) != "|" {
             return false;
         }
         // An indexed call followed by boolean or bitwise OR is not a

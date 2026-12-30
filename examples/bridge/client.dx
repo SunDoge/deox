@@ -1,59 +1,59 @@
-import desk
-import std::core
-import std::str
+import desk;
+import std::core;
+import std::str;
 
 fn ownership() {
-    let mut counter=desk::Counter::new(40)
-    counter.add(2)
-    assert(counter.value()==42)
-    let original=desk::shared_counter(42)
-    let copy=original.clone()
-    let retained=desk::retain(&copy)
-    assert(retained.value()==42)
-    assert(copy.value()==42)
-    let op=desk::offset(2)
-    assert(op.apply(40)==42)
+    let mut counter=desk::Counter::new(40);
+    counter.add(2);
+    assert(counter.value()==42);
+    let original=desk::shared_counter(42);
+    let copy=original.clone();
+    let retained=desk::retain(&copy);
+    assert(retained.value()==42);
+    assert(copy.value()==42);
+    let op=desk::offset(2);
+    assert(op.apply(40)==42);
 }
 
 fn main()->i32 {
-    let mut p=desk::Point(10,20)
-    let result=desk::translate(&mut p,desk::Point(2,10))
-    assert(p.x+result.y==42)
-    desk::notify(&p,[] |n:i32| {assert(n==42)})
-    let points=[p,desk::Point(42,0)]
-    let rotated=desk::rotate(&points[0..2])
-    assert(rotated[0].x==42 && rotated[1].y==30)
+    let mut p=desk::Point(10,20);
+    let result=desk::translate(&mut p,desk::Point(2,10));
+    assert(p.x+result.y==42);
+    desk::notify(&p,[] |n:i32| {assert(n==42)});
+    let points=[p,desk::Point(42,0)];
+    let rotated=desk::rotate(&points[0..2]);
+    assert(rotated[0].x==42 && rotated[1].y==30);
     assert(match desk::require(true) {
         core::Result::Ok => true,
         core::Result::Err(_) => false
-    })
-    let core::Result::Err(problem)=desk::require(false) else {return 4}
-    assert(!desk::is_empty(problem))
-    let mut values=[40,0]
-    desk::bump(&mut values[0..2])
-    assert(values[0]+values[1]==42)
-    let mut sum=0
-    let total=desk::visit(&values[0..2],[&mut sum] |x:i32| {sum+=x;x})
-    assert(sum==42 && total==42)
-    let bias=desk::Counter::new(10)
-    assert(desk::visit(&values[0..2],[move bias] |x:i32| {bias.value()+x})==62)
-    assert(desk::dropped()==1)
-    assert(core::unwrap_or(desk::first(&values[0..0]),-1)== -1)
-    assert(core::unwrap_or(desk::first(&values[0..2]),-1)==41)
-    let core::Result::Ok(n)=desk::parse_count("42") else {return 1}
-    assert(n==42)
-    let core::Result::Err(err)=desk::parse_count("") else {return 2}
+    });
+    let core::Result::Err(problem)=desk::require(false) else {return 4;};
+    assert(!desk::is_empty(problem));
+    let mut values=[40,0];
+    desk::bump(&mut values[0..2]);
+    assert(values[0]+values[1]==42);
+    let mut sum=0;
+    let total=desk::visit(&values[0..2],[&mut sum] |x:i32| {sum+=x;x});
+    assert(sum==42 && total==42);
+    let bias=desk::Counter::new(10);
+    assert(desk::visit(&values[0..2],[move bias] |x:i32| {bias.value()+x})==62);
+    assert(desk::dropped()==1);
+    assert(core::unwrap_or(desk::first(&values[0..0]),-1)== -1);
+    assert(core::unwrap_or(desk::first(&values[0..2]),-1)==41);
+    let core::Result::Ok(n)=desk::parse_count("42") else {return 1;};
+    assert(n==42);
+    let core::Result::Err(err)=desk::parse_count("") else {return 2;};
     assert(match err {
         desk::InputError::Empty => true,
         desk::InputError::Invalid => false
-    })
-    let title=desk::title("  café  ")
-    assert(str::eq(title.as_bytes(),"CAFÉ"))
-    let bytes=desk::reverse("abc")
-    assert(str::eq(bytes.as_slice(),"cba"))
-    let empty=desk::reverse("")
-    assert(empty.len()==0)
-    ownership()
-    assert(desk::dropped()==3)
+    });
+    let title=desk::title("  café  ");
+    assert(str::eq(title.as_bytes(),"CAFÉ"));
+    let bytes=desk::reverse("abc");
+    assert(str::eq(bytes.as_slice(),"cba"));
+    let empty=desk::reverse("");
+    assert(empty.len()==0);
+    ownership();
+    assert(desk::dropped()==3);
     42
 }

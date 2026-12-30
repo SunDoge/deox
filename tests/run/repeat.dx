@@ -1,12 +1,12 @@
 fn next(n:&mut i32) -> i32 { *n += 1; *n }
 fn main()->i32 {
-    let mut n=0
-    let numbers=[next(&mut n);12]
-    assert(n==1 && numbers[0]==1 && numbers[11]==1)
-    let empty=[next(&mut n);0]
-    assert(n==2 && empty.len()==0)
-    let mut bytes:[u8;256]=[0;256]
-    bytes[255]=42
-    assert(bytes[254]==0)
+    let mut n=0;
+    let numbers=[next(&mut n);12];
+    assert(n==1 && numbers[0]==1 && numbers[11]==1);
+    let empty=[next(&mut n);0];
+    assert(n==2 && empty.len()==0);
+    let mut bytes:[u8;256]=[0;256];
+    bytes[255]=42;
+    assert(bytes[254]==0);
     i32(bytes[255])
 }

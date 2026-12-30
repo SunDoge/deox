@@ -12,7 +12,7 @@ fn inactive_files_are_never_opened_and_branches_are_expressions() {
     comptime if build::release {fn value()->i32{42}} else {fn value()->i32{missing()}}
     fn main()->i32 {
         if comptime build::debug {absent::missing()}
-        let x=if comptime build::release {value()} else {unknown()}
+        let x=if comptime build::release {value()} else {unknown()};
         x
     }"#;
     assert!(ir(src, true).unwrap_err().contains("absent.dx"));
@@ -20,6 +20,17 @@ fn inactive_files_are_never_opened_and_branches_are_expressions() {
     assert!(code.contains("ret i32 42"));
     assert!(!code.contains("br i1"));
     assert!(ir("fn main()->i32 { if comptime build::debug {if comptime build::release {bad()} else {42}} else {bad()} }",true).is_ok());
+}
+
+#[test]
+fn missing_semicolon_points_past_both_profile_branches() {
+    let stmt = "    let n = if comptime build::debug { 42 } else { 0 }";
+    let src = format!("fn main()->i32 {{\n{stmt}\n    n\n}}");
+    let expected = format!("test.dx:2:{}: E0002 expected ';'", stmt.len() + 1);
+    for debug in [false, true] {
+        let error = ir(&src, debug).unwrap_err();
+        assert!(error.contains(&expected), "{error}");
+    }
 }
 
 #[test]
@@ -169,9 +180,9 @@ size_t load_bytes(unsigned char *p,size_t n){return fread(p,1,n,stdin);}"#,
     extern fn save_bytes(data:&[u8]);
     #[persist] struct State { count:i32, query:mem::String, active:bool, old:u8, index:usize, large:u64 }
     fn main()->i32 {
-        let state=State(-42,mem::string("世界"),true,8u8,17,0xffff_ffff_ffff_ffffu64)
-        let bytes=state.save()
-        save_bytes(bytes.as_slice())
+        let state=State(-42,mem::string("世界"),true,8u8,17,0xffff_ffff_ffff_ffffu64);
+        let bytes=state.save();
+        save_bytes(bytes.as_slice());
         0
     }"#,
     );
@@ -186,16 +197,16 @@ size_t load_bytes(unsigned char *p,size_t n){return fread(p,1,n,stdin);}"#,
     #[persist] struct State { large:u64, active:i32, #[rename("count")] total:i32, query:mem::String,
         index:usize, added:u8, #[transient] texture:u64 }
     fn main()->i32 {
-        let mut data=mem::Vec::<u8>::new()
+        let mut data=mem::Vec::<u8>::new();
         for i in 0..512 {data.push(0u8)}
-        let n=load_bytes(data.as_mut_slice())
-        let v=data.as_slice()
-        let mut state=State(0u64,7,0,mem::string(""),0,5u8,9u64)
-        assert(!state.restore(&v[0..n-1]))
-        assert(state.total==0)
-        assert(state.restore(&v[0..n]))
-        assert(state.large==0xffff_ffff_ffff_ffffu64 && state.active==7 && state.index==17)
-        assert(state.added==5u8 && state.texture==9u64 && (&state.query).as_bytes().len()==6)
+        let n=load_bytes(data.as_mut_slice());
+        let v=data.as_slice();
+        let mut state=State(0u64,7,0,mem::string(""),0,5u8,9u64);
+        assert(!state.restore(&v[0..n-1]));
+        assert(state.total==0);
+        assert(state.restore(&v[0..n]));
+        assert(state.large==0xffff_ffff_ffff_ffffu64 && state.active==7 && state.index==17);
+        assert(state.added==5u8 && state.texture==9u64 && (&state.query).as_bytes().len()==6);
         0-state.total
     }"#,
     );
@@ -224,13 +235,13 @@ fn invalid_string_does_not_partially_restore_other_fields() {
         import std::memory as mem;
         #[persist] struct State { count:i32, name:mem::String }
         fn main()->i32 {
-            let old=State(1,mem::string("abc"))
-            let mut bytes=old.save()
-            let last=bytes.len()-1
-            bytes[last]=255u8
-            let mut current=State(42,mem::string("kept"))
-            assert(!current.restore(bytes.as_slice()))
-            assert((&current.name).as_bytes().len()==4)
+            let old=State(1,mem::string("abc"));
+            let mut bytes=old.save();
+            let last=bytes.len()-1;
+            bytes[last]=255u8;
+            let mut current=State(42,mem::string("kept"));
+            assert(!current.restore(bytes.as_slice()));
+            assert((&current.name).as_bytes().len()==4);
             current.count
         }
     "#,

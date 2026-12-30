@@ -6,6 +6,13 @@ pub struct Span {
 }
 
 impl Span {
+    pub fn after(self) -> Self {
+        Self {
+            start: self.end,
+            ..self
+        }
+    }
+
     pub fn to(self, last: Self) -> Self {
         Self {
             end: last.end,
@@ -410,6 +417,9 @@ pub enum Stmt<L, D, T> {
     Let(L, bool, Expr<L, D, T>),
     Set(L, Expr<L, D, T>),
     Return(Expr<L, D, T>),
+    // An implicit statement boundary after a control-flow block. Check
+    // that it produces no value before lowering it as a discard.
+    BlockExpr(Expr<L, D, T>),
     Discard(Expr<L, D, T>),
 }
 

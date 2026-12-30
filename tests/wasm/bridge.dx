@@ -13,8 +13,8 @@ struct Mixed { flag: bool, large: u64, count: usize, pair: [i32; 2] }
 extern "C" fn change(items: &mut [i32], count: &mut usize) -> u64;
 
 #[export] fn mutate(value: &mut Mixed) {
-    value.large = change(&mut value.pair[0..2], &mut value.count)
-    value.flag = !value.flag
+    value.large = change(&mut value.pair[0..2], &mut value.count);
+    value.flag = !value.flag;
 }
 
 #[export] fn wide(x: u64) -> u64 { x }
@@ -23,18 +23,18 @@ extern "C" fn change(items: &mut [i32], count: &mut usize) -> u64;
 #[export] fn message_addr()->*const u8 { c"*" }
 #[export] fn offset(x: usize) -> usize { x + 1 }
 #[export] fn widths(x: i8, y:i16, z:&mut [u16], n:isize) -> isize {
-    z[0] = u16(i32(z[0]) + i32(x) + i32(y))
-    let bound = comptime { 2147483647isize + 1 }
-    assert(bound == -2147483648isize)
+    z[0] = u16(i32(z[0]) + i32(x) + i32(y));
+    let bound = comptime { 2147483647isize + 1 };
+    assert(bound == -2147483648isize);
     n + 1
 }
 #[export] fn narrow(x: u64) -> usize { usize(x) }
 #[export] fn signed(x: usize) -> i32 { i32(x) }
 #[export] fn shift(n: usize) -> usize { 1usize << n }
 #[export] fn update(bytes: &mut [u8], delta: u8) {
-    let mut v=mem::Vec::<u8>::new()
-    for i in 0usize..bytes.len() { v.push(bytes[i] + delta) }
-    for i in 0usize..bytes.len() { bytes[i] = v[i] }
+    let mut v=mem::Vec::<u8>::new();
+    for i in 0usize..bytes.len() { v.push(bytes[i] + delta); }
+    for i in 0usize..bytes.len() { bytes[i] = v[i]; }
 }
 #[export] fn fail(bytes: &[u8]) -> u8 { bytes[bytes.len()] }
 
@@ -42,11 +42,11 @@ extern "C" fn change(items: &mut [i32], count: &mut usize) -> u64;
 struct Metrics { x: f32, time: i64, scale: f64, color: u32 }
 
 #[export] fn metrics(m: &mut Metrics, data: &mut [f32], tint: u32) -> i64 {
-    m.x = m.x + data[0]
-    data[0] = m.x
-    m.time = m.time - 1
-    m.scale = -m.scale
-    m.color = tint
+    m.x = m.x + data[0];
+    data[0] = m.x;
+    m.time = m.time - 1;
+    m.scale = -m.scale;
+    m.color = tint;
     m.time
 }
 #[export] fn color(x: u32) -> u32 { x }
@@ -58,12 +58,12 @@ struct Metrics { x: f32, time: i64, scale: f64, color: u32 }
 #[export] fn round_single(x:f32)->f32 { math::round(x) }
 #[export] fn snap(x:f32)->f32 { math::clamp(math::lerp(0, 2, x), 0, 2) }
 #[export] fn label(x:f64) {
-    let text=fmt::format("FPS: {:.2}",x)
-    io::println("{} 中文", text)
+    let text=fmt::format("FPS: {:.2}",x);
+    io::println("{} 中文", text);
     log::info("ticks {}",42)
 }
 #[export] fn interval()->u64 {
-    let start=time::now()
+    let start=time::now();
     start.elapsed().as_nanos()
 }
 #[export] fn parse_amount(s:str::View)->f64 {

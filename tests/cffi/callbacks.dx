@@ -1,7 +1,7 @@
-import std::core
-import std::ffi
-type Step=extern "C" fn(i16,u8)->i32
-type Inspect=extern "C" fn(core::Option<*const i32>)->core::Option<*const i32>
+import std::core;
+import std::ffi;
+type Step=extern "C" fn(i16,u8)->i32;
+type Inspect=extern "C" fn(core::Option<*const i32>)->core::Option<*const i32>;
 #[repr(C)] struct Table { fun:core::Option<Step> }
 extern "C" {
    fn abs(x:i32)->i32;
@@ -14,32 +14,32 @@ extern "C" {
 #[export] fn add(x:i16,y:u8)->i32 { i32(x)+i32(y) }
 fn make<T:Copy>(x:T)->Step { [] |a,b| { i32(a)+i32(b) } }
 fn read(step:core::Option<Step>)->core::Option<i32> {
-    let f=step?
+    let f=step?;
     core::Option::Some(f(43,1))
 }
 fn main()->i32 {
-   comptime {assert(size_of::<Step>()==size_of::<usize>());assert(size_of::<Table>()==size_of::<usize>())}
-   assert(core::unwrap_or(read(host(0)),7)==7)
-   let core::Option::Some(f)=host(1) else {return 1}
-   assert(f(43,1)==42)
-   assert(invoke([]|x,y|{i32(x)-i32(y)},45)==42)
-   assert(invoke(add,39)==42)
-   let cb:core::Option<Step>=core::Option::Some([] |x,y| {i32(x)+i32(y)})
-   let table=Table(cb)
-   assert(dispatch(&table,39)==42)
-   let e=Table(core::Option::None())
-   assert(dispatch(&e,39)==-1)
-   let mut n=0
-   let p=ffi::as_mut_ptr(&mut n)
-   run([] |out|{*out=42},p)
-   let inspect_fn=inspect([] |v| {v})
-   if let core::Option::Some(addr)=inspect_fn(core::Option::None()) {return 3}
-   let core::Option::Some(addr)=inspect_fn(core::Option::Some(ffi::as_ptr(p))) else {return 4}
-   assert(*addr==42)
-   let from_c:extern "C" fn(i32)->i32=abs
-   assert(from_c(-42)==42)
-   let abs:extern "C" fn(i32)->i32=[] |x| {x+1}
-   assert(abs(41)==42)
-   let g=make(0)
+   comptime {assert(size_of::<Step>()==size_of::<usize>());assert(size_of::<Table>()==size_of::<usize>());}
+   assert(core::unwrap_or(read(host(0)),7)==7);
+   let core::Option::Some(f)=host(1) else {return 1;};
+   assert(f(43,1)==42);
+   assert(invoke([]|x,y|{i32(x)-i32(y)},45)==42);
+   assert(invoke(add,39)==42);
+   let cb:core::Option<Step>=core::Option::Some([] |x,y| {i32(x)+i32(y)});
+   let table=Table(cb);
+   assert(dispatch(&table,39)==42);
+   let e=Table(core::Option::None());
+   assert(dispatch(&e,39)==-1);
+   let mut n=0;
+   let p=ffi::as_mut_ptr(&mut n);
+   run([] |out|{*out=42;},p);
+   let inspect_fn=inspect([] |v| {v});
+   if let core::Option::Some(addr)=inspect_fn(core::Option::None()) {return 3;}
+   let core::Option::Some(addr)=inspect_fn(core::Option::Some(ffi::as_ptr(p))) else {return 4;};
+   assert(*addr==42);
+   let from_c:extern "C" fn(i32)->i32=abs;
+   assert(from_c(-42)==42);
+   let abs:extern "C" fn(i32)->i32=[] |x| {x+1};
+   assert(abs(41)==42);
+   let g=make(0);
    g(40,2)
 }

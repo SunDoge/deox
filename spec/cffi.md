@@ -3,9 +3,9 @@
 Deox 没有 `null` 字面量。普通值、引用和裸指针都不能赋空。C 的可空指针写成 `core::Option<*const T>` 或 `core::Option<*mut T>`，使用 `match`、`if let`、`let … else` 或 `?` 取出值。
 
 ```deox
-import std::core
-import std::ffi
-import std::io
+import std::core;
+import std::ffi;
+import std::io;
 
 extern "C" {
     fn getenv(key:*const u8) -> core::Option<*const u8>;
@@ -13,9 +13,9 @@ extern "C" {
 }
 
 fn main() -> i32 {
-    let core::Option::Some(ptr) = getenv(c"HOME") else { return 1 }
-    let home = ffi::from_raw_parts(ptr, strlen(ptr))
-    io::println("{}", home)
+    let core::Option::Some(ptr) = getenv(c"HOME") else { return 1; };
+    let home = ffi::from_raw_parts(ptr, strlen(ptr));
+    io::println("{}", home);
     0
 }
 ```
@@ -38,7 +38,7 @@ fn main() -> i32 {
 
 编译器在 C 导入的返回处和导出入口检查非空声明。C 违反契约时，即使在 Release 下也会触发陷阱。由指针构造借用时还会检查对齐，构造切片时检查总字节数不超过目标的 `isize::MAX`。这些检查无法证明地址仍有效、可读写或实际分配了足够的字节。调用方负责生命周期、别名和边界，不得在缓冲区扩容或释放后继续使用旧地址。
 
-| `import std::ffi` 后的操作 | 用途 |
+| `import std::ffi;` 后的操作 | 用途 |
 | --- | --- |
 | `ffi::as_ptr(view)` | 取引用或切片的数据地址，也能把可写指针转为只读 |
 | `ffi::as_mut_ptr(view)` | 从可写引用或可写切片取数据地址 |
@@ -65,13 +65,13 @@ fn main() -> i32 {
 原生目标支持固定签名的 `extern "C" fn`。签名可包含具体标量、数据指针、函数指针和对应的可空指针，也可以返回 `()`。用无捕获闭包、已声明的 C 函数或 `#[export]` 函数创建函数指针。回调只占一个地址，C 端可以在所属代码仍加载时调用该地址。
 
 ```deox
-import std::core
+import std::core;
 
-type Operation = extern "C" fn(i32) -> i32
+type Operation = extern "C" fn(i32) -> i32;
 extern "C" fn select_operation(kind:i32) -> core::Option<Operation>;
 
 fn apply(kind:i32, x:i32) -> core::Option<i32> {
-    let op = select_operation(kind)?
+    let op = select_operation(kind)?;
     core::Option::Some(op(x))
 }
 
@@ -114,9 +114,9 @@ target/clock-demo/now
 例如 [SQLite 示例](../examples/cffi/sqlite.dx) 的 `sqlite3_open` 接收一个 `sqlite3 **` 输出参数。生成的签名要求槽位地址非空，槽位里的句柄可以为空。
 
 ```deox
-let mut conn:core::Option<*mut sql::sqlite3> = core::Option::None()
-let status = sql::sqlite3_open(c":memory:", ffi::as_mut_ptr(&mut conn))
-let db = Database(conn?)
+let mut conn:core::Option<*mut sql::sqlite3> = core::Option::None();
+let status = sql::sqlite3_open(c":memory:", ffi::as_mut_ptr(&mut conn));
+let db = Database(conn?);
 ```
 
 示例在检查状态码前就接管返回的非空句柄，失败分支同样能关闭数据库。调用 `sqlite3_prepare_v2` 时允许忽略 SQL 尾部地址，因此生成时指定 `--nullable-arg sqlite3_prepare_v2:5`。完整生成、链接和运行命令见 [cffi-check.sh](../scripts/cffi-check.sh)。在 Pixi 环境中可直接运行 `pixi run cffi-check`。

@@ -83,10 +83,10 @@ fn strings_and_existing_library_symbols() {
     let case = Case::new(
         "strings",
         r#"
-        import std::ffi
-        import std::io
-        import std::memory as mem
-        import std::core
+        import std::ffi;
+        import std::io;
+        import std::memory as mem;
+        import std::core;
         extern "C" {
             fn strlen(p:*const u8)->ffi::size_t;
             fn strchr(p:*const u8,c:i32)->core::Option<*const u8>;
@@ -96,37 +96,37 @@ fn strings_and_existing_library_symbols() {
             fn free(p:*mut ());
         }
         fn find(s:*const u8, c:i32)->core::Option<u8> {
-            let p=strchr(s,c)?
+            let p=strchr(s,c)?;
             core::Option::Some(*p)
         }
         fn main()->i32 {
-            let text=c"Deox"
-            assert(strlen(c"")==0 && strlen(c"你好")==6)
-            let core::Option::Some(c)=strchr(text,120) else {return 1}
-            assert(c==ffi::offset(text,3) && text==ffi::offset(c,-3))
-            assert(core::unwrap_or(find(text,120),0)==120 && core::unwrap_or(find(text,42),0)==0)
-            if let core::Option::Some(v)=ffi::c_str(text,4) {return 2}
-            let core::Option::Some(v)=ffi::c_str(text,5) else {return 3}
-            let core::Result::Ok(s)=ffi::CString::new(v) else {return 4}
-            assert(strlen(s.as_ptr())==4 && s.as_bytes_with_nul()[4]==0)
-            let core::Result::Err(err)=ffi::CString::new("x\0y") else {return 5}
-            let ffi::CStringError::InteriorNul(pos)=err else {return 6}
-            assert(pos==1)
-            if let core::Result::Ok(bad)=ffi::CString::new_in(mem::limited_allocator(4),v) {return 7}
-            let mut data=[0u8;4]
-            let addr=ffi::as_mut_ptr(&mut data[0..4])
-            let p=ffi::cast::<u8>(memset(ffi::cast::<()>(addr),42,4))
-            *p+=1
-            let part=ffi::from_raw_parts_mut(p,4)
-            assert(part[0]==43)
-            part[0]=42
-            let empty=mem::Vec::<i32>::new()
-            assert(ffi::addr(ffi::as_ptr(empty.as_slice()))!=0)
-            let core::Option::Some(z)=calloc(4,1) else {return 8}
-            assert(*ffi::cast::<i32>(z)==0)
-            free(z)
-            assert(write(1,ffi::cast::<()>(s.as_ptr()),s.len())==4)
-            io::println(" {}",s.as_bytes())
+            let text=c"Deox";
+            assert(strlen(c"")==0 && strlen(c"你好")==6);
+            let core::Option::Some(c)=strchr(text,120) else {return 1;};
+            assert(c==ffi::offset(text,3) && text==ffi::offset(c,-3));
+            assert(core::unwrap_or(find(text,120),0)==120 && core::unwrap_or(find(text,42),0)==0);
+            if let core::Option::Some(v)=ffi::c_str(text,4) {return 2;}
+            let core::Option::Some(v)=ffi::c_str(text,5) else {return 3;};
+            let core::Result::Ok(s)=ffi::CString::new(v) else {return 4;};
+            assert(strlen(s.as_ptr())==4 && s.as_bytes_with_nul()[4]==0);
+            let core::Result::Err(err)=ffi::CString::new("x\0y") else {return 5;};
+            let ffi::CStringError::InteriorNul(pos)=err else {return 6;};
+            assert(pos==1);
+            if let core::Result::Ok(bad)=ffi::CString::new_in(mem::limited_allocator(4),v) {return 7;}
+            let mut data=[0u8;4];
+            let addr=ffi::as_mut_ptr(&mut data[0..4]);
+            let p=ffi::cast::<u8>(memset(ffi::cast::<()>(addr),42,4));
+            *p+=1;
+            let part=ffi::from_raw_parts_mut(p,4);
+            assert(part[0]==43);
+            part[0]=42;
+            let empty=mem::Vec::<i32>::new();
+            assert(ffi::addr(ffi::as_ptr(empty.as_slice()))!=0);
+            let core::Option::Some(z)=calloc(4,1) else {return 8;};
+            assert(*ffi::cast::<i32>(z)==0);
+            free(z);
+            assert(write(1,ffi::cast::<()>(s.as_ptr()),s.len())==4);
+            io::println(" {}",s.as_bytes());
             i32(*addr)
         }
     "#,
@@ -149,22 +149,22 @@ fn nullable_pointers_keep_the_c_layout_in_nested_records_and_out_parameters() {
     let case = Case::new(
         "option",
         r#"
-        import std::core
-        import std::ffi
+        import std::core;
+        import std::ffi;
         #[repr(C)] struct Node { value:i32, next:core::Option<*mut Node> }
         extern "C" fn redirect(slot:&mut core::Option<*mut Node>, value:core::Option<*mut Node>)->core::Option<*mut Node>;
         extern "C" fn verify(node:*const Node, size:usize)->i32;
         fn main()->i32 {
-            assert(size_of::<core::Option<*mut Node>>()==size_of::<usize>())
-            let mut a=Node(40,core::Option::None())
-            let p=ffi::as_mut_ptr(&mut a)
-            let mut slot:core::Option<*mut Node>=core::Option::None()
-            if let core::Option::Some(q)=redirect(&mut slot,core::Option::Some(p)) {return 1}
+            assert(size_of::<core::Option<*mut Node>>()==size_of::<usize>());
+            let mut a=Node(40,core::Option::None());
+            let p=ffi::as_mut_ptr(&mut a);
+            let mut slot:core::Option<*mut Node>=core::Option::None();
+            if let core::Option::Some(q)=redirect(&mut slot,core::Option::Some(p)) {return 1;}
             match slot {core::Option::Some(ref v)=>assert(*v==p),core::Option::None=>assert(false)}
-            let core::Option::Some(q)=redirect(&mut slot,core::Option::None()) else {return 2}
-            (*q).value+=2
-            (*p).next=core::Option::Some(q)
-            let core::Option::Some(other)=(*p).next else {return 3}
+            let core::Option::Some(q)=redirect(&mut slot,core::Option::None()) else {return 2;};
+            (*q).value+=2;
+            (*p).next=core::Option::Some(q);
+            let core::Option::Some(other)=(*p).next else {return 3;};
             verify(ffi::as_ptr(other),usize(size_of::<Node>()))
         }
     "#,
@@ -204,11 +204,11 @@ fn guards_foreign_slots_fields_callback_environment_and_borrows() {
     let case = Case::new(
         "guards",
         r#"
-        import std::ffi
-        import std::core
-        import std::memory as mem
+        import std::ffi;
+        import std::core;
+        import std::memory as mem;
         #[repr(C)] struct View { data:*const i32 }
-        type Get = extern "C" fn()->*const i32
+        type Get = extern "C" fn()->*const i32;
         extern "C" {
             fn mode()->i32;
             fn clear_ptr(out:&mut *const i32);
@@ -221,43 +221,43 @@ fn guards_foreign_slots_fields_callback_environment_and_borrows() {
             fn clear_callback(slot:&mut Get);
         }
         fn main()->i32 {
-            let n=42
-            let mut ptr=ffi::as_ptr(&n)
-            let choice=mode()
-            if choice==0 {clear_ptr(&mut ptr);return i32(ffi::addr(ptr))}
+            let n=42;
+            let mut ptr=ffi::as_ptr(&n);
+            let choice=mode();
+            if choice==0 {clear_ptr(&mut ptr);return i32(ffi::addr(ptr));}
             if choice==1 {
-                let mut v=View(ptr)
-                clear_view(&mut v)
-                return i32(ffi::addr(v.data))
+                let mut v=View(ptr);
+                clear_view(&mut v);
+                return i32(ffi::addr(v.data));
             }
-            if choice==2 {return visit([] |x:i32| {x})}
-            if choice==3 {let p=bad_ref();return 1}
+            if choice==2 {return visit([] |x:i32| {x});}
+            if choice==3 {let p=bad_ref();return 1;}
             if choice==4 {
-                let bad=ffi::from_raw_parts(ptr,9223372036854775807usize)
-                return i32(bad.len())
+                let bad=ffi::from_raw_parts(ptr,9223372036854775807usize);
+                return i32(bad.len());
             }
             if choice==5 {
-                let bytes=ffi::cast::<u8>(ptr)
-                let zero=ffi::offset(bytes,0isize-isize(ffi::addr(bytes)))
-                return i32(ffi::addr(zero))
+                let bytes=ffi::cast::<u8>(ptr);
+                let zero=ffi::offset(bytes,0isize-isize(ffi::addr(bytes)));
+                return i32(ffi::addr(zero));
             }
             if choice==6 || choice==7 {
-                let mut values=mem::Vec::<*const i32>::new()
-                values.push(ptr)
-                clear_ptr(values.get_mut(0))
+                let mut values=mem::Vec::<*const i32>::new();
+                values.push(ptr);
+                clear_ptr(values.get_mut(0));
                 if choice==6 {
-                    let core::Option::Some(p)=values.pop() else {return 2}
-                    return i32(ffi::addr(p))
+                    let core::Option::Some(p)=values.pop() else {return 2;};
+                    return i32(ffi::addr(p));
                 }
-                return i32(ffi::addr(values.replace(0,ptr)))
+                return i32(ffi::addr(values.replace(0,ptr)));
             }
-            if choice==8 { let f=missing(); return 1 }
-            if choice==9 { let f=bad_result(); let value=f(); return 1 }
-            if choice==10 { return bad_arg([] |p| {1}) }
+            if choice==8 { let f=missing(); return 1; }
+            if choice==9 { let f=bad_result(); let value=f(); return 1; }
+            if choice==10 { return bad_arg([] |p| {1}); }
             if choice==11 {
-                let mut f=bad_result()
-                clear_callback(&mut f)
-                return *f()
+                let mut f=bad_result();
+                clear_callback(&mut f);
+                return *f();
             }
             *ptr
         }
@@ -437,13 +437,13 @@ fn rust_receives_one_pointer_for_an_option_and_checks_exports() {
     let case = Case::new(
         "rust",
         r#"
-        import std::core
+        import std::core;
         extern "C" { type Handle; fn make()->core::Option<*mut Handle>; }
         #[repr(C)] struct Record { byte:i8, wide:u16, handle:core::Option<*mut Handle> }
         #[export] fn query(out:&mut Record, val:core::Option<*mut Handle>)->core::Option<*mut Handle> {
-            out.byte=-127
-            out.wide=65535
-            out.handle=val
+            out.byte=-127;
+            out.wide=65535;
+            out.handle=val;
             make()
         }
         #[export] fn require(handle:*const Handle)->i32 {42}
@@ -510,11 +510,11 @@ fn rust_bindings_preserve_distinct_c_types_with_the_same_short_name() {
     let case = Case::new(
         "rust-names",
         r#"
-        import app::one
-        import app::two
+        import app::one;
+        import app::two;
         #[export] fn check(x:*const one::Handle,y:*const two::Handle)->i32 {
-            let a=one::open
-            let b=two::open
+            let a=one::open;
+            let b=two::open;
             a(x)+b(y)
         }
     "#,
@@ -569,12 +569,12 @@ fn c_blocks_obey_module_visibility_and_aliases() {
     let case = Case::new(
         "module",
         r#"
-        import app::file
-        import std::core
+        import app::file;
+        import std::core;
         extern "C" fn strlen(p:*const u8)->usize;
         fn main()->i32 {
-            let core::Option::Some(h)=file::open() else {return 1}
-            assert(file::close(h)==0)
+            let core::Option::Some(h)=file::open() else {return 1;};
+            assert(file::close(h)==0);
             i32(file::len_of(c"abc")+strlen(c"x"))+38
         }
     "#,
@@ -582,7 +582,7 @@ fn c_blocks_obey_module_visibility_and_aliases() {
     fs::write(
         case.0.join("file.dx"),
         r#"
-        import std::core
+        import std::core;
         extern "C" {
             pub type File;
             #[link_name("tmpfile")] pub fn open()->core::Option<*mut File>;
@@ -615,16 +615,16 @@ fn c_data_models_follow_the_target() {
     ] {
         let src = format!(
             r#"
-            import std::ffi
-            import std::core
-            type Count = ffi::c_ulong
+            import std::ffi;
+            import std::core;
+            type Count = ffi::c_ulong;
             fn main()->i32 {{
                 comptime {{
-                    assert(ffi::c_long(42usize)==42)
-                    assert(Count(1024usize)==1024)
-                    assert(same_type::<ffi::c_long,{long}>())
-                    assert(same_type::<ffi::wchar_t,{wchar}>())
-                    assert(same_type::<ffi::c_char,{char_type}>())
+                    assert(ffi::c_long(42usize)==42);
+                    assert(Count(1024usize)==1024);
+                    assert(same_type::<ffi::c_long,{long}>());
+                    assert(same_type::<ffi::wchar_t,{wchar}>());
+                    assert(same_type::<ffi::c_char,{char_type}>());
                     assert(size_of::<core::Option<*const u8>>()=={word})
                 }}
                 0

@@ -1,16 +1,16 @@
 # 标准库容器
 
 ```deox
-import std::collections as c
-import std::core
-import std::memory as mem
+import std::collections as c;
+import std::core;
+import std::memory as mem;
 
 fn main()->i32 {
-    let mut counts=c::HashMap::<i32,i32>::new_in(mem::allocator())
-    let id=7
-    counts.insert(id,40)
-    let core::Option::Some(value)=counts.get_mut(&id) else { return 1 }
-    *value+=2
+    let mut counts=c::HashMap::<i32,i32>::new_in(mem::allocator());
+    let id=7;
+    counts.insert(id,40);
+    let core::Option::Some(value)=counts.get_mut(&id) else { return 1; };
+    *value+=2;
     *value
 }
 ```

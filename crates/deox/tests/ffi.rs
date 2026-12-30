@@ -39,17 +39,17 @@ fn narrow_integers_and_signed_counts_match_c() {
     fs::write(
         root.join("main.dx"),
         r#"
-        import std::math
-        import std::io
+        import std::math;
+        import std::io;
         extern "C" fn echo(a:i8, b:i16, c:u16, d:isize) -> i16;
         fn main()->i32 {
-            let a:i8=-128
-            let b:i16=-32768
-            let c=comptime { ~0u16 }
-            let d:isize=-1
-            assert(math::abs(b)==b && c+1==0)
-            assert((127i8+1)==a && (32767i16+1)==b)
-            io::println("{} {} {} {}",a,b,c,d)
+            let a:i8=-128;
+            let b:i16=-32768;
+            let c=comptime { ~0u16 };
+            let d:isize=-1;
+            assert(math::abs(b)==b && c+1==0);
+            assert((127i8+1)==a && (32767i16+1)==b);
+            io::println("{} {} {} {}",a,b,c,d);
             -i32(echo(a,b,c,d))
         }
     "#,
@@ -212,19 +212,19 @@ fn local_future_roundtrip_and_wake_policy() {
         extern "C" fn pending()->u64;
         #[export] async fn flag(b:bool, n:u8)->bool { b && n==255 }
         #[export] async fn nested(x:f32)->f64 {
-            let saved=x
-            let view=&saved
-            yield_now()
+            let saved=x;
+            let view=&saved;
+            yield_now();
             if flag(true,255).await { f64(*view) } else {0.0}
         }
         #[export] async fn finish() {yield_now()}
         #[export] async fn listen()->i64 {
-            let req=task::from_host(pending())
+            let req=task::from_host(pending());
             task::join(req).await
         }
         #[export] async fn queued()->i64 {
-            let req=task::from_host(pending())
-            yield_now()
+            let req=task::from_host(pending());
+            yield_now();
             task::join(req).await
         }
     "#,
@@ -470,11 +470,11 @@ fn borrowed_callbacks_share_the_c_declaration_and_drop_captures() {
         extern "C" fn dropped(n:i32);
         impl Drop for Owned { fn drop(self){ dropped(self.v) } }
         #[export] fn execute()->i32 {
-            let x=Owned(42)
-            let mut total=0
-            let a=call(42,[move x] |n:u8| {i32(n)==x.v},[&mut total] |v:i32| {total+=v})
-            let b=call(1,[] |n:u8| {n>0},[] |v:i32| {assert(v>0)})
-            assert(total==3 && a==42 && b==1)
+            let x=Owned(42);
+            let mut total=0;
+            let a=call(42,[move x] |n:u8| {i32(n)==x.v},[&mut total] |v:i32| {total+=v;});
+            let b=call(1,[] |n:u8| {n>0},[] |v:i32| {assert(v>0)});
+            assert(total==3 && a==42 && b==1);
             a
         }
     "#,

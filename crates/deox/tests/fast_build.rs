@@ -203,14 +203,14 @@ fn copy_factories_keep_call_order_and_addressed_locals() {
         fn item(a:i32, b:i32)->Item { Item(b, a, 5) }
         fn read(v:Item)->i32 { v.left*10+v.right+v.extra }
         fn step(log:&mut i32, digit:i32)->i32 {
-            *log=*log*10+digit
+            *log=*log*10+digit;
             digit
         }
         fn main()->i32 {
-            let mut log=0
-            let value=read(item(step(&mut log,1),step(&mut log,2)))
-            let p=&mut log
-            *p=*p+4
+            let mut log=0;
+            let value=read(item(step(&mut log,1),step(&mut log,2)));
+            let p=&mut log;
+            *p=*p+4;
             value+log
         }
     "#;
@@ -241,8 +241,8 @@ fn copy_factories_with_checks_or_loads_are_not_elided() {
         fn checked(n:i32)->Item {assert(n>0); Item(n)}
         fn from_ref(n:&i32)->Item {Item(*n)}
         fn main()->i32 {
-            let a=checked(21)
-            let b=from_ref(&a.n)
+            let a=checked(21);
+            let b=from_ref(&a.n);
             a.n+b.n
         }
     "#);

@@ -1,4 +1,4 @@
-import controls
+import controls;
 
 // The call site supplies the key, independently of the current label.
 #[caller_site]
@@ -7,18 +7,18 @@ fn button(label:&[u8])->controls::Button {
 }
 
 fn click(page:&mut controls::Page,label:&[u8],count:&mut i32)->u64 {
-    let control=button(label)
-    let id=control.show(page)
-    control.activate(page,[move count] || {*count+=1})
+    let control=button(label);
+    let id=control.show(page);
+    control.activate(page,[move count] || {*count+=1;});
     id
 }
 
 fn main()->i32 {
-    let mut page=controls::Page::new()
-    let mut count=40
-    let before=click(&mut page,"Add",&mut count)
-    assert(count==41)
-    let after=click(&mut page,"Add again",&mut count)
-    assert(before==after)
+    let mut page=controls::Page::new();
+    let mut count=40;
+    let before=click(&mut page,"Add",&mut count);
+    assert(count==41);
+    let after=click(&mut page,"Add again",&mut count);
+    assert(before==after);
     count
 }

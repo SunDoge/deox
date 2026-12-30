@@ -1,8 +1,8 @@
 // The context owns the meaning of an identity. Use a normal trait so entry
 // and restoration are resolved statically, once per concrete context type.
 pub trait ComponentScope {
-    fn enter_component(&mut self, site: u64) -> u64
-    fn leave_component(&mut self, previous: u64)
+    fn enter_component(&mut self, site: u64) -> u64;
+    fn leave_component(&mut self, previous: u64);
 }
 
 // The guard keeps the exclusive borrow until scope exit. The body receives
@@ -10,7 +10,7 @@ pub trait ComponentScope {
 pub struct Scope<T> { target: &mut T, previous: u64 }
 
 pub fn enter<T: ComponentScope>(target: &mut T, site: u64) -> Scope<T> {
-    let previous = ComponentScope::enter_component(&mut *target, site)
+    let previous = ComponentScope::enter_component(&mut *target, site);
     Scope(target, previous)
 }
 

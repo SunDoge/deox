@@ -130,7 +130,7 @@ pub fn expand(
             }
             let encode = match ty {
                 "String" => format!(
-                    "let bytes{k}=(&self.{field}).as_bytes();dx_persist::dx_put_field(&mut out,\"{key}\",bytes{k}.len());for i in 0usize..bytes{k}.len() {{out.push(bytes{k}[i])}}"
+                    "let bytes{k}=(&self.{field}).as_bytes();dx_persist::dx_put_field(&mut out,\"{key}\",bytes{k}.len());for i in 0usize..bytes{k}.len() {{out.push(bytes{k}[i]);}}"
                 ),
                 _ => {
                     let width = match ty {
@@ -150,14 +150,14 @@ pub fn expand(
                         _ => format!("u64(self.{field})"),
                     };
                     format!(
-                        "dx_persist::dx_put_field(&mut out,\"{key}\",{width});dx_persist::dx_put_word(&mut out,{value},{width})"
+                        "dx_persist::dx_put_field(&mut out,\"{key}\",{width});dx_persist::dx_put_word(&mut out,{value},{width});"
                     )
                 }
             };
             writeln!(save, "{encode}").unwrap();
             writeln!(
                 validate,
-                "let pos{k}=dx_persist::dx_find_field(data,\"{key}\")"
+                "let pos{k}=dx_persist::dx_find_field(data,\"{key}\");"
             )
             .unwrap();
             if let Some(fields) = &mut fields {
@@ -169,8 +169,8 @@ pub fn expand(
             // Stage owned strings while validating. Invalid UTF-8 must leave
             // the original state intact, just like a malformed scalar.
             if ty == "String" {
-                writeln!(validate, "let mut text{k}=dx_memory::String::new()\n{lookup}if !text{k}.try_push_str(b) {{return false}} }}").unwrap();
-                writeln!(restore, "if pos{k}!=0 {{self.{field}=text{k}}}").unwrap();
+                writeln!(validate, "let mut text{k}=dx_memory::String::new();\n{lookup}if !text{k}.try_push_str(b) {{return false;}} }}").unwrap();
+                writeln!(restore, "if pos{k}!=0 {{self.{field}=text{k};}}").unwrap();
                 continue;
             }
             let check = match ty {
@@ -181,7 +181,7 @@ pub fn expand(
                 "usize" => "n!=8 || dx_persist::dx_read_word(b)>u64(~0usize)",
                 _ => unreachable!(),
             };
-            writeln!(validate, "{lookup}if {check} {{return false}} }}").unwrap();
+            writeln!(validate, "{lookup}if {check} {{return false;}} }}").unwrap();
             let value = match ty {
                 "i32" => {
                     "i32(dx_persist::dx_read_word(b) & 0x7fff_ffffu64) | ((i32(b[3]) >> 7) << 31)"
@@ -197,19 +197,19 @@ pub fn expand(
                 "usize" => "usize(dx_persist::dx_read_word(b))",
                 _ => "dx_persist::dx_read_word(b)",
             };
-            writeln!(restore, "{lookup}self.{field}={value} }}").unwrap();
+            writeln!(restore, "{lookup}self.{field}={value}; }}").unwrap();
         }
         if debug {
             writeln!(
                 methods,
                 "impl {name} {{
                 fn save(&self)->dx_memory::Vec<u8> {{
-                    let mut out=dx_memory::Vec::<u8>::new()
-                    out.push(68u8);out.push(88u8);out.push(1u8)
+                    let mut out=dx_memory::Vec::<u8>::new();
+                    out.push(68u8);out.push(88u8);out.push(1u8);
                     {save}out
                 }}
                 fn restore(&mut self,data:&[u8])->bool {{
-                    if !dx_persist::dx_snapshot_valid(data) {{return false}}
+                    if !dx_persist::dx_snapshot_valid(data) {{return false;}}
                     {validate}{restore}true
                 }}
             }}"

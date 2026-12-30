@@ -38,26 +38,26 @@ fn streams_allocators_and_evaluation_order() {
         fn display<T:Number>(x:T){terminal::print("{} ",x)}
         fn step(x:&mut i32)->i32 { *x += 1; *x }
         fn main()->i32{
-            terminal::println("{{example}} %s %n\0 中文")
-            terminal::println()
-            let mut n=0
-            display(step(&mut n))
-            terminal::print("{} ",step(&mut n))
-            terminal::println("{:X} {:x} {:b} {:o} {} {}", 0xffffffffu32,-42,5u8,8usize, true, false)
-            let label=mem::string("Count")
-            let mut title=fmt::format_in(mem::limited_allocator(256), "{}: {}",label,n)
-            assert(title.allocator().limit==256)
-            fmt::write(&mut title, " FPS {:.2}", 59.875f32)
-            terminal::println("{} / {} / {} / {}",title,&title,label,fmt::format("{}", -9223372036854775808i64))
-            fmt::write(&mut title, " copy of {}", title.as_bytes())
-            terminal::println("{}",title)
-            terminal::println("before{}after", "BIG")
-            terminal::eprint("test")
-            terminal::eprintln(" {}","err")
-            log::debug("step {}",step(&mut n))
-            log::info("{}",n)
-            log::warn("{}",18446744073709551615u64)
-            log::error("boom")
+            terminal::println("{{example}} %s %n\0 中文");
+            terminal::println();
+            let mut n=0;
+            display(step(&mut n));
+            terminal::print("{} ",step(&mut n));
+            terminal::println("{:X} {:x} {:b} {:o} {} {}", 0xffffffffu32,-42,5u8,8usize, true, false);
+            let label=mem::string("Count");
+            let mut title=fmt::format_in(mem::limited_allocator(256), "{}: {}",label,n);
+            assert(title.allocator().limit==256);
+            fmt::write(&mut title, " FPS {:.2}", 59.875f32);
+            terminal::println("{} / {} / {} / {}",title,&title,label,fmt::format("{}", -9223372036854775808i64));
+            fmt::write(&mut title, " copy of {}", title.as_bytes());
+            terminal::println("{}",title);
+            terminal::println("before{}after", "BIG");
+            terminal::eprint("test");
+            terminal::eprintln(" {}","err");
+            log::debug("step {}",step(&mut n));
+            log::info("{}",n);
+            log::warn("{}",18446744073709551615u64);
+            log::error("boom");
             0
         }
     "#.replace("BIG",&big);
@@ -237,11 +237,11 @@ fn forwarding_composes_without_heap_or_repeated_argument_evaluation() {
         import std::log;
         fn step(x:&mut i32)->i32 { *x+=1; *x }
         fn main()->i32 {
-            let mut n=0
-            label("A {{}} {} {}",step(&mut n),step(&mut n))
-            note("tag {}",step(&mut n))
-            label("plain")
-            io::println("{}",n)
+            let mut n=0;
+            label("A {{}} {} {}",step(&mut n),step(&mut n));
+            note("tag {}",step(&mut n));
+            label("plain");
+            io::println("{}",n);
             0
         }
         #[format] fn label(text:&[u8]) { io::println("{{ {} }}",text) }

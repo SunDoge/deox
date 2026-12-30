@@ -284,7 +284,7 @@ impl Sources {
                 format!("dx{id}$")
             };
             let (scope, imports) = crate::imports::scan(&tokens, &mut self.text, start, &prefix)
-                .map_err(|e| format!("{}: {}", path.display(), e.1))?;
+                .map_err(|e| crate::diagnostic(&self.files[id].1, src, e.0.start, &e.1))?;
             self.scopes[id] = scope;
             self.scopes[id].testing = local_tests;
             for import in imports {

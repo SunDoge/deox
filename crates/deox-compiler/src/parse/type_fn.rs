@@ -79,7 +79,7 @@ impl Parser<'_> {
         self.need("{")?;
         let choice = if self.eat("comptime") {
             self.need("if")?;
-            let cond = self.expr_mode(0, 0, true)?;
+            let cond = self.expr_mode(0, 0, ExprMode::BeforeBlock)?;
             let predicate = crate::typed::predicate(cond, &self.generics, &self.types)?;
             let yes = self.choice(depth + 1)?;
             self.need("else")?;

@@ -123,7 +123,7 @@ pub fn package(lib: &Library) -> Result<String> {
     ] {
         let prefix = format!("{alias}::");
         if g.code.contains(&prefix) || g.helpers.values().any(|s| s.contains(&prefix)) {
-            writeln!(source, "import std::{module} as {alias}").unwrap();
+            writeln!(source, "import std::{module} as {alias};").unwrap();
         }
     }
     for item in g.imports.values() {
@@ -230,7 +230,7 @@ impl<'a> Generator<'a> {
             self.code,
             "\npub struct {n} {{ handle: u64 }}
 impl Drop for {n} {{
-    fn drop(self) {{ assert({drop}(self.handle)==0) }}
+    fn drop(self) {{ assert({drop}(self.handle)==0); }}
 }}"
         )
         .unwrap();
@@ -280,9 +280,9 @@ impl Drop for {n} {{
                 writeln!(self.code, "    }}\n}}\nfn dx_decode_{n}(v:u32)->{n} {{").unwrap();
                 for (i, case) in cases.iter().enumerate() {
                     if i + 1 == cases.len() {
-                        writeln!(self.code, "    assert(v=={i})\n    {n}::{case}()").unwrap();
+                        writeln!(self.code, "    assert(v=={i});\n    {n}::{case}()").unwrap();
                     } else {
-                        writeln!(self.code, "    if v=={i} {{return {n}::{case}()}}").unwrap();
+                        writeln!(self.code, "    if v=={i} {{return {n}::{case}();}}").unwrap();
                     }
                 }
                 self.code.push_str("}\n");
@@ -296,8 +296,8 @@ impl Drop for {n} {{
                         self.code,
                         "impl Shared{n} {{
     pub fn clone(&self)->Shared{n} {{
-        let id={sym}_retain(self.handle)
-        assert(id!=0)
+        let id={sym}_retain(self.handle);
+        assert(id!=0);
         Shared{n}(id)
     }}
 }}"

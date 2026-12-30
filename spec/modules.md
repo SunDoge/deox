@@ -1,6 +1,6 @@
 # 模块、包与对外接口
 
-一个文件就是一个模块。导入只在当前文件生效，默认使用路径末段为模块名，`as` 指定别名。用换行或分号结束导入。所有跨文件顶层引用都写模块名，不支持通配符和选择性导入。
+一个文件就是一个模块。导入只在当前文件生效，默认使用路径末段为模块名，`as` 指定别名。每条导入都必须以 `;` 结束，包括文件末尾的导入。所有跨文件顶层引用都写模块名，不支持通配符和选择性导入。
 
 ```deox
 // src/pages/home.dx
@@ -10,8 +10,8 @@ pub fn render() -> i32 { 40 + offset() }
 
 ```deox
 // src/main.dx
-import app::pages::home as page
-import std::core
+import app::pages::home as page;
+import std::core;
 
 fn main() -> i32 {
     core::unwrap_or(core::Option::Some(page::render()), 0)
@@ -29,11 +29,11 @@ fn main() -> i32 {
 plico = { path = "../plico" }
 ```
 
-`import plico` 加载依赖源码根的 `lib.dx`，`import plico::ui` 加载 `ui.dx`。同一文件只加载一次。已加载模块形成有向无环图，环路报 E0505 并显示路径。页面间需要共享状态时，可以把状态类型提取到独立模块。详见[按需加载](demand.md)。
+`import plico;` 加载依赖源码根的 `lib.dx`，`import plico::ui;` 加载 `ui.dx`。同一文件只加载一次。已加载模块形成有向无环图，环路报 E0505 并显示路径。页面间需要共享状态时，可以把状态类型提取到独立模块。详见[按需加载](demand.md)。
 
 ## 用 Deox 开发标准库
 
-`lib/` 中的 `.dx` 文件就是标准模块。普通构建自动把它们打包为编译器内置快照。新增 `lib/layout.dx` 即可用 `import std::layout`，无需在 Rust 中注册模块名。包内的同名文件不会隐式覆盖标准库。
+`lib/` 中的 `.dx` 文件就是标准模块。普通构建自动把它们打包为编译器内置快照。新增 `lib/layout.dx` 即可用 `import std::layout;`，无需在 Rust 中注册模块名。包内的同名文件不会隐式覆盖标准库。
 
 在开发时为 `build`、`check` 或 `test` 指定 `--std-dir lib`，可用已有编译器直接试验新 API、修改实现和运行单元测试。改动语言或编译器内建操作时仍需重新构建编译器。示例命令从仓库根目录执行。
 

@@ -28,12 +28,12 @@ def benchmark(before, after):
     with TemporaryDirectory() as tmp:
         for name, count in [("shared", 1), ("distinct", 400)]:
             path = Path(tmp) / f"{name}.dx"
-            calls = "".join(f"read(Cell::<[u8;{i % count + 1}]>({i}))\n" for i in range(400))
+            calls = "".join(f"read(Cell::<[u8;{i % count + 1}]>({i}));\n" for i in range(400))
             path.write_text("struct Cell<T>{n:i32}\nfn read<T>(v:Cell<T>)->i32{v.n}\n"
                             "fn main()->i32{\n" + calls + "42\n}\n")
             measure(path, [before, after])
         path = Path(tmp) / "values.dx"
-        calls = "".join(f"add({i}, twice({i % 4}))\n" for i in range(400))
+        calls = "".join(f"add({i}, twice({i % 4}));\n" for i in range(400))
         path.write_text("comptime fn twice(n:i32)->i32{n*2}\n"
                         "fn add(x:i32,comptime k:i32)->i32{x+k}\n"
                         "fn main()->i32{\n" + calls + "42\n}\n")

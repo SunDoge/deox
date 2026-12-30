@@ -1,0 +1,36 @@
+import std::core;
+
+#[trailing]
+fn run(action: impl FnMut()) { action(); }
+
+#[trailing]
+fn map(n: i32, action: impl Fn(i32) -> i32) -> i32 { action(n) }
+
+fn offset() -> i32 {
+    return
+        44
+        - 2;
+}
+
+fn main() -> i32 {
+    let start
+        = if true { offset
+            () } else { 0 };
+    let values = [start, 0];
+    let core::Option::Some(n) = core::Option::Some(values
+        [0]) else { return 1; };
+    let mut total = 0;
+    run()
+        [&mut total]
+        || { total += 1; }
+    run() [&mut total] || { total += 1; };
+    let p = &mut total;
+    if n != 42 { return 2; }
+    *p = if *p == 2 { 1 } else { 0 } + 2;
+    let x = map(n) [total] |v| { v - total };
+    match core::Option::Some(x) {
+        core::Option::Some(v) => { assert(v == 39); }
+        core::Option::None => { return 3; }
+    }
+    map(x) [] |v| { (if v == 39 { v } else { 0 }) + 3 }
+}

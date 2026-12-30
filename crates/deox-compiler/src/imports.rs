@@ -87,11 +87,13 @@ pub fn scan(
                     .span
                     .error(format!("E0506 duplicate module alias {alias}")));
             }
-            if at(i) == ";" {
-                i += 1;
-            } else if !at(i).is_empty() && !tokens[i].newline {
-                return Err(t.span.error("E0506 expected newline or ';' after import"));
+            if at(i) != ";" {
+                return Err(tokens[i - 1]
+                    .span
+                    .after()
+                    .error("E0506 expected ';' after import"));
             }
+            i += 1;
             let range = base + t.span.start..base + tokens[i - 1].span.end;
             let blank = text[range.clone()]
                 .bytes()

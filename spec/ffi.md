@@ -27,8 +27,8 @@ struct Sample { tag: u8, value: i32, count: usize }
 extern "C" fn rust_sum(data: &[u8]) -> i32;
 
 #[export] fn dx_update(sample: &mut Sample, data: &[u8]) {
-    sample.value += rust_sum(data)
-    sample.count = data.len()
+    sample.value += rust_sum(data);
+    sample.count = data.len();
 }
 ```
 
@@ -71,8 +71,8 @@ Linux 原生可执行文件链接外部 `.a` 时会启用 `--gc-sections`。即�
 extern "C" fn visit(values:&[i32], callback:impl FnMut(i32)->i32)->i32;
 
 fn sum(values:&[i32])->i32 {
-    let mut total=0
-    visit(values,[&mut total] |x:i32| {total+=x;x})
+    let mut total=0;
+    visit(values,[&mut total] |x:i32| {total+=x;x});
     total
 }
 ```

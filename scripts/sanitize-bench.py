@@ -27,20 +27,20 @@ with TemporaryDirectory(dir="target") as tmp:
     source = Path(tmp) / "loop.dx"
     source.write_text("""import std::memory as mem;
 fn main()->i32{
-    let mut v=mem::vec::<i32>()
-    let mut i=0
+    let mut v=mem::vec::<i32>();
+    let mut i=0;
     while i<100000 {
-        (&mut v).push(i)
-        i=i+1
+        (&mut v).push(i);
+        i=i+1;
     }
-    let data=(&v).as_slice()
-    let mut sum=0
-    i=0
+    let data=(&v).as_slice();
+    let mut sum=0;
+    i=0;
     while i<100000 {
-        sum=sum+data[usize(i)]
-        i=i+1
+        sum=sum+data[usize(i)];
+        i=i+1;
     }
-    assert(sum==704982704)
+    assert(sum==704982704);
     42
 }
 """)

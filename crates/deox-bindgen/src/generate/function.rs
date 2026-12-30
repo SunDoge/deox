@@ -18,7 +18,7 @@ impl Call {
     fn invoke(&mut self, sym: &str, target: &str) {
         writeln!(
             self.body,
-            "    let {target}={sym}({})",
+            "    let {target}={sym}({});",
             self.args.join(", ")
         )
         .unwrap();
@@ -136,12 +136,12 @@ impl Generator<'_> {
             format!(
                 "
 fn {helper}(id:u64)->{ret} {{
-    let n={raw}_len(id)
-    assert(n!=~0usize)
-    let mut data=dx_mem::vec::<{elem}>()
-    data.reserve(n)
-    while data.len()<n {{data.push({zero})}}
-    assert({raw}_read(id, data.as_mut_slice())==0)
+    let n={raw}_len(id);
+    assert(n!=~0usize);
+    let mut data=dx_mem::vec::<{elem}>();
+    data.reserve(n);
+    while data.len()<n {{data.push({zero});}}
+    assert({raw}_read(id, data.as_mut_slice())==0);
     {convert}
 }}
 "
@@ -210,7 +210,7 @@ fn {helper}(id:u64)->{ret} {{
                 .fail();
             }
         };
-        writeln!(call.body, "    let mut {slot}={}", self.zero(wire, 0)?).unwrap();
+        writeln!(call.body, "    let mut {slot}={};", self.zero(wire, 0)?).unwrap();
         call.pass(format!("&mut {wire}"), format!("&mut {slot}"));
         Ok((high, value))
     }
@@ -226,7 +226,7 @@ fn {helper}(id:u64)->{ret} {{
             self.external(sym, &call.params, "u64")?;
             call.invoke(sym, "request");
             call.body
-                .push_str("    let token=dx_task::join(dx_task::from_host(request)).await\n");
+                .push_str("    let token=dx_task::join(dx_task::from_host(request)).await;\n");
             call.pass("i64", "token");
         }
         self.complete(call, sym, ty, asynchronous)
@@ -252,7 +252,7 @@ fn {helper}(id:u64)->{ret} {{
             Ty::Option(_) => (
                 format!("dx_core::Option<{ok_ty}>"),
                 format!(
-                    "    assert(status<=1)\n    if status==0 {{dx_core::Option::<{ok_ty}>::Some({ok})}} else {{dx_core::Option::<{ok_ty}>::None()}}"
+                    "    assert(status<=1);\n    if status==0 {{dx_core::Option::<{ok_ty}>::Some({ok})}} else {{dx_core::Option::<{ok_ty}>::None()}}"
                 ),
             ),
             Ty::Result(_, error) => {
@@ -261,13 +261,13 @@ fn {helper}(id:u64)->{ret} {{
                 (
                     format!("dx_core::Result<{ok_ty},{err_ty}>"),
                     format!(
-                        "    assert(status<=1)\n    if status==0 {{{base}::Ok({ok})}} else {{{base}::Err({err})}}"
+                        "    assert(status<=1);\n    if status==0 {{{base}::Ok({ok})}} else {{{base}::Err({err})}}"
                     ),
                 )
             }
             _ => (
                 ok_ty,
-                format!("    assert(status==0)\n    {ok}")
+                format!("    assert(status==0);\n    {ok}")
                     .trim_end()
                     .to_owned(),
             ),
@@ -306,7 +306,7 @@ fn {helper}(id:u64)->{ret} {{
         for sym in call.guards {
             writeln!(
                 self.code,
-                "    assert({sym}_guard()=={})",
+                "    assert({sym}_guard()=={});",
                 deox_abi::VERSION
             )
             .unwrap();
@@ -339,10 +339,10 @@ fn {helper}(id:u64)->{ret} {{
         self.handle(&n, &format!("{sym}_drop"))?;
         self.external(&sym, &call.params, "u64")?;
         call.invoke(&sym, "key");
-        writeln!(call.body, "    assert(key!=0)\n    {n}(key)").unwrap();
+        writeln!(call.body, "    assert(key!=0);\n    {n}(key)").unwrap();
         self.external(&format!("{sym}_next"), &["u64"], "u64")?;
         let mut next = Call::default();
-        writeln!(next.body,"    let request={sym}_next(self.handle)\n    let token=dx_task::join(dx_task::from_host(request)).await").unwrap();
+        writeln!(next.body,"    let request={sym}_next(self.handle);\n    let token=dx_task::join(dx_task::from_host(request)).await;").unwrap();
         next.pass("i64", "token");
         let ret = self.complete(&mut next, &sym, &Ty::Option(Box::new(item.clone())), true)?;
         self.emit("next", Some(&n), &["&mut self".into()], &ret, next, true);

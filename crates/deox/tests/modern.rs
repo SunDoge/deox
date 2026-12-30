@@ -39,16 +39,16 @@ fn records_enums_and_iteration() {
     struct Size {w:usize,h:usize}
     fn shape(w:usize)->Size{.{h:2,w}}
     fn area(s:Size)->usize{s.w*s.h}
-    fn f(x:bool)->core::Result<u8,i32>{if x {return core::Result::Ok(42)}; core::Result::Err(-1)}
-    fn noop(enabled:bool){if enabled {return};assert(false)}
+    fn f(x:bool)->core::Result<u8,i32>{if x {return core::Result::Ok(42);}; core::Result::Err(-1)}
+    fn noop(enabled:bool){if enabled {return;};assert(false)}
     fn main()->i32{
-        let a:core::Option<u8>=core::Option::None()
-        if let core::Option::Some(x)=a {return i32(x)}
-        let core::Result::Err(e)=f(false) else {return 0}
-        let core::Result::Ok(y)=f(true) else {return 0}
-        noop(e<0)
-        let h:usize=2
-        assert(area(.{w:21,h})==area(shape(21)))
+        let a:core::Option<u8>=core::Option::None();
+        if let core::Option::Some(x)=a {return i32(x);}
+        let core::Result::Err(e)=f(false) else {return 0;};
+        let core::Result::Ok(y)=f(true) else {return 0;};
+        noop(e<0);
+        let h:usize=2;
+        assert(area(.{w:21,h})==area(shape(21)));
         match f(true){core::Result::Ok(n)=>i32(n),core::Result::Err(_)=>0}
     }"#,
         "",
@@ -61,20 +61,20 @@ fn range_boundaries_and_loop_control() {
         r#"
     fn limit()->usize {trace(9);4}
     fn main()->i32{
-        let mut sum=0
+        let mut sum=0;
         for i in 0..limit(){
-            if i==0{continue}
-            for j in 1..=4 { if j>2{break};sum+=i32(i)*j }
+            if i==0{continue;}
+            for j in 1..=4 { if j>2{break;};sum+=i32(i)*j; }
         }
-        assert(sum==18)
-        for n in 255u8..=255u8 {sum+=1}
-        for n in 2147483647..=2147483647 {sum+=1;continue}
-        for k in 5..2 {return 0}
-        let mut a:[u8;3]=[5,6,8]
-        for x in &mut a {*x+=1}
-        let mut slice=&mut a[0..=2]
-        for x in &mut slice {*x+=1}
-        for (i,x) in (&slice).enumerate(){sum+=i32(*x)-i32(i)}
+        assert(sum==18);
+        for n in 255u8..=255u8 {sum+=1;}
+        for n in 2147483647..=2147483647 {sum+=1;continue;}
+        for k in 5..2 {return 0;}
+        let mut a:[u8;3]=[5,6,8];
+        for x in &mut a {*x+=1;}
+        let mut slice=&mut a[0..=2];
+        for x in &mut slice {*x+=1;}
+        for (i,x) in (&slice).enumerate(){sum+=i32(*x)-i32(i);}
         sum
     }"#,
         "9\n",
@@ -89,29 +89,29 @@ fn operators_and_context() {
     fn id<T>(x:T)->T{x}
     fn both(a:bool,b:bool)->bool{a&&b}
     fn main()->i32{
-        let lo=1
-        let hi=3
-        assert(both(lo<hi,hi>(lo)))
-        assert(id::<usize>(42)==42usize)
-        let b:u8=0xff
-        let m:u64=0xffff_ffff_ffff_ffffu64
-        assert(m>>63==1 && (b&0b1111)==0o17)
-        assert(~0u8==b && -9/2==-4 && -9%2==-1)
-        assert(2>=2 && 3>1 && 0!=1 && !false)
-        assert(1+2*3<<1==14)
-        assert(true||fail())
-        assert(!(false&&fail()))
-        let mut n:usize=1_024
-        n>>=3
-        n<<=1
-        n/=4
-        n%=50
-        n|=1
-        n^=3
-        n&=15
-        n*=4
-        n-=6
-        assert(n==42)
+        let lo=1;
+        let hi=3;
+        assert(both(lo<hi,hi>(lo)));
+        assert(id::<usize>(42)==42usize);
+        let b:u8=0xff;
+        let m:u64=0xffff_ffff_ffff_ffffu64;
+        assert(m>>63==1 && (b&0b1111)==0o17);
+        assert(~0u8==b && -9/2==-4 && -9%2==-1);
+        assert(2>=2 && 3>1 && 0!=1 && !false);
+        assert(1+2*3<<1==14);
+        assert(true||fail());
+        assert(!(false&&fail()));
+        let mut n:usize=1_024;
+        n>>=3;
+        n<<=1;
+        n/=4;
+        n%=50;
+        n|=1;
+        n^=3;
+        n&=15;
+        n*=4;
+        n-=6;
+        assert(n==42);
         comptime {assert((3<<4)/2==24); assert((~0u8&7)==7)}
         i32(id::<usize>(n))
     }"#,
@@ -129,18 +129,18 @@ fn destructors_and_frozen_places() {
     struct Owner { value:R }
     fn index()->usize{trace(4);0}
     fn main()->i32 {
-        let mut a=Owner(R(1))
-        a.value=R(2)
-        let mut v=mem::Vec::<R>::new()
-        v.push(R(3))
-        v.push(R(5))
-        v.push(R(6))
-        v[index()].n += 1
-        for r in v { trace(10+r.n); break }
-        let z:core::Option<R>=core::Option::Some(R(7))
+        let mut a=Owner(R(1));
+        a.value=R(2);
+        let mut v=mem::Vec::<R>::new();
+        v.push(R(3));
+        v.push(R(5));
+        v.push(R(6));
+        v[index()].n += 1;
+        for r in v { trace(10+r.n); break; }
+        let z:core::Option<R>=core::Option::Some(R(7));
         if let core::Option::Some(x)=z {trace(10+x.n)}
-        let mut data=[40,0]
-        data[index()]+=if true{data[0]=1;2}else{0}
+        let mut data=[40,0];
+        data[index()]+=if true{data[0]=1;2}else{0};
         data[0]
     }"#,
         "1\n4\n14\n4\n5\n6\n17\n7\n4\n2\n",
@@ -154,23 +154,23 @@ fn receivers_and_explicit_trailing() {
     import std::memory as mem;
     #[immovable]
     struct R { x:i32 }
-    trait Read {fn read(&self)->i32}
+    trait Read {fn read(&self)->i32;}
     impl Read for R {fn read(&self)->i32{self.x}}
     impl R {
-        fn bump(&mut self){self.x+=1}
+        fn bump(&mut self){self.x+=1;}
         #[trailing]
         fn visit(&self,f:impl Fn(i32)){f(self.x)}
     }
     fn main()->i32{
-        let mut v=mem::Vec::<mem::Box<R>>::new_in(mem::allocator())
-        v.push(mem::Box::<R>::init_in(mem::allocator()) [] || { R {x:40} })
-        let r=v[0].get_mut()
-        r.bump()
-        r.bump()
+        let mut v=mem::Vec::<mem::Box<R>>::new_in(mem::allocator());
+        v.push(mem::Box::<R>::init_in(mem::allocator()) [] || { R {x:40} });
+        let r=v[0].get_mut();
+        r.bump();
+        r.bump();
         r.visit() [] |x| { assert(x==42)}
-        let mut s=mem::String::new()
-        s.push_str("abc")
-        assert(s.len()==3)
+        let mut s=mem::String::new();
+        s.push_str("abc");
+        assert(s.len()==3);
         v[0].get().read()
     }"#,
         "",
@@ -279,20 +279,20 @@ fn closure_factories_and_specialization() {
         fn twice(f:impl Fn(i32)->i32, n:i32)->i32 {f(f(n))}
         fn forward(g:impl Fn(i32)->i32)->i32 { twice(g,20) }
         fn main()->i32 {
-            let z=[] || { 3 }
-            let plus=[] |x:i32, y:i32| -> i32 { return x+y }
-            assert(plus(z(),4)==7)
-            assert(make(1u8)()==1u8)
-            assert(pass(wrapper(42))()==42)
-            assert(transform(42,[] |x| {x==42}))
-            assert(transform::<i32,u8>(42,[] |x| {u8(x)})==42u8)
-            assert(forward([] |x| {x+11})==42)
-            let a=offset(2)
-            let b=[move a] |n:i32| {a(n)}
+            let z=[] || { 3 };
+            let plus=[] |x:i32, y:i32| -> i32 { return x+y; };
+            assert(plus(z(),4)==7);
+            assert(make(1u8)()==1u8);
+            assert(pass(wrapper(42))()==42);
+            assert(transform(42,[] |x| {x==42}));
+            assert(transform::<i32,u8>(42,[] |x| {u8(x)})==42u8);
+            assert(forward([] |x| {x+11})==42);
+            let a=offset(2);
+            let b=[move a] |n:i32| {a(n)};
             b(40)
         }
         fn make<T:Copy>(n:T)->impl Fn()->T{[n] || {n}}
-        fn offset(n:i32)->impl Fn(i32)->i32{return [n] |x| {n+x}}
+        fn offset(n:i32)->impl Fn(i32)->i32{return [n] |x| {n+x};}
     "#,
         "",
     );
@@ -305,12 +305,12 @@ fn closure_borrows_and_drop() {
         r#"
         fn sum(f:impl FnMut(i32)->i32)->i32{f(11)+f(10)}
         fn main()->i32 {
-            let n=3
-            let mut acc=0
-            let mut g=[&n,&mut acc] |i:i32| {acc+=i;acc+n}
-            assert(g(2)==5)
-            let result=sum(g)
-            assert(acc==23)
+            let n=3;
+            let mut acc=0;
+            let mut g=[&n,&mut acc] |i:i32| {acc+=i;acc+n};
+            assert(g(2)==5);
+            let result=sum(g);
+            assert(acc==23);
             result
         }
     "#,
@@ -324,14 +324,14 @@ fn closure_borrows_and_drop() {
         impl Drop for R{fn drop(self){trace(self.n)}}
         fn make(r:R)->impl Fn()->i32{[move r] || {r.n}}
         fn singleton<T:Move>(x:T)->mem::Vec<T>{
-            let mut v=mem::Vec::<T>::new()
-            v.push(x)
+            let mut v=mem::Vec::<T>::new();
+            v.push(x);
             v
         }
         fn main()->i32{
-            let mut v=singleton(make(R(20)))
-            v.push(make(R(22)))
-            assert(v[0]()==20)
+            let mut v=singleton(make(R(20)));
+            v.push(make(R(22)));
+            assert(v[0]()==20);
             v[0]()+v[1]()
         }
     "#,
@@ -394,12 +394,12 @@ fn trailing_capture_lifetime_and_array_arguments() {
         #[trailing]
         fn apply(f:impl Fn([i32;2])->i32)->i32 { f([40,2]) }
         fn main()->i32 {
-            let r=Owner(7)
+            let r=Owner(7);
             let failed=mem::try_box_init_in(mem::limited_allocator(1)) [move r] || {
-                trace(99)
+                trace(99);
                 r.n
-            }
-            trace(8)
+            };
+            trace(8);
             apply() [] |a:[i32;2]| {a[0]+a[1]}
         }
     "#,
@@ -441,32 +441,32 @@ fn collections_match_rust_under_churn() {
     native(
         "collections-churn",
         r#"
-        import std::collections as c
-        import std::core
+        import std::collections as c;
+        import std::core;
         fn main()->i32 {
-            let mut counts=c::HashMap::<i32,i32>::new()
-            let mut seen=c::HashSet::<i32>::new()
-            let mut queue=c::VecDeque::<i32>::new()
-            let mut seed=17
+            let mut counts=c::HashMap::<i32,i32>::new();
+            let mut seen=c::HashSet::<i32>::new();
+            let mut queue=c::VecDeque::<i32>::new();
+            let mut seed=17;
             for i in 0..4096 {
-                seed=(seed*251+1)%65521
-                let key=seed%197
-                let op=seed%4
+                seed=(seed*251+1)%65521;
+                let key=seed%197;
+                let op=seed%4;
                 if op==0 {
-                    assert(seen.remove(&key)==counts.contains_key(&key))
-                    queue.push_front(i)
+                    assert(seen.remove(&key)==counts.contains_key(&key));
+                    queue.push_front(i);
                     trace(core::unwrap_or(counts.remove(&key),-1))
                 }
                 if op==1 {
-                    assert(seen.contains(&key)==counts.contains_key(&key))
+                    assert(seen.contains(&key)==counts.contains_key(&key));
                     trace(core::unwrap_or(queue.pop_front(),-1))
                 }
                 if op==2 {
-                    queue.push_back(key)
+                    queue.push_back(key);
                     trace(match counts.get(&key) { core::Option::None=>-1, core::Option::Some(v)=>*v })
                 }
                 if op==3 {
-                    assert(seen.insert(key)==!counts.contains_key(&key))
+                    assert(seen.insert(key)==!counts.contains_key(&key));
                     trace(match counts.insert(key,i) {
                         core::Option::None=>core::unwrap_or(queue.pop_back(),-1), core::Option::Some(v)=>v
                     })

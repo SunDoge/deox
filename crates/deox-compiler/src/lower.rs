@@ -96,7 +96,17 @@ impl Builder<'_> {
         end
     }
     fn contents(&mut self, body: &Body, dst: Option<Local>, mut b: Bb) -> Option<Bb> {
-        for stmt in &body.stmts {
+        // A final unit statement can write the block's () directly. Its
+        // temporaries still die at the same scope exit as those of a tail.
+        let (stmts, tail) = match (body.stmts.as_slice(), body.tail.as_deref(), dst) {
+            ([prefix @ .., Stmt::Discard(e)], None, Some(l))
+                if e.info == Ty::Unit && self.m.locals[l.0] == Ty::Unit =>
+            {
+                (prefix, Some(e))
+            }
+            (stmts, tail, _) => (stmts, tail),
+        };
+        for stmt in stmts {
             let mark = self.owned.len();
             match stmt {
                 Stmt::Let(l, _, e) => {
@@ -113,7 +123,7 @@ impl Builder<'_> {
                     self.assign(b, *l, Rvalue::Use(value));
                     self.end_scope(b, mark)
                 }
-                Stmt::Discard(e) => {
+                Stmt::BlockExpr(e) | Stmt::Discard(e) => {
                     b = self.operand(e, b)?.1;
                     self.end_scope(b, mark)
                 }
@@ -150,7 +160,7 @@ impl Builder<'_> {
                 }
             }
         }
-        match (&body.tail, dst) {
+        match (tail, dst) {
             (Some(e), Some(l)) => self.lower_into(e, l, b),
             (Some(e), None) => Some(self.operand(e, b)?.1),
             (None, Some(l)) => {
