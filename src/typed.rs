@@ -374,7 +374,8 @@ pub(crate) fn predicate(
         match &e.kind {
             Kind::Read(_) | Kind::Lit(_) => true,
             Kind::Binary(_, l, r) => scalar(l) && scalar(r),
-            Kind::Builtin(Builtin::Number(..), _) => true,
+            Kind::Builtin(Builtin::Number(..) | Builtin::Decimal(..), _) => true,
+            Kind::Builtin(Builtin::Negate, args) => scalar(&args[0]),
             Kind::If(c, y, n) => {
                 scalar(c)
                     && [y, n]
@@ -683,7 +684,7 @@ impl<'a> Checker<'a> {
                 return Err(span.error("E0301 expected writable reference"));
             };
             let t = self.types.elem(j);
-            if !t.numeric() || values[1].info != t {
+            if !t.supports(bin) || values[1].info != t {
                 return Err(span.error("E0109 invalid compound assignment"));
             }
             return Ok(Expr {
@@ -1136,6 +1137,48 @@ impl<'a> Checker<'a> {
             Kind::Builtin(Builtin::Closure(id), mut args) => {
                 return self.make_closure(id, args.pop().unwrap(), e.span, None);
             }
+            Kind::Builtin(Builtin::Decimal(d, f), _) => {
+                let v = if hint == Some(Ty::F32) {
+                    if !f32::from_bits(f).is_finite() {
+                        return Err(e.span.error("E0003 f32 literal out of range"));
+                    }
+                    Value::F32(f)
+                } else {
+                    Value::F64(d)
+                };
+                (Kind::Lit(v), v.ty())
+            }
+            Kind::Builtin(Builtin::Negate, mut args) => {
+                // The positive magnitude of MIN cannot be typed on its own.
+                if let Kind::Builtin(Builtin::Number(n, suffix), _) = args[0].kind {
+                    let min = match (n, suffix.or(hint)) {
+                        (2147483648, None | Some(Ty::I32)) => Some(Value::Int(i32::MIN)),
+                        (9223372036854775808, Some(Ty::I64)) => Some(Value::I64(i64::MIN)),
+                        _ => None,
+                    };
+                    if let Some(v) = min {
+                        return Ok(Expr {
+                            kind: Kind::Lit(v),
+                            info: v.ty(),
+                            span: e.span,
+                        });
+                    }
+                }
+                let x = self.expected(args.remove(0), false, hint.filter(|t| t.numeric()))?;
+                let ty = x.info;
+                if ty.float() {
+                    if let Kind::Lit(v) = x.kind {
+                        (Kind::Lit(v.negate().unwrap()), ty)
+                    } else {
+                        (Kind::Builtin(Builtin::Negate, vec![x]), ty)
+                    }
+                } else if ty.integer() {
+                    let zero = integer(0, Some(ty), e.span)?;
+                    (Kind::Binary(Op::Sub, Box::new(zero), Box::new(x)), ty)
+                } else {
+                    return Err(e.span.error("E0109 expected number"));
+                }
+            }
             Kind::Builtin(Builtin::Number(v, suffix), _) => {
                 if suffix.or(hint) == Some(Ty::Usize) && v > self.types.layout().usize_max {
                     return Err(e.span.error("E0003 usize literal out of range"));
@@ -1155,6 +1198,8 @@ impl<'a> Checker<'a> {
                 let t = x.info;
                 let mask = match t {
                     Ty::I32 => Value::Int(-1),
+                    Ty::I64 => Value::I64(-1),
+                    Ty::U32 => Value::U32(u32::MAX),
                     Ty::Usize => Value::Usize(self.types.layout().usize_max),
                     Ty::U64 => Value::Wide(u64::MAX),
                     Ty::U8 => Value::Byte(255),
@@ -1224,7 +1269,15 @@ impl<'a> Checker<'a> {
             }
             Kind::Builtin(Builtin::Eval, args) => {
                 let mark = self.locals.len();
-                let result = self.builtin(Builtin::Eval, args, e.span);
+                let value = self.expected(args.into_iter().next().unwrap(), false, hint)?;
+                let info = Builtin::Eval
+                    .result(&[value.info], self.types)
+                    .map_err(|s| e.span.error(format!("E0301 Eval: {s}")))?;
+                let result = Ok(Expr {
+                    kind: Kind::Builtin(Builtin::Eval, vec![value]),
+                    span: e.span,
+                    info,
+                });
                 // Evaluation has its own frame. These bindings must never
                 // become runtime stack slots or coroutine captures.
                 self.locals.truncate(mark);
@@ -1547,9 +1600,7 @@ impl<'a> Checker<'a> {
             Kind::Trace(..) | Kind::Construct(..) => unreachable!(),
             Kind::Binary(op, l, r) => {
                 let numeric = hint.filter(|t| t.numeric());
-                let (l, r) = if matches!(l.kind, Kind::Lit(Value::Int(_)))
-                    && !matches!(r.kind, Kind::Lit(Value::Int(_)))
-                {
+                let (l, r) = if inference_priority(&l) < inference_priority(&r) {
                     let r = self.expected(*r, false, numeric)?;
                     (self.expected(*l, false, Some(r.info))?, r)
                 } else {
@@ -1661,12 +1712,26 @@ impl<'a> Checker<'a> {
     }
 }
 
+// Infer from typed operands before decimal literals, then integer literals.
+fn inference_priority(e: &Expr<Name, Name, Height>) -> u8 {
+    match &e.kind {
+        Kind::Lit(Value::Int(_)) | Kind::Builtin(Builtin::Number(_, None), _) => 0,
+        Kind::Builtin(Builtin::Decimal(..), _) => 1,
+        Kind::Builtin(Builtin::Negate, args) => inference_priority(&args[0]),
+        _ => 2,
+    }
+}
+
 fn integer(x: u64, hint: Option<Ty>, span: Span) -> Result<ExprT> {
     let err = || span.error("E0003 integer literal out of range");
     let v = match hint {
         Some(Ty::U8) => Value::Byte(x.try_into().map_err(|_| err())?),
         Some(Ty::Usize) => Value::Usize(x),
         Some(Ty::U64) => Value::Wide(x),
+        Some(Ty::I64) => Value::I64(x.try_into().map_err(|_| err())?),
+        Some(Ty::U32) => Value::U32(x.try_into().map_err(|_| err())?),
+        Some(Ty::F32) => Value::F32((x as f32).to_bits()),
+        Some(Ty::F64) => Value::F64((x as f64).to_bits()),
         _ => Value::Int(x.try_into().map_err(|_| err())?),
     };
     Ok(Expr {

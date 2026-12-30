@@ -12,3 +12,14 @@ extern "C" fn rust_sum(data: &[u8]) -> i32;
     if enabled { return data[0] }
     0
 }
+
+#[repr(C)]
+struct Viewport { zoom: f32, elapsed: f64, frame: i64, color: u32 }
+
+#[export] fn dx_zoom(view: &mut Viewport, factor: f32, dt: f64, color: u32) -> i64 {
+    view.zoom *= factor
+    view.elapsed += dt
+    view.color = color
+    view.frame += 1
+    view.frame
+}

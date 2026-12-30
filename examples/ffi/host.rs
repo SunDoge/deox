@@ -14,6 +14,17 @@ unsafe extern "C" fn rust_sum(data: *const u8, len: usize) -> i32 {
 }
 
 fn main() {
+    let mut view = dx::Viewport {
+        zoom: 2.0,
+        elapsed: 0.5,
+        frame: -2,
+        color: 0,
+    };
+    unsafe { assert_eq!(dx::dx_zoom(&mut view, 1.25, 0.75, u32::MAX), -1) }
+    assert_eq!(
+        (view.zoom, view.elapsed, view.frame, view.color),
+        (2.5, 1.25, -1, u32::MAX)
+    );
     let mut sample = dx::Sample {
         tag: 255,
         value: 30,

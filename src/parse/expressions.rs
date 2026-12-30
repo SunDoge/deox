@@ -13,12 +13,47 @@ pub(super) fn tail(e: Ast) -> Block<Name, Name, Height> {
         tail: Some(Box::new(e)),
     }
 }
+pub(super) fn decimal(tok: Token) -> Result<Option<Kind<Name, Name, Height>>> {
+    let text = tok.text;
+    if text.starts_with("0x") || text.starts_with("0b") || text.starts_with("0o") {
+        return Ok(None);
+    }
+    let (raw, ty) = if let Some(raw) = text.strip_suffix("f32") {
+        (raw, Some(Ty::F32))
+    } else if let Some(raw) = text.strip_suffix("f64") {
+        (raw, Some(Ty::F64))
+    } else if !text.ends_with("usize") && text.contains(['.', 'e', 'E']) {
+        (text, None)
+    } else {
+        return Ok(None);
+    };
+    let raw = raw.replace('_', "");
+    let err = || {
+        tok.span
+            .error("E0003 invalid floating-point literal or overflow")
+    };
+    let d = raw.parse::<f64>().map_err(|_| err())?;
+    if !d.is_finite() {
+        return Err(err());
+    }
+    // Parse at both widths to avoid double rounding contextual f32 literals.
+    let single = raw.parse::<f32>().map_err(|_| err())?;
+    Ok(Some(match ty {
+        Some(Ty::F32) if !single.is_finite() => return Err(err()),
+        Some(Ty::F32) => Kind::Lit(Value::F32(single.to_bits())),
+        Some(Ty::F64) => Kind::Lit(Value::F64(d.to_bits())),
+        _ => Kind::Builtin(Builtin::Decimal(d.to_bits(), single.to_bits()), vec![]),
+    }))
+}
+
 pub(super) fn number(tok: Token) -> Result<(u64, Option<Ty>)> {
     let mut s = tok.text;
     let mut ty = None;
     for (suffix, t) in [
         ("usize", Ty::Usize),
         ("i32", Ty::I32),
+        ("i64", Ty::I64),
+        ("u32", Ty::U32),
         ("u64", Ty::U64),
         ("u8", Ty::U8),
     ] {

@@ -137,7 +137,7 @@ impl Target {
     // Match the caller/callee integer extension contract of the C frontend.
     pub(crate) fn extension(self, t: Ty) -> Option<&'static str> {
         match t {
-            Ty::I32 if self.zig.starts_with("riscv64-") => Some("signext"),
+            Ty::I32 | Ty::U32 if self.zig.starts_with("riscv64-") => Some("signext"),
             Ty::Bool | Ty::U8 if self.zig.starts_with("aarch64-") && !self.macos() => None,
             Ty::U8 if self.windows() => None,
             Ty::Bool | Ty::U8 => Some("zeroext"),

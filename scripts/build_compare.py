@@ -27,10 +27,10 @@ def generic(rust):
 
 
 def dynamic(rust, delta):
-    # Keep the chain live with a runtime input. Each edit changes just f100.
-    functions = "".join(f"fn f{i}(x:i32)->i32{{x+{delta if i == 100 else 1}}}\n"
+    # Keep the chain live with a runtime input. Each edit changes just fn_100.
+    functions = "".join(f"fn fn_{i}(x:i32)->i32{{x+{delta if i == 100 else 1}}}\n"
                         for i in range(400))
-    calls = "".join(f"x=f{i}(x);\n" for i in range(400))
+    calls = "".join(f"x=fn_{i}(x);\n" for i in range(400))
     if rust:
         main = "fn main()->std::process::ExitCode{let pid=std::process::id() as i32;"
         end = "std::process::ExitCode::from((x-pid-358) as u8)"

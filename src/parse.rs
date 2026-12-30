@@ -316,7 +316,7 @@ pub fn parse(
             let owner = p.ty()?;
             let id = owner.constructor();
             if owner.head().is_none()
-                && (!matches!(owner, Ty::I32 | Ty::U8 | Ty::Usize | Ty::U64 | Ty::Bool)
+                && (!(owner.numeric() || owner == Ty::Bool)
                     || tr.is_none()
                     || matches!(tr.as_deref(), Some("Copy" | "Drop")))
             {
@@ -439,13 +439,11 @@ pub fn parse(
     Ok(Program { functions, types })
 }
 fn scalar(t: Token) -> Result<Ty> {
-    match t.text {
-        "i32" => Ok(Ty::I32),
-        "bool" => Ok(Ty::Bool),
-        "usize" => Ok(Ty::Usize),
-        _ => Err(t
-            .span
-            .error("E0604 expected i32, usize or bool comptime parameter")),
+    if t.text == "bool" {
+        Ok(Ty::Bool)
+    } else {
+        Ty::number_type(t.text)
+            .ok_or_else(|| t.span.error("E0604 expected scalar comptime parameter"))
     }
 }
 struct Parser<'a> {
@@ -569,34 +567,36 @@ impl<'a> Parser<'a> {
         let t = self.cur();
         let arg = if self.eat("true") || self.eat("false") {
             Ty::Const(Value::Bool(t.text == "true"))
-        } else if self.eat("-") {
-            let n = self
-                .cur()
-                .text
-                .parse::<i64>()
-                .ok()
-                .and_then(|n| i32::try_from(-n).ok())
-                .ok_or_else(|| t.span.error("E0604 expected i32 constant"))?;
+        } else if self.at("-") || t.text.starts_with(|c: char| c.is_ascii_digit()) {
+            let neg = self.eat("-");
+            let tok = self.cur();
+            let err = || tok.span.error("E0003 invalid scalar constant or overflow");
+            if !tok.text.starts_with(|c: char| c.is_ascii_digit()) {
+                return Err(err());
+            }
             self.pos += 1;
-            Ty::Const(Value::Int(n))
-        } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
-            let (v, ty) = number(t)?;
-            self.pos += 1;
-            Ty::Const(match ty {
-                Some(Ty::Usize) if v > self.types.layout().usize_max => {
-                    return Err(t.span.error("E0003 usize literal out of range"));
+            let value = if let Some(kind) = decimal(tok)? {
+                let v = match kind {
+                    Kind::Lit(v) => v,
+                    Kind::Builtin(Builtin::Decimal(d, _), _) => Value::F64(d),
+                    _ => unreachable!(),
+                };
+                if neg { v.negate().unwrap() } else { v }
+            } else {
+                let (v, ty) = number(tok)?;
+                let ty = ty.unwrap_or(Ty::I32);
+                if neg {
+                    if !ty.signed() {
+                        return Err(err());
+                    }
+                    Value::I64(i64::try_from(-(v as i128)).map_err(|_| err())?)
+                } else {
+                    Value::Wide(v)
                 }
-                Some(Ty::Usize) => Value::Usize(v),
-                Some(Ty::U64) => Value::Wide(v),
-                Some(Ty::U8) => Value::Byte(
-                    v.try_into()
-                        .map_err(|_| t.span.error("E0003 u8 literal out of range"))?,
-                ),
-                _ => Value::Int(
-                    v.try_into()
-                        .map_err(|_| t.span.error("E0003 i32 literal out of range"))?,
-                ),
-            })
+                .cast(ty, self.types.layout())
+                .ok_or_else(err)?
+            };
+            Ty::Const(value)
         } else if let Some(i) = self
             .generics
             .iter()
@@ -691,16 +691,10 @@ impl<'a> Parser<'a> {
             self.pos = resume;
             return Ok(t);
         }
-        if self.eat("u8") {
-            return Ok(Ty::U8);
+        if let Some(ty) = Ty::number_type(tok.text) {
+            self.pos += 1;
+            return Ok(ty);
         }
-        if self.eat("usize") {
-            return Ok(Ty::Usize);
-        }
-        if self.eat("u64") {
-            return Ok(Ty::U64);
-        }
-
         if self.eat("(") {
             self.need(")")?;
             Ok(Ty::Unit)
@@ -723,8 +717,6 @@ impl<'a> Parser<'a> {
                 arg.check_kind(*kind, &self.generics, tok.span)?;
             }
             Ok(self.types.app(i, args))
-        } else if self.eat("i32") {
-            Ok(Ty::I32)
         } else if self.eat("bool") {
             Ok(Ty::Bool)
         } else {
@@ -1176,28 +1168,16 @@ impl<'a> Parser<'a> {
             }
             Kind::Match(Box::new(scrutinee), arms)
         } else if self.eat("!") || self.eat("-") || self.eat("~") {
-            if t.text == "-"
-                && self.cur().text.starts_with(|c: char| c.is_ascii_digit())
-                && matches!(number(self.cur())?, (2147483648, None | Some(Ty::I32)))
-            {
-                self.pos += 1;
-                Kind::Lit(Value::Int(i32::MIN))
-            } else {
-                let v = self.expr_mode(11, d + 1, before_block)?;
-                height += v.info;
-                match t.text {
-                    "!" => Kind::Binary(
-                        Op::Eq,
-                        Box::new(v),
-                        Box::new(literal(Value::Bool(false), t.span)),
-                    ),
-                    "-" => Kind::Binary(
-                        Op::Sub,
-                        Box::new(literal(Value::Int(0), t.span)),
-                        Box::new(v),
-                    ),
-                    _ => Kind::Builtin(Builtin::Complement, vec![v]),
-                }
+            let v = self.expr_mode(11, d + 1, before_block)?;
+            height += v.info;
+            match t.text {
+                "!" => Kind::Binary(
+                    Op::Eq,
+                    Box::new(v),
+                    Box::new(literal(Value::Bool(false), t.span)),
+                ),
+                "-" => Kind::Builtin(Builtin::Negate, vec![v]),
+                _ => Kind::Builtin(Builtin::Complement, vec![v]),
             }
         } else if self.eat("&") || self.eat("*") {
             let m = t.text == "&" && self.eat("mut");
@@ -1286,10 +1266,14 @@ impl<'a> Parser<'a> {
             Kind::Lit(Value::Bool(t.text == "true"))
         } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
             self.pos += 1;
-            let (v, suffix) = number(t)?;
-            match suffix {
-                None if v <= i32::MAX as u64 => Kind::Lit(Value::Int(v as i32)),
-                _ => Kind::Builtin(Builtin::Number(v, suffix), vec![]),
+            if let Some(kind) = decimal(t)? {
+                kind
+            } else {
+                let (v, suffix) = number(t)?;
+                match suffix {
+                    None if v <= i32::MAX as u64 => Kind::Lit(Value::Int(v as i32)),
+                    _ => Kind::Builtin(Builtin::Number(v, suffix), vec![]),
+                }
             }
         } else {
             let dot = self.eat(".");

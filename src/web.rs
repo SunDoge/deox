@@ -8,6 +8,10 @@ fn descriptor(types: &Types, t: Ty) -> String {
         Ty::Bool => "\"bool\"".into(),
         Ty::U8 => "\"u8\"".into(),
         Ty::U64 => "\"u64\"".into(),
+        Ty::I64 => "\"i64\"".into(),
+        Ty::U32 => "\"u32\"".into(),
+        Ty::F32 => "\"f32\"".into(),
+        Ty::F64 => "\"f64\"".into(),
         Ty::Usize => "\"usize\"".into(),
         Ty::I32 => "\"i32\"".into(),
         Ty::Struct(i) => format!("\"r{i}\""),
@@ -31,8 +35,8 @@ fn ts(types: &Types, t: Ty, import: bool) -> String {
     match t {
         Ty::Unit => "void".into(),
         Ty::Bool => "boolean".into(),
-        Ty::U64 => "bigint".into(),
-        Ty::U8 | Ty::Usize | Ty::I32 => "number".into(),
+        Ty::U64 | Ty::I64 => "bigint".into(),
+        Ty::U8 | Ty::Usize | Ty::I32 | Ty::U32 | Ty::F32 | Ty::F64 => "number".into(),
         Ty::Struct(i) => format!("Dx{}", types.records[i].name.0.rsplit('$').next().unwrap()),
         Ty::Ref(i, _) => {
             let t = types.elem(i);
@@ -49,7 +53,10 @@ fn ts(types: &Types, t: Ty, import: bool) -> String {
             let typed = match elem {
                 Ty::I32 => "Int32Array",
                 Ty::U8 => "Uint8Array",
-                Ty::Usize => "Uint32Array",
+                Ty::Usize | Ty::U32 => "Uint32Array",
+                Ty::I64 => "BigInt64Array",
+                Ty::F32 => "Float32Array",
+                Ty::F64 => "Float64Array",
                 Ty::U64 => "BigUint64Array",
                 _ => return plain,
             };

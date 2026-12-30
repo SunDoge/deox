@@ -63,7 +63,7 @@ impl Checker<'_> {
                 let hi = self.expected(end, false, Some(lo.info))?;
                 (lo, hi)
             };
-            if !lo.info.numeric() || lo.info != hi.info {
+            if !lo.info.integer() || lo.info != hi.info {
                 return Err(s.error("E0205 expected matching integer range bounds"));
             }
             (lo, hi)

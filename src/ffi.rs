@@ -3,7 +3,7 @@ use crate::{mir::Mir, syntax::*};
 use std::fmt::Write;
 
 fn scalar(t: Ty) -> bool {
-    matches!(t, Ty::U8 | Ty::Bool | Ty::I32 | Ty::U64 | Ty::Usize)
+    t.numeric() || t == Ty::Bool
 }
 fn layout(types: &Types, t: Ty) -> bool {
     match t {
@@ -79,6 +79,10 @@ fn rust(types: &Types, t: Ty) -> String {
     match t {
         Ty::U8 => "u8".into(),
         Ty::U64 => "u64".into(),
+        Ty::I64 => "i64".into(),
+        Ty::U32 => "u32".into(),
+        Ty::F32 => "f32".into(),
+        Ty::F64 => "f64".into(),
         Ty::Usize => "usize".into(),
         Ty::I32 => "i32".into(),
         Ty::Bool => "bool".into(),

@@ -17,6 +17,7 @@ mod modules;
 mod web;
 pub use modules::Sources;
 mod mono;
+mod numeric;
 mod optimize;
 mod package;
 mod parse;

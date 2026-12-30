@@ -21,3 +21,20 @@ extern "C" fn change(items: &mut [i32], count: &mut usize) -> u64;
     for i in 0usize..bytes.len() { bytes[i] = v[i] }
 }
 #[export] fn fail(bytes: &[u8]) -> u8 { bytes[bytes.len()] }
+
+#[repr(C)]
+struct Metrics { x: f32, time: i64, scale: f64, color: u32 }
+
+#[export] fn metrics(m: &mut Metrics, data: &mut [f32], tint: u32) -> i64 {
+    m.x = m.x + data[0]
+    data[0] = m.x
+    m.time = m.time - 1
+    m.scale = -m.scale
+    m.color = tint
+    m.time
+}
+#[export] fn color(x: u32) -> u32 { x }
+#[export] fn timestamp(x: i64) -> i64 { x }
+#[export] fn fraction(x: f64, y: f64) -> f64 { x % y }
+#[export] fn single(x: f32) -> f32 { x % 2 }
+#[export] fn channel(x: f32) -> u32 { u32(x) }

@@ -27,11 +27,11 @@ done
 
 # The control must retain both calls. For this constant test case, ThinLTO
 # can fold the full round trip, including the callback into Rust.
-for symbol in dx_first dx_update rust_sum; do
+for symbol in dx_first dx_update dx_zoom rust_sum; do
     grep -q " $symbol$" "$dir/native.symbols"
     if grep -q " $symbol$" "$dir/thin.symbols"; then
         echo "ThinLTO retained $symbol" >&2
         exit 1
     fi
 done
-echo "Rust/Deox FFI passed with and without ThinLTO. All three FFI symbols eliminated."
+echo "Rust/Deox FFI passed with and without ThinLTO. All four FFI symbols eliminated."

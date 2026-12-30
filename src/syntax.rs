@@ -25,6 +25,10 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug, Clone, Copy, PartialEq, Hash, Eq)]
 pub enum Ty {
     I32,
+    I64,
+    U32,
+    F32,
+    F64,
     Bool,
     Never,
     Unit,
@@ -64,6 +68,12 @@ pub enum Op {
 pub enum Value {
     Unit,
     Int(i32),
+    I64(i64),
+    U32(u32),
+    // Float identity in memoization and specialization keys is bitwise.
+    // Language comparisons use IEEE equality, including for zeros and NaNs.
+    F32(u32),
+    F64(u64),
     Byte(u8),
     Wide(u64),
     Usize(u64),
@@ -82,6 +92,9 @@ impl Value {
         rhs: Self,
         layout: crate::target::TargetLayout,
     ) -> Option<Self> {
+        if self.ty().float() {
+            return self.float_binary(op, rhs);
+        }
         if op == Op::Eq {
             return Some(Self::Bool(self == rhs));
         }
@@ -132,6 +145,8 @@ impl Value {
         }
         match (self, rhs) {
             (Self::Int(a), Self::Int(b)) => compute!(a, b, i32, Int, false),
+            (Self::I64(a), Self::I64(b)) => compute!(a, b, i64, I64, false),
+            (Self::U32(a), Self::U32(b)) => compute!(a, b, u32, U32, false),
             (Self::Byte(a), Self::Byte(b)) => compute!(a, b, u8, Byte, false),
             (Self::Wide(a), Self::Wide(b)) => compute!(a, b, u64, Wide, false),
             (Self::Usize(a), Self::Usize(b)) if layout.pointer_bytes == 4 => compute!(
@@ -149,6 +164,10 @@ impl Value {
         match self {
             Self::Unit => Ty::Unit,
             Self::Int(_) => Ty::I32,
+            Self::I64(_) => Ty::I64,
+            Self::U32(_) => Ty::U32,
+            Self::F32(_) => Ty::F32,
+            Self::F64(_) => Ty::F64,
             Self::Byte(_) => Ty::U8,
             Self::Wide(_) => Ty::U64,
             Self::Usize(_) => Ty::Usize,
@@ -348,6 +367,8 @@ pub enum Builtin {
     // Context-sensitive syntax eliminated during type checking.
     Closure(usize),
     Number(u64, Option<Ty>),
+    Decimal(u64, u32),
+    Negate,
     For(bool),
     Update(Op),
     Hint(Ty),
@@ -411,10 +432,12 @@ pub enum Heap {
 
 impl Ty {
     pub fn check_kind(&mut self, expected: Option<Ty>, env: &Generics, span: Span) -> Result<()> {
-        if let (Some(Ty::Usize), Ty::Const(Value::Int(n))) = (expected, *self)
-            && n >= 0
+        if let (Some(to), Ty::Const(Value::Int(n))) = (expected, *self)
+            && to.numeric()
+            && let Some(v) = Value::Int(n).cast(to, crate::target::HOST.layout())
         {
-            *self = Ty::Const(Value::Usize(n as u64));
+            // A nonnegative i32 always fits both supported usize widths.
+            *self = Ty::Const(v);
         }
         let actual = match *self {
             Ty::Const(v) => Some(v.ty()),
@@ -427,7 +450,7 @@ impl Ty {
         Ok(())
     }
     pub fn numeric(self) -> bool {
-        matches!(self, Self::I32 | Self::Usize | Self::U8 | Self::U64)
+        self.integer() || self.float()
     }
 }
 

@@ -55,7 +55,7 @@ echo $?  # 42
 
 | Deox | Rust 绑定 |
 | --- | --- |
-| i32、u8、usize、u64、bool | 对应同名 Rust 标量 |
+| i32、i64、u8、u32、usize、u64、f32、f64、bool | 对应同名 Rust 标量 |
 | () 返回值 | ()，对应 C void |
 | &T、&mut T | *const T、*mut T |
 | &[T]、&mut [T] 参数 | 数据指针后紧跟 usize 元素数 |
@@ -73,6 +73,6 @@ echo $?  # 42
 2. 用 Clang 的 `-O2 -flto=thin -c` 生成含 ThinLTO 摘要的 bitcode。
 3. 用 `rustc -O -Clinker-plugin-lto` 配合 Pixi LLD 链接两端，确保目标、布局和调用约定一致。
 
-普通链接保留 `dx_first`、`dx_update` 和 `rust_sum`。在本例中输入为常量，ThinLTO 消除了三个函数。实际应用的内联决策随输入和可见性变化。此实验没有修改默认 Cargo 示例的静态库构建。预先链接的 Wasm 或独立动态库无法参与这次原生跨语言优化。
+普通链接保留 `dx_first`、`dx_update`、`dx_zoom` 和 `rust_sum`。在本例中输入为常量，ThinLTO 消除了四个函数。实际应用的内联决策随输入和可见性变化。此实验没有修改默认 Cargo 示例的静态库构建。预先链接的 Wasm 或独立动态库无法参与这次原生跨语言优化。
 
 对需要快速重载的 GUI，建议把应用状态、控件资源和异步任务留在 Rust 宿主。业务模块接收事件和短期借用的数据，返回状态变化或界面命令。重载时停止分发旧模块的回调，按版本检查数据布局，避免保留跨模块指针。开发阶段和发布阶段可共用业务源码，分别选择可重载模块和原生 ThinLTO。此处只验证了原生 FFI 示例，尚未接入 GUI。

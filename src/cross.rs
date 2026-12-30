@@ -289,6 +289,8 @@ impl Cross<'_> {
                 cc.args(self.link.inputs);
                 if self.target.linux() && !self.link.inputs.is_empty() {
                     cc.args(["-ldl", "-lpthread", "-lm", "-lrt", "-lutil"]);
+                } else if self.target.linux() {
+                    cc.arg("-lm");
                 }
                 self.run(cc.arg("-o").arg(output))?;
                 timer.mark("Zig link");

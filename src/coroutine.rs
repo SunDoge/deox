@@ -45,10 +45,7 @@ pub fn expand(types: &mut Types, functions: &mut Vec<Function>, bodies: Vec<usiz
             || name.0 == "main"
             || body.constant
             || !body.generics.is_empty()
-            || !matches!(
-                body.ret,
-                Ty::Unit | Ty::I32 | Ty::Bool | Ty::U8 | Ty::U64 | Ty::Usize
-            )
+            || !(body.ret.numeric() || matches!(body.ret, Ty::Unit | Ty::Bool))
         {
             return Err(name
                 .1

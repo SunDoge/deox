@@ -48,6 +48,30 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
                 }
             }
             Some(b'0'..=b'9') => {
+                // Keep 0..n, 1.method() and hexadecimal 0xe+1 unambiguous.
+                if b[i] != b'0' || !matches!(b.get(i + 1), Some(b'x' | b'b' | b'o')) {
+                    let digits = |i: &mut usize| {
+                        while b.get(*i).is_some_and(|c| c.is_ascii_digit() || *c == b'_') {
+                            *i += 1;
+                        }
+                    };
+                    digits(&mut i);
+                    if b.get(i) == Some(&b'.')
+                        && !b
+                            .get(i + 1)
+                            .is_some_and(|c| *c == b'.' || *c == b'_' || c.is_ascii_alphabetic())
+                    {
+                        i += 1;
+                        digits(&mut i);
+                    }
+                    if matches!(b.get(i), Some(b'e' | b'E')) {
+                        i += 1;
+                        if matches!(b.get(i), Some(b'+' | b'-')) {
+                            i += 1;
+                        }
+                        digits(&mut i);
+                    }
+                }
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                     i += 1
                 }

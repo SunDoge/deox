@@ -2,13 +2,9 @@ use crate::syntax::*;
 impl Builtin {
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
-            "usize" => Self::Cast(Ty::Usize),
-            "i32" => Self::Cast(Ty::I32),
-            "u8" => Self::Cast(Ty::U8),
-            "u64" => Self::Cast(Ty::U64),
             ".len" | "len" => Self::Len,
             "assert" => Self::Assert,
-            _ => return None,
+            _ => Self::Cast(Ty::number_type(name)?),
         })
     }
     pub fn views_first(self) -> bool {
@@ -64,7 +60,8 @@ impl Builtin {
             {
                 Ok(Ty::Usize)
             }
-            (Eval, [t @ (Ty::I32 | Ty::Usize | Ty::Bool | Ty::Unit | Ty::U8 | Ty::U64)]) => Ok(*t),
+            (Eval, [t]) if t.numeric() || matches!(t, Ty::Bool | Ty::Unit) => Ok(*t),
+            (Negate, [t]) if t.float() => Ok(*t),
             (Reborrow(m), [Ty::Ref(i, writable)]) if !m || *writable => Ok(Ty::Ref(*i, m)),
             (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),
             (SliceBorrow, [Ty::Ref(i, m)]) => match types.elem(*i) {
@@ -80,7 +77,7 @@ impl Builtin {
             ),
             (Cast(t), [from]) if from.numeric() && t.numeric() => Ok(t),
             (Assert, [Ty::Bool]) => Ok(Ty::Unit),
-            (Arithmetic(op), [a, b]) if a == b && a.numeric() => Ok(
+            (Arithmetic(op), [a, b]) if a == b && a.supports(op) => Ok(
                 if matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Eq) {
                     Ty::Bool
                 } else {

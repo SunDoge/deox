@@ -19,3 +19,7 @@ const result: bigint = extra.wide(42n);
 extra.wide(42);
 // @ts-expect-error mutable buffers cannot be strings
 extra.update('hello', 1);
+const stamp: bigint = extra.metrics({x: 1, time: -5n, scale: 2, color: 0}, new Float32Array(2), 0);
+const tint: number = extra.color(0xffff_ffff);
+// @ts-expect-error i64 requires a bigint
+extra.timestamp(-2);

@@ -21,7 +21,14 @@ fn plan() -> Option<String> {
         }
     }
     let out = Command::new(&clang)
-        .args(["-###", "/dev/null", "-o", "DEOX_OUTPUT"])
+        .args([
+            "-###",
+            "/dev/null",
+            "-Wl,--as-needed",
+            "-lm",
+            "-o",
+            "DEOX_OUTPUT",
+        ])
         .output()
         .ok()?;
     if !out.status.success() {

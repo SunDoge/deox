@@ -1,6 +1,7 @@
 mod coroutine;
 mod lifetime;
 mod memory;
+mod numeric;
 use crate::{
     mir::*,
     syntax::{Builtin, Op, Ty, Types, Value},
@@ -37,7 +38,9 @@ impl Ty {
     fn ir(self, types: &Types) -> String {
         match self {
             Ty::Usize => types.layout().word.into(),
-            Ty::U64 => "i64".into(),
+            Ty::U64 | Ty::I64 => "i64".into(),
+            Ty::F32 => "float".into(),
+            Ty::F64 => "double".into(),
             Ty::U8 => "i8".into(),
             Ty::Ref(..) => "ptr".into(),
             Ty::Slice(..) => format!("{{ptr, {}}}", types.layout().word),
@@ -45,7 +48,7 @@ impl Ty {
             Ty::Bool => "i1".into(),
             Ty::Unit => "i8".into(),
             Ty::Struct(i) => format!("%S{i}"),
-            Ty::I32 => "i32".into(),
+            Ty::I32 | Ty::U32 => "i32".into(),
             Ty::Const(_) | Ty::Param(_) | Ty::App(..) => unreachable!("generic type in LLVM"),
             Ty::Never => unreachable!("no storage for diverging expressions"),
         }
@@ -95,6 +98,12 @@ impl Writer<'_> {
             Operand::Const(Value::Byte(v)) => ("i8".into(), v.to_string()),
             Operand::Const(Value::Wide(v)) => ("i64".into(), v.to_string()),
             Operand::Const(Value::Int(v)) => ("i32".into(), v.to_string()),
+            Operand::Const(Value::I64(v)) => ("i64".into(), v.to_string()),
+            Operand::Const(Value::U32(v)) => ("i32".into(), v.to_string()),
+            Operand::Const(Value::F32(v)) => {
+                ("float".into(), format!("bitcast (i32 {v} to float)"))
+            }
+            Operand::Const(Value::F64(v)) => ("double".into(), format!("0x{v:016X}")),
             Operand::Const(Value::Unit) => ("i8".into(), "0".into()),
             Operand::Move(Local(i), _)
             | Operand::Inspect(Local(i), _)
@@ -131,17 +140,34 @@ impl Writer<'_> {
     }
     fn arithmetic(&mut self, op: Op, t: Ty, a: String, b: String) -> String {
         let ty = t.ir(self.types);
+        if t.float() {
+            let name = match op {
+                Op::Add => "fadd",
+                Op::Sub => "fsub",
+                Op::Mul => "fmul",
+                Op::Div => "fdiv",
+                Op::Rem => "frem",
+                Op::Eq => "fcmp oeq",
+                Op::Lt => "fcmp olt",
+                Op::Le => "fcmp ole",
+                Op::Gt => "fcmp ogt",
+                Op::Ge => "fcmp oge",
+                _ => unreachable!("invalid floating-point operation"),
+            };
+            return self.instruction(format!("{name} {ty} {a}, {b}"));
+        }
         let name = match op {
             Op::Div | Op::Rem => {
                 let nonzero = self.instruction(format!("icmp ne {ty} {b}, 0"));
                 self.guard(nonzero);
-                if t == Ty::I32 {
-                    let ok1 = self.instruction(format!("icmp ne i32 {a}, -2147483648"));
-                    let ok2 = self.instruction(format!("icmp ne i32 {b}, -1"));
+                if t.signed() {
+                    let min = t.limits(self.types.layout()).0;
+                    let ok1 = self.instruction(format!("icmp ne {ty} {a}, {min}"));
+                    let ok2 = self.instruction(format!("icmp ne {ty} {b}, -1"));
                     let valid = self.instruction(format!("or i1 {ok1}, {ok2}"));
                     self.guard(valid);
                 }
-                match (op, t == Ty::I32) {
+                match (op, t.signed()) {
                     (Op::Div, true) => "sdiv",
                     (Op::Div, false) => "udiv",
                     (_, true) => "srem",
@@ -152,24 +178,19 @@ impl Writer<'_> {
             Op::BitOr => "or",
             Op::Xor => "xor",
             Op::Shl | Op::Shr => {
-                let bits = match t {
-                    Ty::I32 => 32,
-                    Ty::U8 => 8,
-                    Ty::Usize => self.types.layout().pointer_bytes * 8,
-                    _ => 64,
-                };
+                let bits = t.bits(self.types.layout());
                 let valid = self.instruction(format!("icmp ult {ty} {b}, {bits}"));
                 self.guard(valid);
                 if op == Op::Shl {
                     "shl"
-                } else if t == Ty::I32 {
+                } else if t.signed() {
                     "ashr"
                 } else {
                     "lshr"
                 }
             }
             Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                let sign = if t == Ty::I32 { "s" } else { "u" };
+                let sign = if t.signed() { "s" } else { "u" };
                 let cmp = match op {
                     Op::Lt => "lt",
                     Op::Le => "le",
@@ -304,37 +325,8 @@ impl Writer<'_> {
                 let y = self.operand(m, args[1]).1;
                 self.arithmetic(bin, base, x, y)
             }
-            Cast(to) => {
-                let bits = |t| match t {
-                    Ty::U8 => 8,
-                    Ty::I32 => 32,
-                    Ty::Usize => self.types.layout().pointer_bytes * 8,
-                    _ => 64,
-                };
-                if base == Ty::I32 && to != Ty::I32 {
-                    let valid = self.instruction(format!("icmp sge i32 {x}, 0"));
-                    self.guard(valid)
-                }
-                if base == Ty::Usize && to == Ty::I32 && bits(base) == 32 {
-                    let valid = self.instruction(format!("icmp ule i32 {x}, 2147483647"));
-                    self.guard(valid);
-                }
-                if bits(base) == bits(to) {
-                    return x;
-                }
-                if bits(base) > bits(to) {
-                    let max = match to {
-                        Ty::U8 => 255,
-                        Ty::Usize => self.types.layout().usize_max,
-                        _ => i32::MAX as u64,
-                    };
-                    let valid = self.instruction(format!("icmp ule {t} {x}, {max}"));
-                    self.guard(valid);
-                    self.instruction(format!("trunc {t} {x} to {result}"))
-                } else {
-                    self.instruction(format!("zext {t} {x} to {result}"))
-                }
-            }
+            Cast(to) => self.cast(base, to, x),
+            Negate => self.instruction(format!("fneg {t} {x}")),
             Reborrow(_) => x,
             Load | SliceBorrow => self.instruction(format!("load {result}, ptr {x}")),
             Store => {
@@ -611,6 +603,8 @@ impl Writer<'_> {
                         let v = self.reg();
                         let op = if matches!(r, Rvalue::Add(..)) {
                             "add"
+                        } else if a.ty(m).float() {
+                            "fcmp oeq"
                         } else {
                             "icmp eq"
                         };

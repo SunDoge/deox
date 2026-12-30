@@ -1,0 +1,35 @@
+comptime fn scale(value: f32) -> f32 { value * 1.5 + 0.5 }
+fn offset(comptime by: f64, a: f64) -> f64 { a + by }
+fn sign<comptime x: f32>() -> bool { 1 / x < 0 }
+fn compare(a: f64, b: f64) -> bool { a == b }
+fn main() -> i32 {
+    let x: f32 = comptime(0.5)
+    assert(comptime(scale(1)) == 2.0)
+    assert(scale(x) == 1.25)
+    assert(offset(0.5, 4e-1) > 0.8)
+    assert(sign::<-0.0f32>() && !sign::<0.0f32>())
+    let nan = 0.0 / 0.0
+    assert(nan != nan && !compare(nan,nan))
+    assert(compare(-0.0,0.0))
+    assert(-0.0 == 0.0)
+    assert(comptime(0.0 / 0.0 != 0.0 / 0.0))
+    assert(1 + -0.5 == 0.5)
+    assert(comptime(1.25e+2f32) == 125)
+    let low: i64 = -9223372036854775808
+    let hi = 9223372036854775807i64
+    assert(low >> 63 == -1)
+    assert(hi + 1 == low)
+    let rgba: u32 = 0xffff_ffff
+    assert(rgba / 2 == 2147483647)
+    assert(rgba >> 31 == 1)
+    assert(0xe+1 == 15)
+    assert(comptime(i64(-42.9f32)) == -42)
+    assert(comptime(u8(-0.5)) == 0)
+    assert(i32(-2147483648.75) == -2147483648)
+    let mut n = -5.5
+    n %= 2.0
+    assert(n == -1.5)
+    assert(f64(1.25f32) == 1.25)
+    assert(i64(0xffff_ffffu32) == 4294967295)
+    42
+}

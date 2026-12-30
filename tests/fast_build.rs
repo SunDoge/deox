@@ -54,11 +54,11 @@ fn edited_unit_and_corrupt_executable() {
     fs::create_dir(&root).unwrap();
     let mut src = String::from("extern fn getpid()->i32;\n");
     for i in 0..100 {
-        src += &format!("fn f{i}(x:i32)->i32{{x+1}}\n")
+        src += &format!("fn fn_{i}(x:i32)->i32{{x+1}}\n")
     }
     src += "fn main()->i32{let p=getpid();let mut n=p;\n";
     for i in 0..100 {
-        src += &format!("n=f{i}(n);\n")
+        src += &format!("n=fn_{i}(n);\n")
     }
     src += "n-p-58}";
     let input = root.join("app.dx");
@@ -86,7 +86,7 @@ fn edited_unit_and_corrupt_executable() {
     }
     fs::write(
         input,
-        src.replace("f70(x:i32)->i32{x+1}", "f70(x:i32)->i32{x+2}"),
+        src.replace("fn_70(x:i32)->i32{x+1}", "fn_70(x:i32)->i32{x+2}"),
     )
     .unwrap();
     let edited = build(&root, &[], 43);

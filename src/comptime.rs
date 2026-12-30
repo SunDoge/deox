@@ -123,8 +123,8 @@ impl Eval<'_> {
         };
         let result = match t {
             Ty::Unit | Ty::Bool | Ty::U8 => (1, 1),
-            Ty::I32 => (4, 4),
-            Ty::U64 => (8, 8),
+            Ty::I32 | Ty::U32 | Ty::F32 => (4, 4),
+            Ty::U64 | Ty::I64 | Ty::F64 => (8, 8),
             Ty::Ref(..) | Ty::Usize | Ty::Slice(..) => {
                 let layout = self.types.layout();
                 let words = if matches!(t, Ty::Slice(..)) { 2 } else { 1 };
@@ -366,25 +366,13 @@ impl Eval<'_> {
                 Ty::Const(v) => Ok(v),
                 _ => Err(unsupported()),
             },
-            Kind::Builtin(Builtin::Cast(to), args) => match (to, self.expr(&args[0], frame)?) {
-                (t, v) if *t == v.ty() => Ok(v),
-                (t, v) => {
-                    let n = match v {
-                        Value::Int(x) if x >= 0 => x as u64,
-                        Value::Byte(x) => x as u64,
-                        Value::Usize(x) | Value::Wide(x) => x,
-                        _ => return Err(unsupported()),
-                    };
-                    match t {
-                        Ty::U8 if n <= u8::MAX as u64 => Ok(Value::Byte(n as u8)),
-                        Ty::I32 if n <= i32::MAX as u64 => Ok(Value::Int(n as i32)),
-                        Ty::Usize if n <= self.types.layout().usize_max => Ok(Value::Usize(n)),
-                        Ty::Usize => Err(e.span.error("E0601 usize overflow").into()),
-                        Ty::U64 => Ok(Value::Wide(n)),
-                        _ => Err(unsupported()),
-                    }
-                }
-            },
+            Kind::Builtin(Builtin::Negate, args) => {
+                self.expr(&args[0], frame)?.negate().ok_or_else(unsupported)
+            }
+            Kind::Builtin(Builtin::Cast(to), args) => self
+                .expr(&args[0], frame)?
+                .cast(*to, self.types.layout())
+                .ok_or_else(|| e.span.error("E0601 numeric cast out of range").into()),
             Kind::Builtin(Builtin::Property(prop, t), _) => {
                 let t = self.types.subst(*t, self.bindings);
                 Ok(match prop {

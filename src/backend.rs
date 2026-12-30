@@ -214,6 +214,8 @@ fn link_inputs(cc: &mut Command, ir: &Path, options: Link) -> Result<(), String>
     if !options.inputs.is_empty() {
         cc.args(options.inputs)
             .args(["-ldl", "-lpthread", "-lm", "-lrt", "-lutil"]);
+    } else {
+        cc.arg("-lm");
     }
     Ok(())
 }

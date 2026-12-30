@@ -103,3 +103,21 @@ __attribute__((export_name("deox_alloc")))
 void *deox_alloc(size_t n) { return malloc(n); }
 __attribute__((export_name("deox_free")))
 void deox_free(void *p) { free(p); }
+
+// LLVM lowers frem to libm. Web targets have no libc. Reducing by binary
+// multiples keeps each subtraction exact, even for subnormals.
+double fmod(double x, double y) {
+    if (!__builtin_isfinite(x) || __builtin_isnan(y) || y == 0)
+        return __builtin_nan("");
+    double r = __builtin_fabs(x);
+    const double unit = __builtin_fabs(y);
+    if (r < unit) return x;
+    double d = unit;
+    while (d + d <= r) d += d;
+    for (;;) {
+        if (r >= d) r -= d;
+        if (d == unit) return __builtin_copysign(r, x);
+        d *= 0.5;
+    }
+}
+float fmodf(float x, float y) { return (float)fmod(x, y); }

@@ -16,6 +16,10 @@ fn compute(types: &Types, r: &Rvalue, locals: &[Option<Value>]) -> Option<Value>
         Rvalue::Use(a) => return read(*a),
         Rvalue::Add(a, b) => (Op::Add, *a, *b),
         Rvalue::Eq(a, b) => (Op::Eq, *a, *b),
+        Rvalue::Builtin(Builtin::Cast(to), args, _) => {
+            return read(args[0])?.cast(*to, types.layout());
+        }
+        Rvalue::Builtin(Builtin::Negate, args, _) => return read(args[0])?.negate(),
         Rvalue::Builtin(Builtin::Arithmetic(op), args, _) => (*op, args[0], args[1]),
         _ => return None,
     };
@@ -27,7 +31,7 @@ fn scalar(m: &Mir, types: &Types) -> bool {
         && !types.coroutines.contains_key(&m.sig.name)
         && m.locals
             .iter()
-            .all(|t| matches!(t, Ty::I32 | Ty::Usize | Ty::Bool | Ty::Unit))
+            .all(|t| t.numeric() || matches!(t, Ty::Bool | Ty::Unit))
 }
 
 // Follow one constant path, including calls such as size::<T>(). Bail out

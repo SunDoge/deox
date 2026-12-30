@@ -250,3 +250,27 @@ fn type_parameters_and_blocks_leave_no_runtime_slots() {
     assert_eq!(body.matches("alloca").count(), 2);
     assert!(body.contains("store i32 5"));
 }
+
+#[test]
+fn scalar_limits_and_invalid_operations() {
+    for (expr, error) in [
+        ("comptime(i64(9223372036854775808.0))", "E0601"),
+        ("comptime(i64(0.0 / 0.0))", "E0601"),
+        ("comptime(u32(-1))", "E0601"),
+        ("comptime(u32(1.0 / 0.0))", "E0601"),
+        ("comptime(i64(0xffff_ffff_ffff_ffffu64))", "E0601"),
+        ("comptime(-9223372036854775808i64 / -1)", "E0601"),
+        ("comptime(10u32 >> 32)", "E0601"),
+        ("1.0f32 & 1.0f32", "E0109"),
+        ("1.0 << 1", "E0109"),
+        ("~1.0", "E0109"),
+        ("5e+", "E0003"),
+        ("1e39f32", "E0003"),
+        ("4294967296u32", "E0003"),
+        ("9223372036854775808i64", "E0003"),
+    ] {
+        let src = format!("fn main()->i32{{let x={expr};42}}");
+        let msg = ir(&src).unwrap_err();
+        assert!(msg.contains(error), "{expr}: {msg}");
+    }
+}

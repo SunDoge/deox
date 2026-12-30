@@ -1,6 +1,6 @@
 # WebAssembly
 
-在项目根目录运行 `pixi install --locked` 和 `pixi run build`。两种 wasm32 目标默认在匹配的 Pixi 环境中直接使用 LLVM 23 和 LLD。指针、`usize` 占 4 字节，切片由 4 字节指针和 4 字节元素数构成。`u64` 的大小和对齐仍为 8 字节。用 `check --target` 可按目标布局检查字面量、编译期表达式和类型大小。
+在项目根目录运行 `pixi install --locked` 和 `pixi run build`。两种 wasm32 目标默认在匹配的 Pixi 环境中直接使用 LLVM 23 和 LLD。指针、`usize` 占 4 字节，切片由 4 字节指针和 4 字节元素数构成。`i64`、`u64`、`f64` 的大小和对齐仍为 8 字节。用 `check --target` 可按目标布局检查字面量、编译期表达式和类型大小。
 
 ## WASI Preview 1
 
@@ -44,8 +44,9 @@ Node.js 可把第一个参数替换成 `readFileSync(new URL('./web.wasm', impor
 
 |Deox|JS|
 |---|---|
-|`bool`、`i32`、`u8`、`usize`|boolean 或范围内的整数 number|
-|`u64`|无符号 bigint|
+|`bool`、`i32`、`u32`、`u8`、`usize`|boolean 或范围内的整数 number|
+|`i64`、`u64`|有符号或无符号 bigint|
+|`f32`、`f64`|number，包含 NaN 和无穷|
 |`&[u8]`|Uint8Array、数字数组或 UTF-8 编码前的字符串，回调收到 Uint8Array|
 |切片和定长数组引用|普通数组或匹配的 Uint8Array、Int32Array、Uint32Array、BigUint64Array|
 |标量引用|含 `value` 字段的对象|
