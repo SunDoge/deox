@@ -28,6 +28,7 @@ pub struct Sources {
     active: Vec<PathBuf>,
     loaded: HashMap<PathBuf, usize>,
     pub(crate) scopes: Vec<crate::imports::Scope>,
+    pub(crate) persisted: crate::persist::Schemas,
     roots: Vec<crate::package::Package>,
 }
 impl Sources {
@@ -96,6 +97,7 @@ impl Sources {
             active: vec![],
             loaded: HashMap::new(),
             scopes: vec![],
+            persisted: Default::default(),
             roots: vec![],
         };
         sources.add(Path::new(path), src, 0, None)?;
@@ -223,8 +225,13 @@ impl Sources {
         {
             crate::config::select(&mut tokens, self.debug, |_| local_tests)
                 .map_err(|e| format!("{}: {}", path.display(), e.1))?;
-            derived = crate::persist::expand(src, &tokens, self.debug)
-                .map_err(|e| format!("{}: E1101 {e}", path.display()))?;
+            derived = crate::persist::expand(
+                src,
+                &tokens,
+                self.debug,
+                (id == 0).then_some(&mut self.persisted),
+            )
+            .map_err(|e| format!("{}: E1101 {e}", path.display()))?;
             &derived
         } else {
             src

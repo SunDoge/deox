@@ -250,3 +250,26 @@ fn invalid_string_does_not_partially_restore_other_fields() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn debug_rust_bindings_share_the_snapshot_keys() {
+    let src = r#"
+        #[persist] struct State {
+            #[rename("prior")] count:i32, #[transient] disabled:bool, scale:f32
+        }
+        #[persist] struct Settings { active:bool }
+        #[export] fn run()->i32 {42}
+    "#;
+    let bindings = |debug| {
+        Sources::configured("fixture.dx", src, debug, false)
+            .unwrap()
+            .rust_bindings(&mut Timer::new(false), false)
+            .unwrap()
+    };
+    let debug = bindings(true);
+    assert!(debug.contains(r#"r#State: &[&str] = &["State.prior:i32", "State.scale:f32"]"#));
+    assert!(debug.contains(r#"r#Settings: &[&str] = &["Settings.active:bool"]"#));
+    assert!(!debug.contains("disabled") && !debug.contains("State.count"));
+    let release = bindings(false);
+    assert!(!release.contains("__deox_persist") && !release.contains("State.prior"));
+}

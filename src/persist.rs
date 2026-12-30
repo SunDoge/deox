@@ -1,14 +1,23 @@
 //! Expand debug snapshots into ordinary Deox methods. Never serialize raw
 //! addresses or record padding. Original declarations retain their offsets.
 use crate::lex::Token;
-use std::fmt::Write;
+use std::{collections::BTreeMap, fmt::Write};
+
+/// The same wire keys used by save/restore, grouped by entry-point record.
+/// A host can prepare a partial snapshot before running any application code.
+pub type Schemas = BTreeMap<String, Vec<String>>;
 
 fn ident(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
         && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, String> {
+pub fn expand(
+    src: &str,
+    tokens: &[Token<'_>],
+    debug: bool,
+    mut schemas: Option<&mut Schemas>,
+) -> Result<String, String> {
     let text = |i: usize| tokens.get(i).map_or("", |t| t.text);
     let mut result = src.to_owned();
     let mut erase = |a: usize, b: usize| {
@@ -35,6 +44,10 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
         let mut validate = String::new();
         let mut restore = String::new();
         let mut keys = std::collections::HashSet::new();
+        let mut fields = schemas
+            .as_deref_mut()
+            .filter(|_| debug)
+            .map(|s| s.entry(name.to_owned()).or_default());
         let mut k = i + 7;
         while text(k) != "}" {
             let transient = text(k) == "#"
@@ -147,6 +160,9 @@ pub fn expand(src: &str, tokens: &[Token<'_>], debug: bool) -> Result<String, St
                 "let pos{k}=dx_persist.dx_find_field(data,\"{key}\")"
             )
             .unwrap();
+            if let Some(fields) = &mut fields {
+                fields.push(key);
+            }
             let lookup = format!(
                 "if pos{k}!=0 {{let p=pos{k};let n=usize(dx_persist.dx_read_word(&data[p..p+4]));let b=&data[p+4..p+4+n];"
             );

@@ -316,7 +316,7 @@ fn compile_module(
         return web::bindings(&types, &module, output == Output::Ts);
     }
     if output == Output::Rust {
-        return Ok(ffi::bindings(&types, &module));
+        return Ok(ffi::bindings(&types, &module, &sources.persisted));
     }
     if output == Output::Mir {
         return Ok(format!("{module:#?}\n"));
