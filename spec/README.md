@@ -13,6 +13,7 @@
 |M8|[增量缓存与测量决策](incremental.md)|crates/deox/tests/cache.rs、scripts/incremental.py|
 |语法|[表达式与控制流](syntax.md)|crates/deox/tests/modern.rs|
 |内存|[分配器、容器和原地构造](memory.md)|tests/memory、crates/deox/tests/resources.rs、scripts/memory-check.sh|
+|标准库|[UTF-8 和流式 I/O](text-io.md)|tests/std、crates/deox/tests/stdlib.rs、scripts/std-check.sh|
 |系统接口|[非空指针、C 头文件与链接](cffi.md)|crates/deox/tests/cffi.rs、crates/deox-bindgen/tests/header.rs、scripts/cffi-check.sh|
 |WebAssembly|[WASI 与 JS 互操作](wasm.md)|crates/deox/tests/wasm.rs、scripts/wasm-check.sh|
 |桌面 GUI|[Plico 开发与原生发布](plico.md)|scripts/plico_test.py、crates/deox-plico、packages/plico|

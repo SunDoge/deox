@@ -1,13 +1,21 @@
 # Deox for x86-64 Linux
 
 Keep `bin` and `libexec` together. Add `bin` to PATH or use it directly.
+Native linking requires Clang and a system C development environment.
 
 ```sh
-echo 'fn main() -> i32 { 42 }' > answer.dx
-bin/deox check answer.dx
-bin/deox build answer.dx -o answer
-bin/deox build answer.dx --target wasm32-wasi -o answer.wasm
+bin/deox --version
+bin/deox check examples/hello.dx --borrow --strict
+bin/deox test examples/hello.dx
+bin/deox build examples/hello.dx -o hello
+./hello
+bin/deox build examples/hello.dx --target wasm32-wasi -o hello.wasm
 ```
+
+The native program should print `Hello, Deox! 42`. Pass `--timings` to inspect
+the build. Native `-O2` executables use parallel Clang jobs for large inputs.
+Use `--codegen-units 1` with `-O2` to keep all functions in one module.
+See `VERSION` and `CHANGELOG.md` for this preview's version and scope.
 
 `bin/deox-bindgen libdesk.so -o desk` generates a Deox package from a Rust
 SDK built with `deox-ffi`. Add `--check` to verify a package without rewriting
@@ -38,8 +46,11 @@ library with `-L /path/to/lib -lsqlite3` or generate with `--pkg-config sqlite3`
 
 The standard library is embedded. The bundled LLVM workers handle native
 -O0 object generation and WebAssembly, including the WASI command runtime.
-Linux needs compatible glibc, libstdc++, libgcc, zlib and zstd. Native
-executable linking still uses Clang and a system C development environment.
-For optimized native builds and sanitizers use Clang 23. The combination of `--function-cache` and `--emit obj` uses ld.lld. Other cross targets
+Linux needs compatible glibc, libstdc++, libgcc, zlib and zstd.
+For optimized native builds and sanitizers use Clang 23. The combination of
+`--function-cache` and `--emit obj` uses ld.lld. Other cross targets
 and external Wasm link inputs require Zig. No Conda or Rust installation is
 needed to compile ordinary Deox programs.
+
+Deox is licensed under Apache-2.0. See `LICENSE` for the full terms and
+`THIRD_PARTY.txt` for third-party notices.

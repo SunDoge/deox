@@ -1,0 +1,11 @@
+import std::io;
+
+fn answer()->i32 {40+2}
+
+#[test]
+fn arithmetic() {assert(answer()==42);}
+
+fn main()->i32 {
+    io::println("Hello, Deox! {}", answer());
+    0
+}

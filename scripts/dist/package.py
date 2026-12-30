@@ -15,6 +15,8 @@ ROOT = HERE.parents[1]
 TARGET = ROOT / "target"
 OUT = TARGET / "dist"
 HOST = "x86_64-unknown-linux-gnu"
+VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+ARCHIVE = f"deox-{VERSION}-{HOST}.tar.gz"
 RUNTIME = ("wasm-runtime.o", "crt1-command.o", "libc.a", "libzigc.a", "libcompiler_rt.a")
 
 
@@ -27,6 +29,9 @@ def notices(crates, out):
             out.write(f"\n--- {label} / {path.name} ---\n{data}\n")
             seen.add(data)
 
+    # lib/collections.dx is part of the embedded standard library. Its
+    # third-party notices are not discoverable through the Cargo build.
+    add("hashbrown 0.17.2 (adapted in std::collections)", ROOT / "lib/LICENSE-hashbrown")
     conda = Path(os.environ["CONDA_PREFIX"]) / "conda-meta"
     for name in ("llvmdev", "lld", "zig"):
         record, = conda.glob(f"{name}-[0-9]*.json")
@@ -75,22 +80,56 @@ def prepare(stage):
         shutil.copy(workers / name, stage / name)
     for name in ("BUILD.ts", "README.md"):
         shutil.copy(HERE / name, stage / name)
+    for name in ("LICENSE", "CHANGELOG.md"):
+        shutil.copy(ROOT / name, stage / name)
+    shutil.copy(ROOT / "examples/hello.dx", stage / "hello.dx")
+    (stage / "VERSION").write_text(f"{VERSION}\n")
     with (stage / "THIRD_PARTY.txt").open("w") as out:
         notices(crates, out)
 
 
-def smoke(archive, tmp):
+def check_digest(archive):
     digest, name = archive.with_suffix(".gz.sha256").read_text().split()
     with archive.open("rb") as f:
         if name != archive.name or digest != hashlib.file_digest(f, "sha256").hexdigest():
-            sys.exit("Anvix checksum mismatch")
+            sys.exit(f"Checksum mismatch for {archive}")
+    return digest
+
+
+def smoke(archive, tmp):
+    check_digest(archive)
     with tarfile.open(archive) as tar:
         tar.extractall(tmp, filter="data")
-    dx = tmp / "deox/bin/deox"
+    prefix = tmp / "deox"
+    dx = prefix / "bin/deox"
+    gen = dx.with_name("deox-bindgen")
+    if (prefix / "VERSION").read_text().strip() != VERSION:
+        sys.exit("Wrong version in archive")
+    for name in ("LICENSE", "CHANGELOG.md"):
+        if (prefix / name).read_bytes() != (ROOT / name).read_bytes():
+            sys.exit(f"Incorrect {name} in archive")
+    if (ROOT / "lib/LICENSE-hashbrown").read_text() not in (prefix / "THIRD_PARTY.txt").read_text():
+        sys.exit("Missing hashbrown notice")
+    for binary in (dx, gen):
+        for flag in ("--version", "-V"):
+            text = sp.check_output([binary, flag], cwd=tmp, env={"PATH": "/missing"}, text=True)
+            if text.strip() != f"{binary.name} {VERSION}":
+                sys.exit(f"Unexpected {binary.name} {flag} output: {text!r}")
+
     # No development PATH, Cargo, Pixi, Clang or Zig for either worker.
     def run(*args, path="/missing"):
         sp.run([dx, *args], check=True, cwd=tmp, env={"PATH": path})
 
+    hello = prefix / "examples/hello.dx"
+    run("check", hello, "--strict", "--borrow")
+    run("test", hello, "--cache-dir", "cache", path="/usr/bin:/bin")
+    run("build", hello, "--cache-dir", "cache", "--function-cache",
+        "-o", "hello", path="/usr/bin:/bin")
+    if sp.check_output([tmp / "hello"], cwd=tmp, env={}) != b"Hello, Deox! 42\n":
+        sys.exit("Bundled hello example produced unexpected output")
+    run("build", hello, "-O2", "--codegen-units=3", "-o", "optimized", path=os.environ["PATH"])
+    if sp.check_output([tmp / "optimized"], cwd=tmp, env={}) != b"Hello, Deox! 42\n":
+        sys.exit("Optimized hello example produced unexpected output")
     run("check", ROOT / "examples/gui.dx")
     run("build", ROOT / "examples/pick.dx", "--emit", "obj", "-o", "pick.o")
     run("build", ROOT / "examples/ffi/math.dx", "--emit", "staticlib", "--function-cache",
@@ -109,7 +148,6 @@ def smoke(archive, tmp):
     sdk = TARGET / "bridge-sdk"
     sp.run(["cargo", "build", "--locked", "--release", "--lib",
             "--manifest-path", example / "Cargo.toml", "--target-dir", sdk], check=True)
-    gen = dx.with_name("deox-bindgen")
     for ext, flags in (("so", []), ("a", ["--check"])):
         sp.run([gen, sdk / f"release/libdesk.{ext}", "-o", "desk", *flags],
                cwd=tmp, env={"PATH": "/missing"}, check=True)
@@ -166,7 +204,10 @@ def main():
         stage = Path(work)
         prepare(stage)
         sp.run(["anvix", "package", ":deox", "--out-dir", stage / "out"], cwd=stage, check=True)
-        archive = stage / "out" / f"deox-{HOST}.tar.gz"
+        raw = stage / "out" / f"deox-{HOST}.tar.gz"
+        digest = check_digest(raw)
+        archive = raw.rename(raw.with_name(ARCHIVE))
+        archive.with_suffix(".gz.sha256").write_text(f"{digest}  {archive.name}\n")
         with tempfile.TemporaryDirectory(prefix="deox package ") as temp:
             smoke(archive, Path(temp))
         for file in (archive, archive.with_suffix(".gz.sha256")):

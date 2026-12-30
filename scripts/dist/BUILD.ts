@@ -17,6 +17,10 @@ archive({
     "libexec/deox/libzigc.a": "libzigc.a",
     "libexec/deox/libcompiler_rt.a": "libcompiler_rt.a",
     "README.md": "README.md",
+    "VERSION": "VERSION",
+    "LICENSE": "LICENSE",
+    "CHANGELOG.md": "CHANGELOG.md",
+    "examples/hello.dx": "hello.dx",
     "THIRD_PARTY.txt": "THIRD_PARTY.txt",
   },
 });

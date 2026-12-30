@@ -1,8 +1,25 @@
-# Deox 0.1
+# Deox 0.1.0
 
-用稳定版 Rust 实现的 Deox 原生编译器，支持多文件源码包，当前推进至 M8。编译器运行在 Linux x86-64，支持交叉编译到 Linux、Windows、macOS 和 WebAssembly。
+Deox 是一门面向原生应用的编译型语言。编译器用稳定版 Rust 实现，运行在 Linux x86-64 上，支持交叉编译到 Linux、Windows、macOS 和 WebAssembly。标准库用 Deox 编写，内置在编译器中。0.1.0 是预览版本，采用 [Apache-2.0](LICENSE) 许可。参见[版本说明和已知限制](CHANGELOG.md)。
 
-从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。另见[一等闭包示例](examples/closures.dx)。语法规则见 [表达式与控制流](spec/syntax.md)。
+## 从二进制包开始
+
+准备好系统 Clang 和 C 开发环境。在包含二进制包及校验文件的目录中运行以下命令。
+
+```sh
+sha256sum -c deox-0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf deox-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+cd deox
+bin/deox --version
+bin/deox check examples/hello.dx --borrow --strict
+bin/deox test examples/hello.dx
+bin/deox build examples/hello.dx -o hello
+./hello
+```
+
+[示例](examples/hello.dx) 会输出 `Hello, Deox! 42`。移动安装目录时请一起保留 `bin/` 和 `libexec/`。详见[随包说明](scripts/dist/README.md)和[从源码构建](#开发与验收)。
+
+从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。另见[一等闭包示例](examples/closures.dx)、[UTF-8 和流式 I/O](spec/text-io.md) 及[表达式与控制流](spec/syntax.md)。
 
 Deox 的值默认非空。用 [`core::Option<T>`](spec/syntax.md#非空与可选值) 表示可能缺失的业务值、引用或指针。编译器要求先处理缺失分支才能使用其中的值。
 
@@ -242,6 +259,10 @@ fn main() -> i32 {
 开发环境使用 conda-forge 的 `llvmdev` 和 `lld` 静态库。运行 `pixi run llvm-check` 检查当前 Linux x86-64 构建所需的归档及两个后端的动态依赖。用 `pixi run llvm-config --libdir` 查看目录。静态链接仅覆盖 LLVM 和 LLD，后端仍需系统运行库。普通开发构建会校验本地工具路径。
 
 **打包**　安装 Anvix（本机验证版本 0.5.0），确保系统路径有 Clang 和 ld.lld。运行 `pixi run package` 会在 `target/dist/` 下生成 Linux x86-64 压缩包和 SHA-256 文件。[打包脚本](scripts/dist/package.py) 从 Cargo 构建报告收集两套 LLVM 后端和 Wasm 运行库，读取 Pixi 包缓存的第三方声明，再用 [Anvix](scripts/dist/BUILD.ts) 归档。发布版按可执行文件位置寻找 `libexec/deox`。脚本会解包到临时目录，验证校验和、原生程序、函数缓存、Rust SDK 绑定生成与链接、WebAssembly 和 WASI。目标机仍需要[相应的系统工具](scripts/dist/README.md)。日常开发和 CI 的 `verify` 不依赖 Anvix。
+
+**准备本地发布包**　从 Git 仓库运行 `pixi run --locked release-check`。脚本要求已跟踪的文件与 HEAD 一致，仅用该提交生成源码包，在独立目录中解包、构建、跑工作区测试和标准库测试，再从这份源码打包并验证二进制。产物位于 `target/dist/v0.1.0/`，进入该目录后运行 `sha256sum -c SHA256SUMS`。清单 `release.json` 记录提交、主机、工具版本和归档摘要。该命令不创建标签、不上传文件。
+
+原生 `-O2` 可执行文件按调用关系分组，默认每 MiB LLVM IR 约一组，上限取可用 CPU 数和 12 中的较小值。`--codegen-units 1` 保留整模块优化，适合对比程序体积和运行时间。可以显式指定 1 到 24 组。指定 `--cache-dir` 时，编辑后按组复用目标文件。此选项不用于静态库、交叉编译和运行时诊断。
 
 主机构建默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
 
