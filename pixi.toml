@@ -21,6 +21,7 @@ build = "cargo build --workspace"
 llvm-check = "python scripts/llvm_check.py"
 package = "python scripts/dist/package.py"
 release-check = "python -B scripts/dist/release.py"
+scale-bench = "cargo build --release --locked --bin deox && python -B scripts/scale_bench.py"
 test = "cargo test --workspace --all-features"
 verify = { cmd = "bash scripts/verify.sh", depends-on = ["build", "test"] }
 bench = "cargo build --release && python3 scripts/bench.py"
