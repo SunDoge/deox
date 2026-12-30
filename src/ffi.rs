@@ -32,6 +32,24 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
         if !types.exports.contains(name) && !types.imports.contains(name) {
             continue;
         }
+        if types.target.is_some_and(|t| t.web())
+            && matches!(
+                name.as_str(),
+                "memory"
+                    | "deox_alloc"
+                    | "deox_free"
+                    | "malloc"
+                    | "free"
+                    | "calloc"
+                    | "realloc"
+                    | "memcpy"
+                    | "memmove"
+                    | "memset"
+                    | "__heap_base"
+            )
+        {
+            return Err(f.name.1.error("E0504 reserved WebAssembly runtime symbol"));
+        }
         let allowed = |t| match t {
             Ty::Ref(i, _) => layout(types, types.elem(i)),
             _ => scalar(t),

@@ -10,7 +10,7 @@ fn value(op: Operand, locals: &[Option<Value>]) -> Option<Value> {
     }
 }
 
-fn compute(r: &Rvalue, locals: &[Option<Value>]) -> Option<Value> {
+fn compute(types: &Types, r: &Rvalue, locals: &[Option<Value>]) -> Option<Value> {
     let read = |a| value(a, locals);
     let (op, a, b) = match r {
         Rvalue::Use(a) => return read(*a),
@@ -19,7 +19,7 @@ fn compute(r: &Rvalue, locals: &[Option<Value>]) -> Option<Value> {
         Rvalue::Builtin(Builtin::Arithmetic(op), args, _) => (*op, args[0], args[1]),
         _ => return None,
     };
-    read(a)?.binary(op, read(b)?)
+    read(a)?.binary_for(op, read(b)?, types.layout())
 }
 
 fn scalar(m: &Mir, types: &Types) -> bool {
@@ -33,6 +33,7 @@ fn scalar(m: &Mir, types: &Types) -> bool {
 // Follow one constant path, including calls such as size::<T>(). Bail out
 // on back edges: loops belong to explicit CTFE or the optimizing backend.
 fn evaluate(
+    types: &Types,
     module: &[Mir],
     eligible: &[bool],
     id: usize,
@@ -54,7 +55,7 @@ fn evaluate(
         let bb = &m.blocks[b];
         *budget = budget.checked_sub(bb.assigns.len() + 1)?;
         for Assign(i, r) in &bb.assigns {
-            locals[i.0] = Some(compute(r, &locals)?);
+            locals[i.0] = Some(compute(types, r, &locals)?);
         }
         let next = match bb.term.as_ref()? {
             Term::Return => return locals[0],
@@ -72,6 +73,7 @@ fn evaluate(
                     .map(|a| value(*a, &locals))
                     .collect::<Option<Vec<_>>>()?;
                 locals[dst.0] = Some(evaluate(
+                    types,
                     module,
                     eligible,
                     callee.0,
@@ -119,7 +121,7 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Vec<bool> {
         }
         live[i] = true;
         if module[i].sig.params.is_empty()
-            && let Some(v) = evaluate(module, &eligible, i, &[], &mut budget, 0)
+            && let Some(v) = evaluate(types, module, &eligible, i, &[], &mut budget, 0)
         {
             let m = &mut module[i];
             m.locals.truncate(1);
@@ -141,7 +143,7 @@ pub fn simplify(module: &mut [Mir], types: &Types, timings: bool) -> Vec<bool> {
         for bb in &mut m.blocks {
             if eligible[i] {
                 for Assign(dst, r) in &mut bb.assigns {
-                    let result = compute(r, &locals);
+                    let result = compute(types, r, &locals);
                     if let Some(v) = result {
                         *r = Rvalue::Use(Operand::Const(v));
                         changed.push(dst.0);

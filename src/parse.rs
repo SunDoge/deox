@@ -9,7 +9,11 @@ use expressions::*;
 
 type Ast = Expr<Name, Name, Height>;
 
-pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
+pub fn parse(
+    src: &str,
+    file: impl Fn(usize) -> u32,
+    target: Option<crate::target::Target>,
+) -> Result<Program> {
     let mut tokens = lex(src)?;
     for t in &mut tokens {
         t.span.file = file(t.span.start)
@@ -67,6 +71,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
         expanding: vec![],
         generics: vec![],
         types: Types {
+            target,
             record_params,
             ..Types::default()
         },
@@ -538,6 +543,9 @@ impl<'a> Parser<'a> {
             let (v, ty) = number(t)?;
             self.pos += 1;
             Ty::Const(match ty {
+                Some(Ty::Usize) if v > self.types.layout().usize_max => {
+                    return Err(t.span.error("E0003 usize literal out of range"));
+                }
                 Some(Ty::Usize) => Value::Usize(v),
                 Some(Ty::U64) => Value::Wide(v),
                 Some(Ty::U8) => Value::Byte(

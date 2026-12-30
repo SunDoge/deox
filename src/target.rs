@@ -1,5 +1,18 @@
-//! Targets sharing Deox's little-endian 64-bit pointer and scalar layout.
-use crate::syntax::Ty;
+//! Little-endian targets. Pointer-sized integers follow the target, not the host.
+use crate::syntax::{Ty, Types};
+
+#[derive(Clone, Copy, Debug)]
+pub struct TargetLayout {
+    pub pointer_bytes: usize,
+    pub pointer_align: usize,
+    pub word: &'static str,
+    pub usize_max: u64,
+}
+impl Types {
+    pub fn layout(&self) -> TargetLayout {
+        self.target.unwrap_or(HOST).layout()
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
@@ -16,6 +29,16 @@ pub const HOST: Target = Target {
 };
 pub const TARGETS: &[Target] = &[
     HOST,
+    Target {
+        zig: "wasm32-wasi",
+        rust: "wasm32-wasip1",
+        llvm: "wasm32-unknown-wasi",
+    },
+    Target {
+        zig: "wasm32-freestanding",
+        rust: "wasm32-unknown-unknown",
+        llvm: "wasm32-unknown-unknown",
+    },
     Target {
         zig: "x86_64-linux-musl",
         rust: "x86_64-unknown-linux-musl",
@@ -64,6 +87,29 @@ pub const TARGETS: &[Target] = &[
 ];
 
 impl Target {
+    pub fn wasm(self) -> bool {
+        self.zig.starts_with("wasm32-")
+    }
+    pub fn web(self) -> bool {
+        self.zig == "wasm32-freestanding"
+    }
+    pub fn layout(self) -> TargetLayout {
+        if self.wasm() {
+            TargetLayout {
+                pointer_bytes: 4,
+                pointer_align: 4,
+                word: "i32",
+                usize_max: u32::MAX as u64,
+            }
+        } else {
+            TargetLayout {
+                pointer_bytes: 8,
+                pointer_align: 8,
+                word: "i64",
+                usize_max: u64::MAX,
+            }
+        }
+    }
     pub fn parse(name: &str) -> Result<Self, String> {
         let name = match name {
             "x86_64-pc-windows-gnullvm" => "x86_64-windows-gnu",
@@ -75,9 +121,7 @@ impl Target {
             .copied()
             .find(|t| [t.zig, t.rust, t.llvm].contains(&name))
             .ok_or_else(|| {
-                format!(
-                    "unsupported target '{name}'. Run 'deox targets' for supported 64-bit targets"
-                )
+                format!("unsupported target '{name}'. Run 'deox targets' for supported targets")
             })
     }
     pub fn windows(self) -> bool {

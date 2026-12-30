@@ -25,7 +25,7 @@ impl Ty {
     }
     fn c_param(self, types: &Types) -> String {
         if matches!(self, Ty::Slice(..)) {
-            return "ptr, i64".into();
+            return format!("ptr, {}", types.layout().word);
         }
         let ir = self.ir(types);
         if let Some(ext) = self.extension(types) {
@@ -36,10 +36,11 @@ impl Ty {
     }
     fn ir(self, types: &Types) -> String {
         match self {
-            Ty::Usize | Ty::U64 => "i64".into(),
+            Ty::Usize => types.layout().word.into(),
+            Ty::U64 => "i64".into(),
             Ty::U8 => "i8".into(),
             Ty::Ref(..) => "ptr".into(),
-            Ty::Slice(..) => "{ptr, i64}".into(),
+            Ty::Slice(..) => format!("{{ptr, {}}}", types.layout().word),
             Ty::Array(i, n) => format!("[{} x {}]", n.get(), types.elem(i).ir(types)),
             Ty::Bool => "i1".into(),
             Ty::Unit => "i8".into(),
@@ -90,7 +91,7 @@ impl Writer<'_> {
     fn operand(&mut self, m: &Mir, op: Operand) -> (String, String) {
         match op {
             Operand::Const(Value::Bool(v)) => ("i1".into(), v.to_string()),
-            Operand::Const(Value::Usize(v)) => ("i64".into(), v.to_string()),
+            Operand::Const(Value::Usize(v)) => (self.types.layout().word.into(), v.to_string()),
             Operand::Const(Value::Byte(v)) => ("i8".into(), v.to_string()),
             Operand::Const(Value::Wide(v)) => ("i64".into(), v.to_string()),
             Operand::Const(Value::Int(v)) => ("i32".into(), v.to_string()),
@@ -154,6 +155,7 @@ impl Writer<'_> {
                 let bits = match t {
                     Ty::I32 => 32,
                     Ty::U8 => 8,
+                    Ty::Usize => self.types.layout().pointer_bytes * 8,
                     _ => 64,
                 };
                 let valid = self.instruction(format!("icmp ult {ty} {b}, {bits}"));
@@ -185,17 +187,18 @@ impl Writer<'_> {
             return self.instruction(format!("{name} {ty} {a}, {b}"));
         }
         let pair = self.instruction(format!(
-            "call {{i64, i1}} @llvm.u{name}.with.overflow.i64(i64 {a}, i64 {b})"
+            "call {{{ty}, i1}} @llvm.u{name}.with.overflow.{ty}({ty} {a}, {ty} {b})"
         ));
-        let flag = self.instruction(format!("extractvalue {{i64, i1}} {pair}, 1"));
+        let flag = self.instruction(format!("extractvalue {{{ty}, i1}} {pair}, 1"));
         let ok = self.instruction(format!("xor i1 {flag}, true"));
         self.guard(ok);
-        self.instruction(format!("extractvalue {{i64, i1}} {pair}, 0"))
+        self.instruction(format!("extractvalue {{{ty}, i1}} {pair}, 0"))
     }
     fn builtin(&mut self, m: &Mir, op: Builtin, args: &[Operand], dst: Ty) -> String {
         use Builtin::*;
+        let word = self.types.layout().word;
         if let Text(i) = op {
-            return format!("{{ptr @text.{i}, i64 {}}}", self.types.literals[i].len());
+            return format!("{{ptr @text.{i}, {word} {}}}", self.types.literals[i].len());
         }
         if let Heap(kind, t) = op {
             return self.heap(m, kind, t, args, dst);
@@ -208,7 +211,7 @@ impl Writer<'_> {
                 let ptr = self.access(m, args[0]).1;
                 let t = self.types.elem(i).ir(self.types);
                 let lp = self.instruction(format!("getelementptr {t}, ptr {ptr}, i32 0, i32 1"));
-                return self.instruction(format!("load i64, ptr {lp}"));
+                return self.instruction(format!("load {word}, ptr {lp}"));
             }
             if self.types.storage_of(base).is_some() {
                 let (t, v) = self.access(m, args[0]);
@@ -254,20 +257,20 @@ impl Writer<'_> {
             let elem = self.types.elem(id).ir(self.types);
             let size = if matches!(op, Slice(_)) {
                 let hi = self.operand(m, args[2]).1;
-                let order = self.instruction(format!("icmp ule i64 {lo}, {hi}"));
-                let bound = self.instruction(format!("icmp ule i64 {hi}, {len}"));
+                let order = self.instruction(format!("icmp ule {word} {lo}, {hi}"));
+                let bound = self.instruction(format!("icmp ule {word} {hi}, {len}"));
                 let valid = self.instruction(format!("and i1 {order}, {bound}"));
                 self.guard(valid);
-                Some(self.instruction(format!("sub i64 {hi}, {lo}")))
+                Some(self.instruction(format!("sub {word} {hi}, {lo}")))
             } else {
-                let ok = self.instruction(format!("icmp ult i64 {lo}, {len}"));
+                let ok = self.instruction(format!("icmp ult {word} {lo}, {len}"));
                 self.guard(ok);
                 None
             };
-            let addr = self.instruction(format!("getelementptr {elem}, ptr {ptr}, i64 {lo}"));
+            let addr = self.instruction(format!("getelementptr {elem}, ptr {ptr}, {word} {lo}"));
             if let Some(n) = size {
                 let first = self.instruction(format!("insertvalue {result} poison, ptr {addr}, 0"));
-                return self.instruction(format!("insertvalue {result} {first}, i64 {n}, 1"));
+                return self.instruction(format!("insertvalue {result} {first}, {word} {n}, 1"));
             }
             if matches!(op, IndexRef(_)) {
                 return addr;
@@ -297,17 +300,26 @@ impl Writer<'_> {
                 let bits = |t| match t {
                     Ty::U8 => 8,
                     Ty::I32 => 32,
+                    Ty::Usize => self.types.layout().pointer_bytes * 8,
                     _ => 64,
                 };
                 if base == Ty::I32 && to != Ty::I32 {
                     let valid = self.instruction(format!("icmp sge i32 {x}, 0"));
                     self.guard(valid)
                 }
+                if base == Ty::Usize && to == Ty::I32 && bits(base) == 32 {
+                    let valid = self.instruction(format!("icmp ule i32 {x}, 2147483647"));
+                    self.guard(valid);
+                }
                 if bits(base) == bits(to) {
                     return x;
                 }
                 if bits(base) > bits(to) {
-                    let max = if to == Ty::U8 { 255 } else { i32::MAX };
+                    let max = match to {
+                        Ty::U8 => 255,
+                        Ty::Usize => self.types.layout().usize_max,
+                        _ => i32::MAX as u64,
+                    };
                     let valid = self.instruction(format!("icmp ule {t} {x}, {max}"));
                     self.guard(valid);
                     self.instruction(format!("trunc {t} {x} to {result}"))
@@ -326,7 +338,9 @@ impl Writer<'_> {
                     self.line(format!("call void @destroy.{id}({ty} {old})"));
                     if self.types.lifetime {
                         let bytes = self.stride(Ty::Struct(id));
-                        self.line(format!("call void @dx_expire(ptr {x}, i64 {bytes}, i32 1)"));
+                        self.line(format!(
+                            "call void @dx_expire(ptr {x}, {word} {bytes}, i32 1)"
+                        ));
                     }
                 }
                 self.line(format!("store {ty} {v}, ptr {x}"));
@@ -401,6 +415,7 @@ impl Writer<'_> {
         }
     }
     fn function(&mut self, module: &[Mir], m: &Mir, optimize: bool) {
+        let word = self.types.layout().word;
         if self.types.lifetime {
             self.find_borrowed_slots(m);
         }
@@ -418,7 +433,7 @@ impl Writer<'_> {
             .enumerate()
             .map(|(i, t)| {
                 if export && matches!(t, Ty::Slice(..)) {
-                    format!("ptr %data{i}, i64 %len{i}")
+                    format!("ptr %data{i}, {word} %len{i}")
                 } else if export {
                     format!("{} %a{i}", t.c_param(self.types))
                 } else {
@@ -455,9 +470,14 @@ impl Writer<'_> {
                 params = format!("ptr %l0{sep}{params}");
                 "void".into()
             };
+            let wasm_export = if export && self.types.target.is_some_and(|t| t.wasm()) {
+                format!(" \"wasm-export-name\"=\"{name}\"")
+            } else {
+                String::new()
+            };
             writeln!(
                 self.out,
-                "define {linkage}{ret} @{name}({params}) {{\nentry:"
+                "define {linkage}{ret} @{name}({params}){wasm_export} {{\nentry:"
             )
             .unwrap();
             if direct {
@@ -471,7 +491,9 @@ impl Writer<'_> {
                         let ty = t.ir(self.types);
                         let data =
                             self.instruction(format!("insertvalue {ty} poison, ptr %data{i}, 0"));
-                        self.line(format!("%a{i} = insertvalue {ty} {data}, i64 %len{i}, 1"));
+                        self.line(format!(
+                            "%a{i} = insertvalue {ty} {data}, {word} %len{i}, 1"
+                        ));
                     }
                     self.store(i + 1, *t, format!("%a{i}"))
                 }
@@ -625,7 +647,7 @@ impl Writer<'_> {
                             if c && matches!(param, Ty::Slice(..)) {
                                 let ptr = self.instruction(format!("extractvalue {t} {v}, 0"));
                                 let len = self.instruction(format!("extractvalue {t} {v}, 1"));
-                                format!("ptr {ptr}, i64 {len}")
+                                format!("ptr {ptr}, {word} {len}")
                             } else if c {
                                 format!("{} {v}", param.c_param(self.types))
                             } else {
@@ -696,11 +718,18 @@ pub fn emit(
     if let Some(target) = types.target {
         writeln!(w.out, "target triple = \"{}\"", target.llvm).unwrap();
     }
+    if types.target.is_some_and(|t| t.zig == "wasm32-wasi")
+        && module.iter().any(|m| m.sig.name == "main")
+    {
+        w.out
+            .push_str("@__main_void = hidden alias i32 (), ptr @main\n");
+    }
     w.out.push_str("declare void @llvm.trap()\n");
+    let word = types.layout().word;
     for name in ["add", "sub", "mul"] {
         writeln!(
             w.out,
-            "declare {{i64, i1}} @llvm.u{name}.with.overflow.i64(i64, i64)"
+            "declare {{{word}, i1}} @llvm.u{name}.with.overflow.{word}({word}, {word})"
         )
         .unwrap()
     }
@@ -801,7 +830,13 @@ pub fn emit(
                 .collect::<Vec<_>>()
                 .join(", ");
             let ret = m.sig.ret.c_return(types);
-            writeln!(w.out, "declare {ret} @{}({params})", m.sig.name).unwrap()
+            let name = &m.sig.name;
+            let import = if types.target.is_some_and(|t| t.web()) {
+                format!(" \"wasm-import-module\"=\"env\" \"wasm-import-name\"=\"{name}\"")
+            } else {
+                String::new()
+            };
+            writeln!(w.out, "declare {ret} @{name}({params}){import}").unwrap()
         } else {
             // SSA identifiers are local to a function. Edits must not renumber later units.
             w.id = 0;

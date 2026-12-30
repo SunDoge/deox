@@ -13,6 +13,7 @@
 |M8|[增量缓存与测量决策](incremental.md)|tests/cache.rs、scripts/incremental.py|
 |语法|[表达式与控制流](syntax.md)|tests/modern.rs|
 |内存|[分配器、容器和原地构造](memory.md)|tests/memory、tests/resources.rs、scripts/memory-check.sh|
+|WebAssembly|[WASI 与 JS 互操作](wasm.md)|tests/wasm.rs、scripts/wasm-check.sh|
 
 ## M0–M1 单文件基础规则
 

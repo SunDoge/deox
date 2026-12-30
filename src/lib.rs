@@ -11,6 +11,7 @@ mod memory;
 pub mod mir;
 mod mobility;
 mod modules;
+mod web;
 pub use modules::Sources;
 mod mono;
 mod optimize;
@@ -86,7 +87,36 @@ pub fn check_borrows(
     )
 }
 impl Sources {
+    pub fn check(&self, timer: &mut Timer, trace: bool, borrow: bool) -> Result<String, String> {
+        pipeline(
+            self,
+            if borrow {
+                Output::BorrowCheck
+            } else {
+                Output::Check
+            },
+            timer,
+            trace,
+        )
+    }
+    pub fn mir(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
+        pipeline(self, Output::Mir, timer, trace)
+    }
+    pub fn web_bindings(&self, timer: &mut Timer, typescript: bool) -> Result<String, String> {
+        if !self.target.is_some_and(|t| t.web()) {
+            return Err("JS bindings require wasm32-freestanding".into());
+        }
+        pipeline(
+            self,
+            if typescript { Output::Ts } else { Output::Js },
+            timer,
+            false,
+        )
+    }
     pub fn lifetime_ir(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
+        if self.target.is_some() {
+            return Err("lifetime checks require a native build".into());
+        }
         pipeline(self, Output::Lifetime, timer, trace)
     }
     pub fn rust_bindings(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
@@ -121,6 +151,8 @@ enum Output {
     Raw,
     Build,
     Rust,
+    Js,
+    Ts,
     Exe,
     Library,
     Lifetime,
@@ -166,7 +198,7 @@ fn compile_module(
             " ".repeat(col - 1)
         )
     };
-    let ast = parse::parse(src, |offset| sources.file(offset)).map_err(report)?;
+    let ast = parse::parse(src, |offset| sources.file(offset), sources.target).map_err(report)?;
     timer.mark("parse");
     let mut types = ast.types;
     for ((name, head), imp) in &types.implementations {
@@ -181,7 +213,6 @@ fn compile_module(
             return Err(report(imp.span.error("E0401 orphan implementation")));
         }
     }
-    types.target = sources.target;
     types.trace = trace;
     types.lifetime = output == Output::Lifetime;
     ffi::validate(&types, &ast.functions).map_err(report)?;
@@ -189,7 +220,9 @@ fn compile_module(
     if matches!(output, Output::Exe | Output::Lifetime) && !main {
         return Err("E0108 executable requires main".into());
     }
-    if output == Output::Library && (main || types.exports.is_empty()) {
+    if matches!(output, Output::Library | Output::Js | Output::Ts)
+        && (main || types.exports.is_empty())
+    {
         return Err("E0504 library requires export fn and no main".into());
     }
     let solver = traits::Solver::default();
@@ -249,6 +282,9 @@ fn compile_module(
     }
     verify::verify_types(&module, &types)?;
     timer.mark("MIR verify");
+    if matches!(output, Output::Js | Output::Ts) {
+        return web::bindings(&types, &module, output == Output::Ts);
+    }
     if output == Output::Rust {
         return Ok(ffi::bindings(&types, &module));
     }

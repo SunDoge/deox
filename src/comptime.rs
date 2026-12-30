@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct Key {
-    target: (&'static str, &'static str),
+    target: &'static str,
     def: usize,
     types: Vec<Ty>,
     values: Vec<Value>,
@@ -55,6 +55,16 @@ pub fn validate_layouts(types: &Types) -> Result<()> {
     Ok(())
 }
 impl State {
+    pub fn layout_of(&mut self, types: &Types, t: Ty, s: Span) -> Result<(usize, usize)> {
+        Eval {
+            state: self,
+            types,
+            functions: &[],
+            sites: &[],
+            bindings: &[],
+        }
+        .layout(t, s)
+    }
     pub fn constant(
         &mut self,
         types: &Types,
@@ -114,8 +124,12 @@ impl Eval<'_> {
         let result = match t {
             Ty::Unit | Ty::Bool | Ty::U8 => (1, 1),
             Ty::I32 => (4, 4),
-            Ty::Ref(..) | Ty::U64 | Ty::Usize => (8, 8),
-            Ty::Slice(..) => (16, 8),
+            Ty::U64 => (8, 8),
+            Ty::Ref(..) | Ty::Usize | Ty::Slice(..) => {
+                let layout = self.types.layout();
+                let words = if matches!(t, Ty::Slice(..)) { 2 } else { 1 };
+                (words * layout.pointer_bytes, layout.pointer_align)
+            }
             Ty::Array(id, Length::Fixed(n)) => {
                 if n > u32::MAX as u64 {
                     return Err(overflow());
@@ -215,7 +229,7 @@ impl Eval<'_> {
             return Err(s.error("E0601 call requires comptime fn").into());
         }
         let key = Key {
-            target: (std::env::consts::ARCH, std::env::consts::OS),
+            target: self.types.target.unwrap_or(crate::target::HOST).zig,
             def: def.0,
             types: bindings,
             values: args,
@@ -301,7 +315,7 @@ impl Eval<'_> {
             Kind::Binary(op, l, r) => {
                 let x = self.expr(l, frame)?;
                 let y = self.expr(r, frame)?;
-                x.binary(*op, y).ok_or_else(|| {
+                x.binary_for(*op, y, self.types.layout()).ok_or_else(|| {
                     if matches!(x, Value::Usize(_)) {
                         Exit::Error(e.span.error("E0601 usize overflow"))
                     } else {
@@ -364,7 +378,8 @@ impl Eval<'_> {
                     match t {
                         Ty::U8 if n <= u8::MAX as u64 => Ok(Value::Byte(n as u8)),
                         Ty::I32 if n <= i32::MAX as u64 => Ok(Value::Int(n as i32)),
-                        Ty::Usize => Ok(Value::Usize(n)),
+                        Ty::Usize if n <= self.types.layout().usize_max => Ok(Value::Usize(n)),
+                        Ty::Usize => Err(e.span.error("E0601 usize overflow").into()),
                         Ty::U64 => Ok(Value::Wide(n)),
                         _ => Err(unsupported()),
                     }

@@ -77,7 +77,11 @@ impl Cross<'_> {
         let code = if self.emit == Emit::Obj {
             sources.llvm_ir(timer, self.link.trace)?
         } else {
-            sources.native_ir(timer, self.link.trace, self.emit == Emit::Staticlib)?
+            sources.native_ir(
+                timer,
+                self.link.trace,
+                self.emit == Emit::Staticlib || self.target.web(),
+            )?
         };
         let hash = cache.as_ref().map(|_| blake3::hash(code.as_bytes()));
         let entry = hash.as_ref().and_then(key);
@@ -89,7 +93,7 @@ impl Cross<'_> {
             fs::write(&ir, code).map_err(|e| e.to_string())?;
             let mut cc = self.cc();
             cc.args(["-Wno-override-module", self.opt, "-c"]);
-            if self.emit != Emit::Exe && !self.target.windows() {
+            if self.emit != Emit::Exe && !self.target.windows() && !self.target.wasm() {
                 cc.arg("-fPIC");
             }
             self.run(cc.arg(ir).arg("-o").arg(obj))?;
@@ -133,6 +137,23 @@ impl Cross<'_> {
             Emit::Exe => {
                 let mut cc = self.cc();
                 cc.arg(self.opt).arg(obj);
+                if self.target.web() {
+                    let runtime = output.with_file_name("wasm.c");
+                    fs::write(&runtime, include_str!("../lib/wasm.c"))
+                        .map_err(|e| e.to_string())?;
+                    cc.args([
+                        "-nostdlib",
+                        "-fno-builtin",
+                        "-fno-stack-protector",
+                        "-fno-sanitize=all",
+                        "-Wl,--no-entry",
+                        "-Wl,--export-memory",
+                    ])
+                    .arg(runtime);
+                }
+                if self.target.wasm() && matches!(self.opt, "-Os" | "-Oz") {
+                    cc.arg("-s");
+                }
                 if self.link.trace {
                     let trace = output.with_file_name("trace.c");
                     fs::write(&trace, include_str!("../tests/trace.c"))

@@ -20,6 +20,9 @@ pub enum Command {
 /// Check types and report reference warnings
 #[derive(Args)]
 pub struct Check {
+    /// Check against the selected target layout
+    #[usage(long)]
+    pub target: Option<String>,
     pub file: String,
     /// Diagnose uses of conflicting direct borrows
     #[usage(long)]
@@ -46,9 +49,9 @@ pub struct Build {
     /// Destination file
     #[usage(short = 'o', long)]
     pub output: Option<PathBuf>,
-    /// Optimization level (0 or 2)
-    #[usage(short = 'O', choices("0", "2"))]
-    pub level: Option<u8>,
+    /// Optimization level (0, 2, s or z)
+    #[usage(short = 'O', choices("0", "2", "s", "z"))]
+    pub level: Option<String>,
     /// Output format
     #[usage(long, value_enum)]
     pub emit: Option<Emit>,
@@ -72,6 +75,9 @@ pub struct Build {
 #[derive(Clone, Copy, PartialEq, Eq, usage_rs::ValueEnum)]
 pub enum Emit {
     Exe,
+    Wasm,
+    Js,
+    Ts,
     Obj,
     Staticlib,
     Rust,

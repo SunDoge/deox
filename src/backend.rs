@@ -47,9 +47,10 @@ fn tpde_path() -> OsString {
 }
 fn verify(ir: &Path, opt: &str) -> Result<PathBuf, String> {
     let mut cmd = opt_command();
-    let input = if opt == "-O2" {
+    let input = if opt != "-O0" {
         let optimized = ir.with_extension("optimized.ll");
-        cmd.args(["-passes=verify,default<O2>,verify", "-S", "-o"])
+        cmd.arg(format!("-passes=verify,default<{}>,verify", &opt[1..]))
+            .args(["-S", "-o"])
             .arg(&optimized);
         optimized
     } else {

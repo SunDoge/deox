@@ -1,6 +1,6 @@
 # Deox 0.1
 
-用稳定版 Rust 实现的 Deox 原生编译器，支持多文件源码包，当前推进至 M8。编译器运行在 Linux x86-64，支持交叉编译到 Linux、Windows 和 macOS。
+用稳定版 Rust 实现的 Deox 原生编译器，支持多文件源码包，当前推进至 M8。编译器运行在 Linux x86-64，支持交叉编译到 Linux、Windows、macOS 和 WebAssembly。
 
 从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。另见[一等闭包示例](examples/closures.dx)。语法规则见 [表达式与控制流](spec/syntax.md)。
 
@@ -13,7 +13,19 @@ pixi run target/debug/deox build examples/owners.dx --target aarch64-linux-musl 
 pixi run cross-check
 ```
 
-`--target` 支持 Zig 和 Rust 目标名。省略时沿用主机快速构建路径。支持的 10 个目标、缓存和模拟运行方式见[交叉编译指南](spec/cross.md)。
+`--target` 支持 Zig 和 Rust 目标名。省略时原生程序沿用主机快速构建路径。支持的 12 个目标、缓存和模拟运行方式见[交叉编译指南](spec/cross.md)。
+
+## WebAssembly
+
+```sh
+pixi run target/debug/deox build examples/wasm/wasi.dx --target wasm32-wasi -Os -o target/wasi.wasm
+pixi run target/debug/deox build examples/wasm/web.dx --emit wasm -Oz -o target/web.wasm
+pixi run target/debug/deox build examples/wasm/web.dx --emit js -o target/web.mjs
+pixi run target/debug/deox build examples/wasm/web.dx --emit ts -o target/web.d.mts
+pixi run wasm-check
+```
+
+WASI 程序使用 `main`。浏览器和 Node.js 模块使用 `export fn`，通过 `extern "C" fn` 调用 JavaScript。见 [WebAssembly 指南](spec/wasm.md)。
 
 ## Rust 互操作
 

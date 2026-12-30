@@ -282,7 +282,7 @@ mod tests {
             assert!(solver.prove(&types, &vec![], "Count", Ty::I32).is_err())
         }
         assert_eq!(solver.hits.get(), 1);
-        let updated = crate::parse::parse("trait Count{} impl Count for i32{}", |_| 0)
+        let updated = crate::parse::parse("trait Count{} impl Count for i32{}", |_| 0, None)
             .ok()
             .unwrap();
         assert!(

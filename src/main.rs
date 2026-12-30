@@ -7,7 +7,7 @@ mod link;
 mod toolchain;
 use backend::Backend;
 use cli::Emit;
-use deox::{Timer, compile_with};
+use deox::Timer;
 use std::{
     fs,
     io::{self, Write},
@@ -40,12 +40,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let text = std::str::from_utf8(&bytes)
         .map_err(|e| format!("{src}: E0001 invalid UTF-8 at byte {}", e.valid_up_to()))?;
     let mut timer = Timer::new(timings);
+    let (requested, format) = match &command {
+        cli::Command::Build(b) => (b.target.as_deref(), b.emit.unwrap_or(Emit::Exe)),
+        cli::Command::Check(c) => (c.target.as_deref(), Emit::Mir),
+        cli::Command::Targets => unreachable!(),
+    };
+    let target = requested
+        .or_else(|| {
+            matches!(format, Emit::Wasm | Emit::Js | Emit::Ts).then_some("wasm32-freestanding")
+        })
+        .filter(|&t| t != "native")
+        .map(deox::target::Target::parse)
+        .transpose()?;
+    if format == Emit::Wasm && !target.is_some_and(|t| t.wasm()) {
+        return Err("--emit wasm requires a wasm32 target".into());
+    }
+    if matches!(format, Emit::Js | Emit::Ts) && !target.is_some_and(|t| t.web()) {
+        return Err("JS/TS bindings require wasm32-freestanding".into());
+    }
+    let load = || {
+        deox::Sources::load(src, text).map(|s| {
+            if let Some(t) = target {
+                s.with_target(t)
+            } else {
+                s
+            }
+        })
+    };
     if let cli::Command::Check(c) = &command {
-        let warnings = if c.borrow {
-            deox::check_borrows(text, src, &mut timer, trace)?
-        } else {
-            deox::check_source(text, src, &mut timer, trace)?
-        };
+        let warnings = load()?.check(&mut timer, trace, c.borrow)?;
         if !warnings.is_empty() {
             if c.strict {
                 return Err(warnings.into());
@@ -57,33 +80,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli::Command::Build(b) = &command else {
         unreachable!()
     };
-    let target = b
-        .target
-        .as_deref()
-        .filter(|&t| t != "native")
-        .map(deox::target::Target::parse)
-        .transpose()?;
     if b.zig.is_some() && target.is_none() {
         return Err("--zig requires an explicit non-native --target".into());
     }
     if target.is_some() && (b.backend == Some(Backend::Tpde) || b.sanitize.is_some()) {
         return Err("Zig --target builds do not support TPDE or --sanitize".into());
     }
-    let load = || {
-        deox::Sources::load(src, text).map(|s| {
-            if let Some(t) = target {
-                s.with_target(t)
-            } else {
-                s
-            }
-        })
-    };
+    if target.is_some_and(|t| t.web()) && trace {
+        return Err("freestanding wasm has no --test-trace runtime".into());
+    }
     let output = b.output.clone();
     let cache = &b.cache_dir;
     let default_backend = b.backend.is_none();
     let backend = b.backend.unwrap_or(Backend::Llvm);
-    let opt = if b.level == Some(2) { "-O2" } else { "-O0" };
-    let emit = b.emit.unwrap_or(Emit::Exe);
+    let opt = match b.level.as_deref() {
+        Some("2") => "-O2",
+        Some("s") => "-Os",
+        Some("z") => "-Oz",
+        _ => "-O0",
+    };
+    let emit = if format == Emit::Wasm {
+        Emit::Exe
+    } else {
+        format
+    };
     if b.sanitize.is_some() && (emit != Emit::Exe || backend != Backend::Llvm) {
         return Err("--sanitize requires an LLVM executable build".into());
     }
@@ -109,7 +129,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else if emit == Emit::LlvmIr {
             load()?.llvm_ir(timer, trace)
         } else {
-            compile_with(text, src, true, timer, trace)
+            if matches!(emit, Emit::Js | Emit::Ts) {
+                load()?.web_bindings(timer, emit == Emit::Ts)
+            } else {
+                load()?.mir(timer, trace)
+            }
         }
     };
     if !library && emit != Emit::Exe && output.is_none() {
@@ -120,6 +144,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let dest = output.unwrap_or_else(|| {
         PathBuf::from(match emit {
             Emit::Staticlib => "libdeox.a",
+            Emit::Exe if target.is_some_and(|t| t.wasm()) => "a.wasm",
             Emit::Exe if target.is_some_and(|t| t.windows()) => "a.exe",
             Emit::Obj if target.is_some_and(|t| t.windows()) => "deox.obj",
             Emit::Obj => "deox.o",

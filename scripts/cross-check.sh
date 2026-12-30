@@ -26,6 +26,7 @@ DX
 "$compiler" targets >"$dir/targets"
 while read -r triple rust; do
     if [[ $triple == Zig ]]; then continue; fi
+    if [[ $triple == wasm32-* ]]; then continue; fi
     echo "Verifying $triple ($rust)"
     arch=${triple%%-*}
     case $triple in

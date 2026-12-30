@@ -1099,6 +1099,9 @@ impl<'a> Checker<'a> {
                 return self.make_closure(id, args.pop().unwrap(), e.span, None);
             }
             Kind::Builtin(Builtin::Number(v, suffix), _) => {
+                if suffix.or(hint) == Some(Ty::Usize) && v > self.types.layout().usize_max {
+                    return Err(e.span.error("E0003 usize literal out of range"));
+                }
                 return integer(v, suffix.or(hint), e.span);
             }
             Kind::Builtin(Builtin::For(inclusive), args) => {
@@ -1114,7 +1117,7 @@ impl<'a> Checker<'a> {
                 let t = x.info;
                 let mask = match t {
                     Ty::I32 => Value::Int(-1),
-                    Ty::Usize => Value::Usize(u64::MAX),
+                    Ty::Usize => Value::Usize(self.types.layout().usize_max),
                     Ty::U64 => Value::Wide(u64::MAX),
                     Ty::U8 => Value::Byte(255),
                     _ => return Err(e.span.error("E0109 expected integer")),

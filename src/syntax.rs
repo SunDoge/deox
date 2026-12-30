@@ -71,42 +71,56 @@ pub enum Value {
 }
 
 impl Value {
+    pub fn binary(self, op: Op, rhs: Self) -> Option<Self> {
+        self.binary_for(op, rhs, crate::target::HOST.layout())
+    }
     // Shared by mandatory CTFE and optional MIR folding. None preserves
     // a runtime trap when the expression is not a mandatory constant.
-    pub fn binary(self, op: Op, rhs: Self) -> Option<Self> {
+    pub fn binary_for(
+        self,
+        op: Op,
+        rhs: Self,
+        layout: crate::target::TargetLayout,
+    ) -> Option<Self> {
         if op == Op::Eq {
             return Some(Self::Bool(self == rhs));
         }
         macro_rules! compute {
-            ($a:ident,$b:ident,$ty:ty,$kind:ident,$checked:expr) => {{
+            ($a:expr,$b:expr,$ty:ty,$kind:ident,$checked:expr) => {{
                 let a = $a;
                 let b = $b;
                 Some(match op {
-                    Op::Add => Self::$kind(if $checked {
-                        a.checked_add(b)?
-                    } else {
-                        a.wrapping_add(b)
-                    }),
-                    Op::Sub => Self::$kind(if $checked {
-                        a.checked_sub(b)?
-                    } else {
-                        a.wrapping_sub(b)
-                    }),
-                    Op::Mul => Self::$kind(if $checked {
-                        a.checked_mul(b)?
-                    } else {
-                        a.wrapping_mul(b)
-                    }),
-                    Op::Div => Self::$kind(a.checked_div(b)?),
-                    Op::Rem => Self::$kind(a.checked_rem(b)?),
-                    Op::BitAnd => Self::$kind(a & b),
-                    Op::BitOr => Self::$kind(a | b),
-                    Op::Xor => Self::$kind(a ^ b),
+                    Op::Add => Self::$kind(
+                        (if $checked {
+                            a.checked_add(b)?
+                        } else {
+                            a.wrapping_add(b)
+                        }) as _,
+                    ),
+                    Op::Sub => Self::$kind(
+                        (if $checked {
+                            a.checked_sub(b)?
+                        } else {
+                            a.wrapping_sub(b)
+                        }) as _,
+                    ),
+                    Op::Mul => Self::$kind(
+                        (if $checked {
+                            a.checked_mul(b)?
+                        } else {
+                            a.wrapping_mul(b)
+                        }) as _,
+                    ),
+                    Op::Div => Self::$kind(a.checked_div(b)? as _),
+                    Op::Rem => Self::$kind(a.checked_rem(b)? as _),
+                    Op::BitAnd => Self::$kind((a & b) as _),
+                    Op::BitOr => Self::$kind((a | b) as _),
+                    Op::Xor => Self::$kind((a ^ b) as _),
                     Op::Shl | Op::Shr => {
                         if b as u64 >= <$ty>::BITS as u64 {
                             return None;
                         }
-                        Self::$kind(if op == Op::Shl { a << b } else { a >> b })
+                        Self::$kind((if op == Op::Shl { a << b } else { a >> b }) as _)
                     }
                     Op::Lt => Self::Bool(a < b),
                     Op::Le => Self::Bool(a <= b),
@@ -120,6 +134,13 @@ impl Value {
             (Self::Int(a), Self::Int(b)) => compute!(a, b, i32, Int, false),
             (Self::Byte(a), Self::Byte(b)) => compute!(a, b, u8, Byte, false),
             (Self::Wide(a), Self::Wide(b)) => compute!(a, b, u64, Wide, false),
+            (Self::Usize(a), Self::Usize(b)) if layout.pointer_bytes == 4 => compute!(
+                u32::try_from(a).ok()?,
+                u32::try_from(b).ok()?,
+                u32,
+                Usize,
+                true
+            ),
             (Self::Usize(a), Self::Usize(b)) => compute!(a, b, u64, Usize, true),
             _ => None,
         }
