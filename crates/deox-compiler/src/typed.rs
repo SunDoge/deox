@@ -314,6 +314,18 @@ pub fn check(
 }
 
 impl Types {
+    // Only std::core::Option gets the built-in diagnostics and C pointer ABI.
+    // User-defined enums with the same shape may still support the ? operator.
+    pub(crate) fn core_option_payload(&self, t: Ty) -> Option<Ty> {
+        let Ty::App(id, _) = t else { return None };
+        let name = &self.records[id].name;
+        if name.0 != "std$core$Option" {
+            return None;
+        }
+        let (_, args) = self.try_parts(t, name.1).ok()?;
+        args.first().copied()
+    }
+
     // Recognize the core declarations by both name and payload shape; e.g.
     // an unrelated struct Option<T> must never be interpreted as an enum.
     pub(crate) fn try_parts(&self, t: Ty, s: Span) -> Result<(usize, Vec<Ty>)> {
@@ -373,17 +385,27 @@ impl Types {
 
     #[cold]
     fn type_mismatch(&self, got: Ty, want: Ty, span: Span, msg: &str) -> Error {
-        if want.nonnull_pointer() && self.optional_pointer(got).is_some() {
+        if self.core_option_payload(got) == Some(want) {
+            let expected = match want {
+                Ty::Ref(..) => "a non-null reference",
+                Ty::Slice(..) => "a slice",
+                Ty::Ptr(..) | Ty::CFunction(_) => "a non-null pointer",
+                _ => "the value inside the Option",
+            };
             span.error(format!(
-                "{msg} requires a non-null pointer. Unwrap the Option with match, let ... else or ?"
+                "{msg} requires {expected}. Unwrap the Option with match, let ... else or ?"
             ))
-        } else if got.nonnull_pointer() && self.optional_pointer(want) == Some(got) {
+        } else if self.core_option_payload(want) == Some(got) {
             span.error(format!(
-                "{msg} expects an optional pointer. Wrap the value in core::Option::Some(...)"
+                "{msg} expects an Option. Wrap the value in core::Option::Some(...)"
             ))
         } else if want.nonnull_pointer() && got.integer() {
             span.error(format!(
                 "{msg} requires a non-null pointer. Integers cannot be used as pointers"
+            ))
+        } else if matches!(want, Ty::Ref(..)) && got.integer() {
+            span.error(format!(
+                "{msg} requires a non-null reference. Borrow a value with & or &mut"
             ))
         } else {
             span.error(format!("{msg}: expected {want:?}, got {got:?}"))
@@ -671,10 +693,14 @@ impl<'a> Checker<'a> {
     }
     fn pointer_place(&self, value: ExprT, write: bool) -> Result<ExprT> {
         if !matches!(value.info, Ty::Ptr(..)) {
-            if self.types.optional_pointer(value.info).is_some() {
-                return Err(value.span.error("E0301 unwrap the optional pointer with match, let ... else or ? before dereferencing"));
-            }
-            return Ok(value);
+            let kind = match self.types.core_option_payload(value.info) {
+                Some(Ty::Ref(..)) => "reference",
+                Some(Ty::Ptr(..) | Ty::CFunction(_)) => "pointer",
+                _ => return Ok(value),
+            };
+            return Err(value.span.error(format!(
+                "E0301 unwrap the optional {kind} with match, let ... else or ? before dereferencing"
+            )));
         }
         let op = Builtin::Reborrow(write);
         let info = op

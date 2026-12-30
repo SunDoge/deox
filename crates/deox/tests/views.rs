@@ -29,6 +29,57 @@ fn native(label: &str, src: &str, trap: bool) {
     fs::remove_dir_all(dir).unwrap()
 }
 #[test]
+fn optional_values_require_explicit_handling_without_ffi() {
+    let src = r#"
+        import std::core
+        fn next(count:core::Option<&i32>) -> core::Option<i32> {
+            let n = count?
+            core::Option::Some(*n + 1)
+        }
+        fn main() -> i32 {
+            let n = 41
+            let none:core::Option<&i32> = core::Option::None()
+            assert(core::unwrap_or(next(none), 0) == 0)
+            let empty:core::Option<&[u8]> = core::Option::Some("")
+            let core::Option::Some(bytes) = empty else {return 1}
+            assert(bytes.len() == 0)
+            core::unwrap_or(next(core::Option::Some(&n)), 0)
+        }
+    "#;
+    native("option", src, false);
+    for (body, hint) in [
+        ("let x:i32=null;0", "values are non-null"),
+        ("let x:core::Option<i32>=null;0", "core::Option::None()"),
+        ("let x:&i32=0;0", "non-null reference"),
+        ("let x:core::Option<i32>=42;0", "core::Option::Some"),
+        (
+            "let x:core::Option<i32>=core::Option::None();x",
+            "Unwrap the Option",
+        ),
+        (
+            "let x:core::Option<&i32>=core::Option::None();let r:&i32=x;0",
+            "non-null reference",
+        ),
+        (
+            "let x:core::Option<&i32>=core::Option::None();*x",
+            "optional reference",
+        ),
+        (
+            "let x:core::Option<&mut i32>=core::Option::None();*x=42;0",
+            "optional reference",
+        ),
+        (
+            "let x:core::Option<&[i32]>=core::Option::None();x[0]",
+            "before indexing",
+        ),
+    ] {
+        let src = format!("import std::core;fn main()->i32{{{body}}}");
+        let err = compile(&src, "option.dx", false, &mut Timer::new(false)).unwrap_err();
+        assert!(err.contains(hint), "{body}: {err}");
+    }
+}
+
+#[test]
 fn padded_crop_and_ir() {
     let build = || compile(IMAGE, "image.dx", false, &mut Timer::new(false)).unwrap();
     let before = build();

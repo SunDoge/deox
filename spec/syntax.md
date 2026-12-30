@@ -22,6 +22,30 @@ fn main()->i32 {
 
 构造变体与匹配变体都要写明枚举类型。无载荷变体用 `core::Option::<i32>::None()` 构造，模式写 `core::Option::None`。类型实参放在类型名之后，函数实参放在函数名之后。旧的点式模块路径、点式关联调用、隐式变体和把枚举参数写到变体名后的形式均不再接受。
 
+## 非空与可选值
+
+所有类型都没有隐式的空值。`null` 是保留字，不能用作表达式。整数 `0` 不能转换成指针或引用。需要表达缺失时，写 `core::Option<T>`，其中 `T` 可以是普通值、引用、切片或指针。空字符串和空切片仍是值，`Some("")` 和 `None()` 可以明确区分。
+
+```deox
+import std::core
+
+fn next(count:core::Option<&i32>) -> core::Option<i32> {
+    let n = count?
+    core::Option::Some(*n + 1)
+}
+
+fn main() -> i32 {
+    let n = 41
+    let none:core::Option<&i32> = core::Option::None()
+    assert(core::unwrap_or(next(none), 0) == 0)
+    core::unwrap_or(next(core::Option::Some(&n)), 0)
+}
+```
+
+`count?` 在 `None` 分支提前返回，在 `Some` 分支取出 `&i32`。也可用 `match`、`if let` 和 `let … else` 显式处理不同分支。`T` 和 `core::Option<T>` 之间没有隐式转换。直接写 `*count` 会在编译期报错。
+
+非空规则和[借用有效期](views.md)分别检查。把引用装进 `Option` 不会延长被引用对象的生命周期。与 C 互操作时，可空的地址使用[单指针布局](cffi.md#地址与空值)。
+
 ## 等待任务
 
 在异步函数或异步方法中，`.await` 等待左侧的任务，返回任务的结果。它和其他后缀操作从左到右结合，优先级高于二元运算。后缀可在新行用点继续，`.{ ... }` 仍然能单独开始一个记录表达式。

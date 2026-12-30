@@ -84,8 +84,8 @@ impl Builtin {
                 Ok(Ty::Ref(*i, m))
             }
             (Reborrow(true), [Ty::Ptr(_, false)]) => Err("cannot write through a *const pointer"),
-            (Reborrow(_), [t]) if types.optional_pointer(*t).is_some() => {
-                Err("unwrap the optional pointer before borrowing the pointee")
+            (Reborrow(_), [t]) if types.core_option_payload(*t).is_some() => {
+                Err("unwrap the Option before borrowing the pointee")
             }
             (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),
             (SliceBorrow, [Ty::Ref(i, m)]) => match types.elem(*i) {
@@ -121,6 +121,11 @@ impl Builtin {
                         _ => return Err("not an array reference"),
                     },
                     Ty::Slice(i, m) => (*i, *m),
+                    _ if types.core_option_payload(*base).is_some() => {
+                        return Err(
+                            "unwrap the Option with match, let ... else or ? before indexing",
+                        );
+                    }
                     _ => return Err("expected array or slice"),
                 };
                 let t = types.elem(i);

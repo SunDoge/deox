@@ -4,6 +4,8 @@
 
 从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。另见[一等闭包示例](examples/closures.dx)。语法规则见 [表达式与控制流](spec/syntax.md)。
 
+Deox 的值默认非空。用 [`core::Option<T>`](spec/syntax.md#非空与可选值) 表示可能缺失的业务值、引用或指针。编译器要求先处理缺失分支才能使用其中的值。
+
 ## 在 Plico 里开发界面
 
 [桌面计数器](examples/plico/src/main.dx) 支持在启动时注入业务状态。控件和布局各自提供 `show`，例如 `plico::button(11, "+").primary().show(ui)`。自定义组件也可以像 `counter(10, "Local A", state.local_a).show(cells)` 一样组合。Linux 上指定本地 Plico 仓库后，可以打开原生窗口，或直接生成 PNG。

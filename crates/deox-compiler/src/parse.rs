@@ -1391,7 +1391,7 @@ impl<'a> Parser<'a> {
             }
         } else if self.at("null") {
             return Err(t.span.error(
-                "E0504 pointers are non-null, use core::Option::None() for an absent pointer",
+                "E0504 Deox values are non-null. Use core::Option::None() for an absent value",
             ));
         } else if t.text.starts_with('"') || t.text.starts_with("c\"") {
             self.pos += 1;
