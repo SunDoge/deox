@@ -65,6 +65,7 @@ struct Writer<'a> {
     sites: String,
     declarations: std::collections::BTreeSet<String>,
     addressed: Vec<bool>,
+    drops: Vec<bool>,
     current: Option<crate::syntax::Span>,
     types: &'a Types,
     out: String,
@@ -356,7 +357,7 @@ impl Writer<'_> {
             Store => {
                 let (ty, v) = self.operand(m, args[1]);
                 if let Ty::Struct(id) = args[1].ty(m)
-                    && !self.types.copy(Ty::Struct(id))
+                    && self.drops[id]
                 {
                     let old = self.instruction(format!("load {ty}, ptr {x}"));
                     self.line(format!("call void @destroy.{id}({ty} {old})"));
@@ -377,6 +378,9 @@ impl Writer<'_> {
         let Ty::Struct(id) = m.locals[i] else {
             unreachable!()
         };
+        if !self.drops[id] {
+            return;
+        }
         let label = self.id;
         if let Some(l) = flag {
             let bit = self.operand(m, Operand::Copy(l)).1;
@@ -780,6 +784,40 @@ impl Writer<'_> {
     }
 }
 
+// A move-only value can have an empty destructor. Compute the transitive
+// closure over *inline* fields after move analysis and MIR verification.
+// Owners, explicit hooks and coroutine frames always need cleanup. Lifetime
+// instrumentation also observes the end of otherwise trivial values.
+fn drop_glue(types: &Types, optimize: bool) -> Vec<bool> {
+    if !optimize || types.lifetime {
+        return types.records.iter().map(|r| !r.copy).collect();
+    }
+    let mut drops = vec![false; types.records.len()];
+    let mut parents = vec![Vec::new(); types.records.len()];
+    let mut pending = vec![];
+    for (id, r) in types.records.iter().enumerate() {
+        if r.arity > 0 || r.copy {
+            continue;
+        }
+        if r.hook.is_some() || types.storage.contains_key(&id) || types.frame(Ty::Struct(id)) {
+            pending.push(id);
+        } else {
+            for (_, field) in &r.fields {
+                if let Ty::Struct(child) = *field {
+                    parents[child].push(id);
+                }
+            }
+        }
+    }
+    while let Some(id) = pending.pop() {
+        if !drops[id] {
+            drops[id] = true;
+            pending.extend_from_slice(&parents[id]);
+        }
+    }
+    drops
+}
+
 pub fn emit(
     module: &[Mir],
     types: &Types,
@@ -791,6 +829,7 @@ pub fn emit(
         sites: String::new(),
         declarations: Default::default(),
         addressed: vec![],
+        drops: drop_glue(types, live.is_some()),
         current: None,
         out: String::new(),
         projections: vec![],
@@ -844,7 +883,7 @@ pub fn emit(
         if r.arity > 0 || live.is_some_and(|l| !l.records[id]) {
             continue;
         }
-        if r.copy || types.frame(Ty::Struct(id)) {
+        if !w.drops[id] || types.frame(Ty::Struct(id)) {
             continue;
         }
         if let Some(&kind) = types.storage.get(&id) {
@@ -863,7 +902,7 @@ pub fn emit(
         }
         for (i, (_, t)) in r.fields.iter().enumerate() {
             if let Ty::Struct(child) = *t
-                && !types.copy(*t)
+                && w.drops[child]
             {
                 if r.enumeration {
                     if fixed {

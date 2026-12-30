@@ -102,7 +102,7 @@ impl Writer<'_> {
         self.foreign_in(sig.ret, value);
         for &i in import.functions.keys().rev() {
             if let Ty::Struct(id) = sig.params[i]
-                && !types.copy(sig.params[i])
+                && self.drops[id]
             {
                 self.line(format!("%end{i} = load %S{id}, ptr %env{i}"));
                 self.line(format!("call void @destroy.{id}(%S{id} %end{i})"));

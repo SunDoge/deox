@@ -252,7 +252,7 @@ rev.end{label}:"
         self.line(format!("%data = extractvalue %S{id} %self, 0"));
         let elem = self.types.stored(Ty::Struct(id));
         if let Ty::Struct(child) = elem
-            && !self.types.copy(elem)
+            && self.drops[child]
         {
             if kind == Storage::Vec {
                 self.line(format!("%len = extractvalue %S{id} %self, 1"));

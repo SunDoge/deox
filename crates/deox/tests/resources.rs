@@ -39,6 +39,40 @@ fn run(name: &str, src: &str, expected: &[i32]) {
 }
 
 #[test]
+fn empty_destructors_do_not_make_values_copyable_or_hide_nested_drop_hooks() {
+    let src = "
+        struct Leaf { n:i32 }
+        struct Wrapper { value:Leaf }
+        fn consume(w:Wrapper)->i32 { w.value.n }
+        fn main()->i32 { let w=Wrapper(Leaf(42)); consume(w) }
+    ";
+    let sources = deox_compiler::Sources::load("empty.dx", src).unwrap();
+    let code = sources.llvm_ir(&mut Timer::new(false), false).unwrap();
+    assert!(!code.contains("@destroy."), "{code}");
+    assert!(
+        ir(&src.replace("consume(w)", "consume(w)+consume(w)"))
+            .unwrap_err()
+            .contains("E0201")
+    );
+    run("empty_drop", src, &[]);
+    let nested = format!(
+        "import std::memory as mem; {PRE}
+         struct Leaf {{ n:i32 }}
+         struct Pair {{ a:Leaf, b:R }}
+         enum Maybe {{ Empty, Value(Pair) }}
+         struct Wrapper {{ value:Maybe }}
+         fn main()->i32 {{
+             let mut v=mem::Vec::<Wrapper>::new();
+             v.push(Wrapper(Maybe::Value(Pair(Leaf(1), R(10)))));
+             v.push(Wrapper(Maybe::Empty()));
+             v.push(Wrapper(Maybe::Value(Pair(Leaf(2), R(20)))));
+             42
+         }}"
+    );
+    run("nested_drop", &nested, &[20, 10]);
+}
+
+#[test]
 fn move_and_cleanup() {
     let cases = [
         ("transfer", "let a=R(1); let b=a;", &[1][..]),
