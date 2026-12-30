@@ -76,6 +76,16 @@ fn main() {
     {
         println!("cargo:rustc-env=DEOX_DEBUG_WORKER={}", worker.display());
     }
+    println!("cargo:rerun-if-changed=src/wasm_llvm.cpp");
+    println!("cargo:rerun-if-changed=lib/wasm.c");
+    if args.is_some()
+        && let Some(worker) = wasm_worker()
+    {
+        println!("cargo:rustc-env=DEOX_WASM_WORKER={}", worker.display());
+        if wasi_runtime().is_some() {
+            println!("cargo:rustc-env=DEOX_WASI_RUNTIME=1");
+        }
+    }
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("link.args"),
         args.unwrap_or_default(),
@@ -133,4 +143,121 @@ fn wild() -> Option<PathBuf> {
     let path = PathBuf::from(env::var_os("CARGO_HOME")?).join("bin/wild");
     let version = Command::new(&path).arg("--version").output().ok()?;
     (version.status.success() && version.stdout.starts_with(b"Wild 0.10.")).then_some(path)
+}
+
+// Precompile the freestanding runtime once. Link the worker with the pinned
+// LLD and the host C++ runtime, independently of the native debug worker.
+fn wasm_worker() -> Option<PathBuf> {
+    let prefix = PathBuf::from(env::var_os("CONDA_PREFIX")?);
+    let bin = prefix.join("bin");
+    let dir = PathBuf::from(env::var_os("OUT_DIR")?);
+    let worker = dir.join("deox-wasm");
+    for name in ["bin/ld.lld", "lib/liblldWasm.a", "lib/liblldCommon.a"] {
+        let file = prefix.join(name);
+        println!("cargo:rerun-if-changed={}", file.display());
+        if !file.is_file() {
+            return None;
+        }
+    }
+    let status = Command::new(bin.join("clang"))
+        .args([
+            "--no-default-config",
+            "--target=wasm32-unknown-unknown",
+            "-ffreestanding",
+            "-fno-stack-protector",
+            "-Oz",
+            "-c",
+            "lib/wasm.c",
+            "-o",
+        ])
+        .arg(dir.join("wasm-runtime.o"))
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    // LLD registers all targets even when only its Wasm driver is linked.
+    let flags = Command::new(bin.join("llvm-config"))
+        .args(["--link-static", "--libs", "--system-libs", "all"])
+        .output()
+        .ok()?;
+    if !flags.status.success() {
+        return None;
+    }
+    let result = Command::new("/usr/bin/c++")
+        .env("PATH", "/usr/bin:/bin")
+        .arg("-B")
+        .arg(bin)
+        .args([
+            "-fuse-ld=lld",
+            "-std=c++17",
+            "-fno-rtti",
+            "-DNDEBUG",
+            "-O2",
+            "-I",
+        ])
+        .arg(prefix.join("include"))
+        .args(["src/wasm_llvm.cpp", "-o"])
+        .arg(&worker)
+        .arg("-L")
+        .arg(prefix.join("lib"))
+        .args([
+            "-Wl,--gc-sections,--exclude-libs,ALL,-s",
+            "-llldWasm",
+            "-llldCommon",
+        ])
+        .args(String::from_utf8_lossy(&flags.stdout).split_whitespace())
+        .output()
+        .ok()?;
+    if !result.status.success() {
+        println!(
+            "cargo:warning=Wasm worker disabled: {}",
+            String::from_utf8_lossy(&result.stderr)
+                .lines()
+                .next()
+                .unwrap_or("link failed")
+        );
+        return None;
+    }
+    Some(worker)
+}
+
+// Ask Zig to prepare the pinned WASI runtime once, including compiler-rt.
+// Only copy known files, never replay commands from the driver log.
+fn wasi_runtime() -> Option<()> {
+    let zig = PathBuf::from(env::var_os("CONDA_PREFIX")?).join("bin/zig");
+    println!("cargo:rerun-if-changed={}", zig.display());
+    println!("cargo:rerun-if-env-changed=ZIG_LIB_DIR");
+    if env::var_os("ZIG_LIB_DIR").is_some() {
+        return None;
+    }
+    let dir = PathBuf::from(env::var_os("OUT_DIR")?);
+    fs::write(dir.join("probe.c"), "int main(void) { return 0; }").ok()?;
+    let out = Command::new(zig)
+        .current_dir(&dir)
+        .args([
+            "cc",
+            "-target",
+            "wasm32-wasi",
+            "-O2",
+            "-v",
+            "probe.c",
+            "-o",
+            "probe.wasm",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let log = String::from_utf8(out.stderr).ok()?;
+    let line = log.lines().find(|line| line.starts_with("wasm-ld "))?;
+    for name in toolchain::WASI_RUNTIME {
+        let file = line
+            .split_whitespace()
+            .map(std::path::Path::new)
+            .find(|p| p.is_absolute() && p.ends_with(name))?;
+        fs::copy(file, dir.join(name)).ok()?;
+    }
+    Some(())
 }

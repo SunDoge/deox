@@ -1,6 +1,6 @@
 # WebAssembly
 
-在项目根目录运行 `pixi install --locked` 和 `pixi run build`。两种 wasm32 目标都使用 Zig CC。指针、`usize` 占 4 字节，切片由 4 字节指针和 4 字节元素数构成。`u64` 的大小和对齐仍为 8 字节。用 `check --target` 可按目标布局检查字面量、编译期表达式和类型大小。
+在项目根目录运行 `pixi install --locked` 和 `pixi run build`。两种 wasm32 目标默认在匹配的 Pixi 环境中直接使用 LLVM 23 和 LLD。指针、`usize` 占 4 字节，切片由 4 字节指针和 4 字节元素数构成。`u64` 的大小和对齐仍为 8 字节。用 `check --target` 可按目标布局检查字面量、编译期表达式和类型大小。
 
 ## WASI Preview 1
 
@@ -60,3 +60,31 @@ Node.js 可把第一个参数替换成 `readFileSync(new URL('./web.wasm', impor
 默认 `-O0`，可选 `-O2`、`-Os`、`-Oz`。后两档优化体积，链接 Wasm 时同时剥离调试信息。交叉构建不支持 TPDE 和 `--sanitize`，freestanding 不支持 `--test-trace`。
 
 `pixi run wasm-check` 在 Wasmtime 中执行 WASI 示例，用 LLVM 校验 IR，在 Node.js 中测试四档优化、同步回调、整数边界、内存扩容和复用，最后用 TypeScript 严格检查绑定。
+
+## 编译速度和回退
+
+构建 Deox 时，宿主机 C++17 编译器将 LLVM 和 LLD 静态链接到独立的 `deox-wasm` 工具中。本机该工具约 141 MiB。Clang 预编译 Web 分配器，Zig 准备 WASI 启动文件和运行库。首次构建编译器可能需要额外数秒。常规构建的代码生成和链接在同一次工具调用中完成，`--timings` 显示 `LLVM wasm + LLD`。
+
+```sh
+pixi run target/release/deox build examples/wasm/web.dx --emit wasm --cache-dir target/web-cache --timings -o target/web.wasm
+pixi run wasm-bench
+```
+
+`--cache-dir` 启用模块缓存。无外部输入的直接链接可复用整个 Wasm 文件。缓存区分源码、目标、产物类型、优化等级、后端工具和运行库文件身份。带 `--link` 时只复用目标文件并重新链接。修改代码导致 IR 改变时重新生成整个模块。
+
+指定 `--zig` 或 `DEOX_ZIG` 可强制使用原来的 Zig CC 路径。工具缺失或环境不匹配时也使用这条路径。WASI 带外部输入、测试跟踪、自定义 `ZIG_LIB_DIR` 或缺少预编译运行库时由 Zig 链接。静态库仍由 Zig ar 归档。
+
+### 实测
+
+Intel Core Ultra 9 285K，Linux x86-64。使用 `419ac6c` 和本次改动的 Release 编译器，交替运行 9 轮，取独立进程墙钟时间中位数，单位毫秒。使用 `examples/owners.dx`，Web 将入口换为导出函数。每组预热一次，完整编译关闭 Deox 缓存，改动测试每轮替换一次构造参数。保留 Zig 工具链缓存，计时不包括 Cargo、Pixi 或运行产物。
+
+|目标|优化|完整编译 前 → 后|无修改 前 → 后|修改后 前 → 后|
+|---|---|---:|---:|---:|
+|WASI|O0|127.17 → 34.58|86.37 → 5.07|130.77 → 36.81|
+|WASI|O2|141.47 → 48.93|84.29 → 5.20|138.72 → 49.76|
+|WASI|Oz|103.79 → 36.21|60.55 → 1.39|118.30 → 36.43|
+|Web|O0|106.53 → 17.37|79.86 → 1.41|120.18 → 17.47|
+|Web|O2|147.05 → 27.70|109.76 → 1.35|166.98 → 26.77|
+|Web|Oz|124.29 → 25.82|87.97 → 1.31|136.56 → 25.45|
+
+默认 `pixi run wasm-bench` 对比当前编译器的 Zig 和直接后端。设置 `DEOX_BASELINE` 为旧版可执行文件路径可复现跨版本对比。

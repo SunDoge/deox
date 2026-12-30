@@ -34,11 +34,11 @@ pixi run target/debug/deox build examples/pick.dx --target riscv64-linux-musl --
 pixi run target/debug/deox build examples/ffi/math.dx --target aarch64-linux-musl --emit llvm-ir -o target/math.ll
 ```
 
-- 省略目标或使用 `--target native` 时沿用主机后端。显式三元组使用 Zig CC 编译 LLVM IR 并链接，静态库使用 Zig ar。默认、llvm 和 auto 均走这条路径。TPDE 和运行时检查目前仅支持主机构建。
+- 省略目标或使用 `--target native` 时沿用主机后端。显式原生三元组使用 Zig CC 编译 LLVM IR 并链接，静态库使用 Zig ar。默认、llvm 和 auto 均走这条路径。TPDE 和运行时检查目前仅支持主机构建。
 - Zig 的查找优先级为 `--zig /path/to/zig`、`DEOX_ZIG`、PATH 上的 zig。只输出 IR 或 Rust 绑定无需执行 Zig。
 - Windows 默认输出 a.exe 和 deox.obj。WebAssembly 默认输出 a.wasm 和 deox.o。其他平台默认输出 a.out 和 deox.o。静态库默认输出 libdeox.a。可用 `-o` 覆盖。失败不会替换已有文件。
 - `--emit obj` 可用于程序或导出库。静态库入口需要 export fn 且不能含 main。`--link` 可重复传入同目标的目标文件和静态库。Rust 双向调用见 [FFI 指南](ffi.md)。
-- `--cache-dir target/cross-cache` 复用源文件索引和目标文件。缓存区分目标、Zig 工具和版本、优化级别、产物种类及测试跟踪设置。每次仍执行目标链接，确保外部输入变更生效。首次链接可能需要 Zig 构建目标运行库。用 `--timings` 查看各阶段耗时。
+- `--cache-dir target/cross-cache` 复用源文件索引和目标文件。缓存区分目标、Zig 工具和版本、优化级别、产物种类及测试跟踪设置。带外部输入时仍执行目标链接，确保外部输入变更生效。首次链接可能需要 Zig 构建目标运行库。用 `--timings` 查看各阶段耗时。
 
 ## 验证
 

@@ -23,6 +23,7 @@ pixi run target/debug/deox build examples/wasm/web.dx --emit wasm -Oz -o target/
 pixi run target/debug/deox build examples/wasm/web.dx --emit js -o target/web.mjs
 pixi run target/debug/deox build examples/wasm/web.dx --emit ts -o target/web.d.mts
 pixi run wasm-check
+pixi run wasm-bench
 ```
 
 WASI 程序使用 `main`。浏览器和 Node.js 模块使用 `export fn`，通过 `extern "C" fn` 调用 JavaScript。见 [WebAssembly 指南](spec/wasm.md)。

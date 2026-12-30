@@ -170,11 +170,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let zig = b
             .zig
             .clone()
-            .or_else(|| std::env::var_os("DEOX_ZIG").map(PathBuf::from))
-            .unwrap_or_else(|| "zig".into());
+            .or_else(|| std::env::var_os("DEOX_ZIG").map(PathBuf::from));
         cross::Cross {
             target,
-            zig,
+            wasm_worker: zig.is_none() && target.wasm(),
+            zig: zig.unwrap_or_else(|| "zig".into()),
             emit,
             opt,
             cache: cache.as_deref(),

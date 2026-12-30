@@ -21,6 +21,21 @@ fn resolve(exe: &OsStr) -> Option<PathBuf> {
         .canonicalize()
         .ok()
 }
+pub fn file_identity(hash: &mut blake3::Hasher, path: &Path) -> Option<()> {
+    let metadata = path.metadata().ok()?;
+    hash.update(path.as_os_str().as_encoded_bytes());
+    for number in [
+        metadata.dev(),
+        metadata.ino(),
+        metadata.size(),
+        metadata.ctime() as u64,
+        metadata.ctime_nsec() as u64,
+    ] {
+        hash.update(&number.to_le_bytes());
+    }
+    Some(())
+}
+
 pub fn entry(
     dir: &Path,
     kind: &str,
@@ -29,7 +44,7 @@ pub fn entry(
     ir: &blake3::Hash,
 ) -> Option<PathBuf> {
     let path = resolve(tool)?;
-    let metadata = path.metadata().ok()?;
+
     let mut hash = blake3::Hasher::new();
     for val in [
         "deox-object-v2",
@@ -43,16 +58,7 @@ pub fn entry(
         hash.update(&[0]);
     }
     hash.update(include_bytes!("../pixi.lock"));
-    hash.update(path.as_os_str().as_encoded_bytes());
-    for number in [
-        metadata.dev(),
-        metadata.ino(),
-        metadata.size(),
-        metadata.ctime() as u64,
-        metadata.ctime_nsec() as u64,
-    ] {
-        hash.update(&number.to_le_bytes());
-    }
+    file_identity(&mut hash, &path)?;
     for name in [
         "CONDA_PREFIX",
         "LD_LIBRARY_PATH",

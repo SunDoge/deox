@@ -35,3 +35,5 @@ pub fn identity(bin: &Path) -> Option<String> {
     }
     Some(key)
 }
+
+pub const WASI_RUNTIME: &[&str] = &["crt1-command.o", "libc.a", "libzigc.a", "libcompiler_rt.a"];

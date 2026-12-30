@@ -12,6 +12,7 @@ wasmtime-py = "51.*"
 nodejs = "26.*"
 typescript = "7.*"
 python = "3.13.*"
+lld = "23.1.*"
 
 [tasks]
 build = "cargo build --workspace"
@@ -24,3 +25,4 @@ incremental = "cargo build --release && python3 scripts/incremental.py"
 memory-check = { cmd = "bash scripts/memory-check.sh", depends-on = ["build"] }
 cross-check = { cmd = "bash scripts/cross-check.sh", depends-on = ["build"] }
 wasm-check = { cmd = "bash scripts/wasm-check.sh", depends-on = ["build"] }
+wasm-bench = "cargo build --release && python scripts/wasm-bench.py"
