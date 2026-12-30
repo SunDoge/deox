@@ -1,0 +1,7 @@
+[dependencies]
+graphics = { path = "../../packages/graphics" }
+
+# The artwork uses only these system math symbols through the same importer.
+[dependencies.libm]
+header = "math.h"
+libraries = ["m"]

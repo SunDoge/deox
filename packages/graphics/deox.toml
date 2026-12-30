@@ -1,0 +1,7 @@
+# One translation unit gives PangoCairo and Cairo the same handle types.
+[dependencies.capi]
+header = "pango/pangocairo.h"
+pkg-config = ["pangocairo"]
+# Cairo constructors return a destroyable error object on failure.
+nonnull-return = ["cairo_image_surface_create", "cairo_create"]
+nullable-arg = ["g_utf8_validate:3"]

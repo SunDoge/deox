@@ -1,0 +1,140 @@
+// One owned layout can be reused for many UTF-8 strings.
+import app::cairo;
+import app::error;
+import capi;
+import std::core;
+import std::ffi;
+import std::math;
+
+pub enum Weight { Normal, Medium, Bold }
+impl Copy for Weight {}
+pub enum Alignment { Left, Center, Right }
+impl Copy for Alignment {}
+
+fn validate(text: &[u8]) -> core::Result<(), error::Error> {
+    // Pango takes an i32 byte count. GLib also rejects embedded NULs
+    // when validating a positive length.
+    if text.len() > 2147483647usize {
+        return core::Result::Err(error::Error::InvalidSize());
+    }
+    if text.len() > 0 && capi::g_utf8_validate(ffi::as_ptr(text), capi::gssize(text.len()), core::Option::None()) == 0 {
+        return core::Result::Err(error::Error::InvalidText());
+    }
+    core::Result::Ok(())
+}
+
+pub struct Font { handle: *mut capi::PangoFontDescription }
+impl Drop for Font {
+    fn drop(self) { capi::pango_font_description_free(self.handle); }
+}
+
+impl Font {
+    pub fn new(family: &[u8], pixels: f64) -> core::Result<Font, error::Error> {
+        if !math::is_finite(pixels) || pixels <= 0.0 || pixels > f64(2147483647 / capi::PANGO_SCALE()) {
+            return core::Result::Err(error::Error::InvalidSize());
+        }
+        validate(family)?;
+        let name = error::c_string(family)?;
+        let core::Option::Some(desc) = capi::pango_font_description_new() else {
+            return core::Result::Err(error::Error::Allocation());
+        };
+        capi::pango_font_description_set_family(desc, name.as_ptr());
+        capi::pango_font_description_set_absolute_size(desc, pixels * f64(capi::PANGO_SCALE()));
+        core::Result::Ok(Font(desc))
+    }
+
+    pub fn weight(&mut self, value: Weight) {
+        let weight = match value {
+            Weight::Normal => capi::PANGO_WEIGHT_NORMAL(),
+            Weight::Medium => capi::PANGO_WEIGHT_MEDIUM(),
+            Weight::Bold => capi::PANGO_WEIGHT_BOLD(),
+        };
+        capi::pango_font_description_set_weight(self.handle, weight);
+    }
+}
+
+pub struct Rect { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
+impl Copy for Rect {}
+pub struct Metrics {
+    pub ink: Rect,
+    pub logical: Rect,
+    pub baseline: f64,
+    pub lines: i32,
+}
+impl Copy for Metrics {}
+
+pub struct Layout { handle: *mut capi::PangoLayout }
+impl Drop for Layout {
+    fn drop(self) { capi::g_object_unref(ffi::cast::<()>(self.handle)); }
+}
+
+impl Layout {
+    pub fn new(ctx: &cairo::Context) -> core::Result<Layout, error::Error> {
+        ctx.status()?;
+        let core::Option::Some(layout) = capi::pango_cairo_create_layout(ctx.as_ptr()) else {
+            return core::Result::Err(error::Error::Allocation());
+        };
+        capi::pango_layout_set_wrap(layout, capi::PANGO_WRAP_WORD_CHAR());
+        core::Result::Ok(Layout(layout))
+    }
+
+    pub fn font(&mut self, value: &Font) {
+        capi::pango_layout_set_font_description(self.handle, ffi::as_ptr(value.handle));
+    }
+
+    pub fn text(&mut self, value: &[u8]) -> core::Result<(), error::Error> {
+        validate(value)?;
+        if value.len() == 0 {
+            capi::pango_layout_set_text(self.handle, c"", 0);
+        } else {
+            capi::pango_layout_set_text(self.handle, ffi::as_ptr(value), i32(value.len()));
+        }
+        core::Result::Ok(())
+    }
+
+    pub fn width(&mut self, pixels: i32) -> core::Result<(), error::Error> {
+        if pixels <= 0 || pixels > 2147483647 / capi::PANGO_SCALE() {
+            return core::Result::Err(error::Error::InvalidSize());
+        }
+        capi::pango_layout_set_width(self.handle, pixels * capi::PANGO_SCALE());
+        core::Result::Ok(())
+    }
+    pub fn unconstrained(&mut self) { capi::pango_layout_set_width(self.handle, -1); }
+
+    pub fn align(&mut self, value: Alignment) {
+        let alignment = match value {
+            Alignment::Left => capi::PANGO_ALIGN_LEFT(),
+            Alignment::Center => capi::PANGO_ALIGN_CENTER(),
+            Alignment::Right => capi::PANGO_ALIGN_RIGHT(),
+        };
+        capi::pango_layout_set_alignment(self.handle, alignment);
+    }
+    pub fn ellipsize(&mut self, enabled: bool) {
+        let mode = if enabled { capi::PANGO_ELLIPSIZE_END() } else { capi::PANGO_ELLIPSIZE_NONE() };
+        capi::pango_layout_set_ellipsize(self.handle, mode);
+    }
+    pub fn is_ellipsized(&self) -> bool { capi::pango_layout_is_ellipsized(self.handle) != 0 }
+    pub fn missing_glyphs(&self) -> i32 { capi::pango_layout_get_unknown_glyphs_count(self.handle) }
+
+    // Call before measuring if the Cairo transformation or target changed.
+    pub fn update(&mut self, ctx: &cairo::Context) {
+        capi::pango_cairo_update_layout(ctx.as_ptr(), self.handle);
+    }
+    pub fn metrics(&self) -> Metrics {
+        let mut ink = capi::PangoRectangle(0, 0, 0, 0);
+        let mut logical = capi::PangoRectangle(0, 0, 0, 0);
+        capi::pango_layout_get_pixel_extents(self.handle, ffi::as_mut_ptr(&mut ink), ffi::as_mut_ptr(&mut logical));
+        Metrics(
+            Rect(ink.x, ink.y, ink.width, ink.height),
+            Rect(logical.x, logical.y, logical.width, logical.height),
+            f64(capi::pango_layout_get_baseline(self.handle)) / f64(capi::PANGO_SCALE()),
+            capi::pango_layout_get_line_count(self.handle)
+        )
+    }
+
+    pub fn show(&mut self, ctx: &mut cairo::Context, x: f64, y: f64) {
+        capi::pango_cairo_update_layout(ctx.as_ptr(), self.handle);
+        ctx.move_to(x, y);
+        capi::pango_cairo_show_layout(ctx.as_ptr(), self.handle);
+    }
+}

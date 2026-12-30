@@ -45,3 +45,25 @@ plico-build = "python -B scripts/plico.py build"
 plico-capture = "python -B scripts/plico.py capture"
 plico-check = "python -B scripts/plico_test.py check"
 plico-bench = "python -B scripts/plico_test.py bench"
+
+[feature.graphics.dependencies]
+cairo = ">=1.18,<2"
+pango = ">=1.54,<2"
+pkg-config = "0.29.*"
+expat = "2.*"
+glib = "2.*"
+zlib = "1.*"
+font-ttf-noto-cjk = "2.*"
+font-ttf-noto = "*"
+xorg-xorgproto = ">=2025.1,<2026"
+
+[feature.graphics.activation.env]
+# Use this SDK's own search path, including its X11 protocol metadata.
+PKG_CONFIG = "pkg-config.bin"
+
+[feature.graphics.tasks]
+graphics = { cmd = "bash scripts/graphics.sh", depends-on = ["build"] }
+graphics-check = { cmd = "bash scripts/graphics.sh check", depends-on = ["build"] }
+
+[environments]
+graphics = ["graphics"]

@@ -85,6 +85,8 @@ PLICO_DIR=/path/to/plico pixi run plico-bridge-check
 
 在 `deox.toml` 中声明 `clock = { header = "time.h" }`，就能在 Deox 中用 `import clock;` 和 `clock::clock_gettime(...)`。编译器按引用生成声明并缓存。也可用 `deox-bindgen --header` 预先生成普通 Deox 包。两种方式共用 [Clang 绑定生成器](spec/cffi.md)。运行 `pixi run cffi-check` 验证[系统时钟](examples/cffi/clock.dx)、[排序和查找回调](examples/cffi/sort.dx)、[SQLite 内存查询](examples/cffi/sqlite.dx)和 [Zstd 压缩解压](examples/cffi/zstd.dx)。
 
+运行 `pixi run -e graphics graphics` 可将[山海之间](examples/graphics/src/main.dx)渲染为 `target/graphics/poster.png`，无需显示器。示例通过 [Deox 图形包](spec/graphics.md) 使用 Cairo 绘制路径、Pango 排版中英文。开发头文件、库与字体都在独立的 Pixi 环境中。
+
 CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出格式和链接选项。
 
 ## 开发与验收

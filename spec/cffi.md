@@ -102,7 +102,7 @@ target/clock-demo/now
 
 编译器根据启用的模块中出现的限定名选择 `clock::timespec`、`clock::clock_gettime` 和 `clock::CLOCK_MONOTONIC()`，交给 Clang 解析。选择发生在构建配置和测试筛选之后、函数体按需检查之前。未启用的配置、注释、字符串都不会引入符号。普通构建跳过未使用的导入，`check --all` 也会验证已导入但没有引用的头文件。
 
-同一包中的同一头文件依赖只翻译一次，不需要手写 `extern`。若两套 API 使用相同的原生句柄，建议使用一个同时包含它们的头文件。可以自己写一个只含 `#include` 的头文件。
+同一包中的同一头文件依赖只翻译一次，不需要手写 `extern`。若两套 API 使用相同的原生句柄，建议使用一个同时包含它们的头文件。可以自己写一个只含 `#include` 的头文件，也可以直接使用库提供的入口头文件，见 [Cairo 和 Pango 示例](graphics.md)。
 
 ```toml
 [dependencies.db]

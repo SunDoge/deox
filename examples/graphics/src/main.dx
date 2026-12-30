@@ -1,0 +1,87 @@
+import app::landscape;
+import graphics::cairo;
+import graphics::error;
+import graphics::pango;
+import std::core;
+import std::io;
+
+fn rule(ctx: &mut cairo::Context, y: f64) {
+    ctx.rectangle(84.0, y, 1432.0, 1.0);
+    ctx.fill();
+}
+
+fn mark(ctx: &mut cairo::Context) {
+    landscape::color(ctx, 0xd54a31);
+    ctx.arc(106.0, 48.0, 8.5, 0.0, 6.2831853);
+    ctx.fill();
+    landscape::color(ctx, 0x143845);
+    ctx.line_width(2.6);
+    for i in 0..3 {
+        let y = 57.0 + 5.3 * f64(i);
+        ctx.move_to(84.0, y);
+        ctx.curve_to(99.0, y - 8.0, 112.0, y + 8.0, 128.0, y);
+        ctx.stroke();
+    }
+}
+
+// Lay out at an explicit baseline. A negative edge means right alignment.
+fn label(ctx: &mut cairo::Context, layout: &mut pango::Layout, font: &pango::Font,
+         text: &[u8], edge: f64, baseline: f64) -> core::Result<(), error::Error> {
+    layout.font(font);
+    layout.text(text)?;
+    let metrics = layout.metrics();
+    let x = if edge < 0.0 {
+        0.0 - edge - f64(metrics.ink.x + metrics.ink.width)
+    } else { edge - f64(metrics.ink.x) };
+    layout.show(ctx, x, baseline - metrics.baseline);
+    core::Result::Ok(())
+}
+
+fn draw() -> core::Result<(), error::Error> {
+    let image = cairo::Image::new(1600, 1000)?;
+    let mut ctx = cairo::Context::new(&image)?;
+    let mut layout = pango::Layout::new(&ctx)?;
+    let mut brand = pango::Font::new("Noto Sans", 26.0)?;
+    brand.weight(pango::Weight::Bold());
+    let small = pango::Font::new("Noto Sans Mono", 18.0)?;
+    let title = pango::Font::new("Noto Serif CJK SC, Noto Sans CJK SC", 118.0)?;
+    let latin = pango::Font::new("Noto Serif Display", 82.0)?;
+    let caption = pango::Font::new("Noto Sans CJK SC", 21.0)?;
+    landscape::color(&mut ctx, 0xf6f2e8);
+    ctx.paint();
+    landscape::draw(&mut ctx, 1104.0, 500.0);
+    landscape::color(&mut ctx, 0x79918a);
+    rule(&mut ctx, 105.0);
+    rule(&mut ctx, 895.0);
+    mark(&mut ctx);
+    label(&mut ctx, &mut layout, &brand, "Deox", 145.0, 66.0)?;
+    label(&mut ctx, &mut layout, &small, "GRAPHIC STUDIES     /     01", -1516.0, 63.0)?;
+    label(&mut ctx, &mut layout, &title, "山海之间", 89.0, 377.0)?;
+    label(&mut ctx, &mut layout, &latin, "Between", 89.0, 492.0)?;
+    label(&mut ctx, &mut layout, &latin, "Land & Sea", 89.0, 585.0)?;
+    landscape::color(&mut ctx, 0xd54a31);
+    ctx.rectangle(89.0, 656.0, 72.0, 4.0);
+    ctx.fill();
+    landscape::color(&mut ctx, 0x315560);
+    label(&mut ctx, &mut layout, &caption, "山有起伏，海有潮汐。", 89.0, 722.0)?;
+    label(&mut ctx, &mut layout, &small, "CAIRO    ×    PANGO", 84.0, 949.0)?;
+    label(&mut ctx, &mut layout, &small, "1600 × 1000 PX", -1516.0, 949.0)?;
+    ctx.status()?;
+    image.write_png("poster.png")
+}
+
+fn main() -> i32 {
+    match draw() {
+        core::Result::Ok => { io::println("poster.png   1600 × 1000"); 0 },
+        core::Result::Err(e) => {
+            match e {
+                error::Error::Cairo(code) => io::eprintln("Cairo status {}", code),
+                error::Error::InvalidSize => io::eprintln("Invalid image or text size"),
+                error::Error::InvalidText => io::eprintln("Expected UTF-8 text"),
+                error::Error::InteriorNul => io::eprintln("Unexpected NUL in string"),
+                error::Error::Allocation => io::eprintln("Allocation failed"),
+            }
+            1
+        },
+    }
+}

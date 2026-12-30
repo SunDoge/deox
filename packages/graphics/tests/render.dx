@@ -1,0 +1,125 @@
+import app::cairo;
+import app::error;
+import app::pango;
+import std::core;
+
+fn success(result: core::Result<(), error::Error>) {
+    match result {
+        core::Result::Ok => (),
+        core::Result::Err(_) => assert(false),
+    }
+}
+
+fn pixels() -> core::Result<(), error::Error> {
+    let image = cairo::Image::new(13, 7)?;
+    let mut ctx = cairo::Context::new(&image)?;
+    assert(image.width() == 13 && image.height() == 7);
+    assert(core::unwrap_or(image.pixel(2, 2), 1) == 0);
+    assert(core::unwrap_or(image.pixel(-1, 0), 1) == 1);
+    assert(core::unwrap_or(image.pixel(13, 0), 1) == 1);
+    assert(core::unwrap_or(image.pixel(0, 7), 1) == 1);
+    ctx.save();
+    ctx.translate(1.0, 2.0);
+    ctx.rectangle(0.0, 0.0, 4.0, 3.0);
+    ctx.clip();
+    ctx.rgba(1.0, 0.0, 0.0, 0.5);
+    ctx.paint();
+    ctx.restore();
+    ctx.status()?;
+    assert(core::unwrap_or(image.pixel(4, 4), 0) == 0x80800000u32);
+    assert(core::unwrap_or(image.pixel(5, 4), 1) == 0);
+    assert(core::unwrap_or(image.pixel(4, 5), 1) == 0);
+    image.status()
+}
+
+#[test] fn clipping_and_premultiplied_pixels() { success(pixels()); }
+
+fn context_without_owner() -> core::Result<cairo::Context, error::Error> {
+    let image = cairo::Image::new(8, 8)?;
+    cairo::Context::new(&image)
+}
+
+fn set_font(layout: &mut pango::Layout) -> core::Result<(), error::Error> {
+    let mut font = pango::Font::new("Noto Sans CJK SC", 22.0)?;
+    font.weight(pango::Weight::Bold());
+    layout.font(&font);
+    core::Result::Ok(())
+}
+
+fn lifetimes() -> core::Result<(), error::Error> {
+    let mut ctx = context_without_owner()?;
+    let mut layout = pango::Layout::new(&ctx)?;
+    set_font(&mut layout)?;
+    layout.text("A")?;
+    assert(layout.metrics().ink.height > 0);
+    ctx.scale(0.5, 0.5);
+    layout.update(&ctx);
+    layout.show(&mut ctx, 0.0, 0.0);
+    ctx.status()
+}
+
+#[test] fn native_references_outlive_the_source_wrappers() { success(lifetimes()); }
+
+fn typography() -> core::Result<(), error::Error> {
+    let image = cairo::Image::new(300, 100)?;
+    let mut ctx = cairo::Context::new(&image)?;
+    let mut layout = pango::Layout::new(&ctx)?;
+    set_font(&mut layout)?;
+    layout.text("Deox 山海")?;
+    let metrics = layout.metrics();
+    assert(metrics.ink.width > 0 && metrics.ink.height > 0);
+    assert(metrics.logical.width >= metrics.ink.width);
+    assert(metrics.lines == 1 && metrics.baseline > 0.0);
+    assert(layout.missing_glyphs() == 0);
+    ctx.rgb(0.0, 0.0, 0.0);
+    layout.show(&mut ctx, 0.0, 0.0);
+    let mut painted = 0;
+    for y in 0..metrics.logical.height {
+        for x in 0..metrics.logical.width {
+            if core::unwrap_or(image.pixel(x, y), 0) != 0 { painted += 1; }
+        }
+    }
+    assert(painted > 20);
+    layout.width(48)?;
+    layout.align(pango::Alignment::Center());
+    assert(layout.metrics().lines > 1);
+    layout.ellipsize(true);
+    assert(layout.is_ellipsized());
+    layout.unconstrained();
+    assert(!layout.is_ellipsized() && layout.metrics().lines == 1);
+    layout.text("")?;
+    assert(layout.metrics().ink.width == 0);
+    ctx.status()
+}
+
+#[test] fn utf8_shaping_wrapping_and_ellipsis() { success(typography()); }
+
+fn rejected(result: core::Result<(), error::Error>) -> bool {
+    match result { core::Result::Ok => false, core::Result::Err(_) => true }
+}
+
+fn failures() -> core::Result<(), error::Error> {
+    let image = cairo::Image::new(16, 16)?;
+    let mut ctx = cairo::Context::new(&image)?;
+    let mut layout = pango::Layout::new(&ctx)?;
+    layout.text("valid")?;
+    let before = layout.metrics();
+    let bad = [0xffu8, 0x80u8];
+    assert(rejected(layout.text(&bad[0..2])));
+    assert(rejected(layout.text("a\0b")));
+    assert(layout.metrics().logical.width == before.logical.width);
+    assert(rejected(layout.width(0)));
+    assert(rejected(layout.width(2147483647)));
+    assert(rejected(image.write_png("a\0b")));
+    assert(rejected(image.write_png("")));
+    ctx.restore();
+    assert(rejected(ctx.status()));
+    core::Result::Ok(())
+}
+
+#[test] fn invalid_inputs_and_native_errors() {
+    let core::Result::Err(size) = cairo::Image::new(0, 10) else { assert(false); return; };
+    let core::Result::Err(large) = cairo::Image::new(2147483647, 1) else { assert(false); return; };
+    let core::Result::Err(font) = pango::Font::new("Sans", 0.0) else { assert(false); return; };
+    success(failures());
+}

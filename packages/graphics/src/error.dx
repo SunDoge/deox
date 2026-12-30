@@ -1,0 +1,22 @@
+import std::core;
+import std::ffi;
+
+pub enum Error {
+    Cairo(u32),
+    InvalidSize,
+    InvalidText,
+    InteriorNul,
+    Allocation,
+}
+impl Copy for Error {}
+
+// File names are platform bytes. Pango strings also need UTF-8 validation.
+pub fn c_string(bytes: &[u8]) -> core::Result<ffi::CString, Error> {
+    let core::Result::Ok(text) = ffi::CString::new(bytes) else {
+        for i in 0usize..bytes.len() {
+            if bytes[i] == 0 { return core::Result::Err(Error::InteriorNul()); }
+        }
+        return core::Result::Err(Error::Allocation());
+    };
+    core::Result::Ok(text)
+}

@@ -1,0 +1,98 @@
+// The Cairo context takes its own reference to the image surface.
+import app::error;
+import capi;
+import std::core;
+import std::ffi;
+
+fn check(status: capi::cairo_status_t) -> core::Result<(), error::Error> {
+    if status != capi::CAIRO_STATUS_SUCCESS() {
+        return core::Result::Err(error::Error::Cairo(u32(status)));
+    }
+    core::Result::Ok(())
+}
+
+pub struct Image { surface: *mut capi::cairo_surface_t }
+impl Drop for Image {
+    fn drop(self) { capi::cairo_surface_destroy(self.surface); }
+}
+
+impl Image {
+    pub fn new(width: i32, height: i32) -> core::Result<Image, error::Error> {
+        if width <= 0 || height <= 0 {
+            return core::Result::Err(error::Error::InvalidSize());
+        }
+        let image = Image(capi::cairo_image_surface_create(capi::CAIRO_FORMAT_ARGB32(), width, height));
+        image.status()?;
+        core::Result::Ok(image)
+    }
+
+    pub fn status(&self) -> core::Result<(), error::Error> {
+        check(capi::cairo_surface_status(self.surface))
+    }
+    pub fn width(&self) -> i32 { capi::cairo_image_surface_get_width(self.surface) }
+    pub fn height(&self) -> i32 { capi::cairo_image_surface_get_height(self.surface) }
+
+    // Premultiplied ARGB32 as a native-endian word. No borrowed pixel data escapes.
+    pub fn pixel(&self, x: i32, y: i32) -> core::Option<u32> {
+        if x < 0 || y < 0 || x >= self.width() || y >= self.height() {
+            return core::Option::None();
+        }
+        capi::cairo_surface_flush(self.surface);
+        let data = capi::cairo_image_surface_get_data(self.surface)?;
+        let stride = capi::cairo_image_surface_get_stride(self.surface);
+        let index = isize(y) * isize(stride / 4) + isize(x);
+        core::Option::Some(*ffi::offset(ffi::cast::<u32>(data), index))
+    }
+
+    pub fn write_png(&self, path: &[u8]) -> core::Result<(), error::Error> {
+        let file = error::c_string(path)?;
+        check(capi::cairo_surface_write_to_png(self.surface, file.as_ptr()))
+    }
+}
+
+pub struct Context { handle: *mut capi::cairo_t }
+impl Drop for Context {
+    fn drop(self) { capi::cairo_destroy(self.handle); }
+}
+
+impl Context {
+    pub fn new(image: &Image) -> core::Result<Context, error::Error> {
+        let ctx = Context(capi::cairo_create(image.surface));
+        ctx.status()?;
+        core::Result::Ok(ctx)
+    }
+
+    pub fn status(&self) -> core::Result<(), error::Error> {
+        check(capi::cairo_status(self.handle))
+    }
+    // Borrowed handle for PangoCairo. The context owns this reference.
+    pub fn as_ptr(&self) -> *mut capi::cairo_t { self.handle }
+    pub fn save(&mut self) { capi::cairo_save(self.handle); }
+    pub fn restore(&mut self) { capi::cairo_restore(self.handle); }
+    pub fn translate(&mut self, x: f64, y: f64) { capi::cairo_translate(self.handle, x, y); }
+    pub fn scale(&mut self, x: f64, y: f64) { capi::cairo_scale(self.handle, x, y); }
+    pub fn rotate(&mut self, radians: f64) { capi::cairo_rotate(self.handle, radians); }
+    pub fn rgb(&mut self, r: f64, g: f64, b: f64) {
+        capi::cairo_set_source_rgb(self.handle, r, g, b);
+    }
+    pub fn rgba(&mut self, r: f64, g: f64, b: f64, a: f64) {
+        capi::cairo_set_source_rgba(self.handle, r, g, b, a);
+    }
+    pub fn paint(&mut self) { capi::cairo_paint(self.handle); }
+    pub fn move_to(&mut self, x: f64, y: f64) { capi::cairo_move_to(self.handle, x, y); }
+    pub fn line_to(&mut self, x: f64, y: f64) { capi::cairo_line_to(self.handle, x, y); }
+    pub fn curve_to(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) {
+        capi::cairo_curve_to(self.handle, x1, y1, x2, y2, x3, y3);
+    }
+    pub fn arc(&mut self, x: f64, y: f64, r: f64, from: f64, to: f64) {
+        capi::cairo_arc(self.handle, x, y, r, from, to);
+    }
+    pub fn rectangle(&mut self, x: f64, y: f64, w: f64, h: f64) {
+        capi::cairo_rectangle(self.handle, x, y, w, h);
+    }
+    pub fn close_path(&mut self) { capi::cairo_close_path(self.handle); }
+    pub fn clip(&mut self) { capi::cairo_clip(self.handle); }
+    pub fn fill(&mut self) { capi::cairo_fill(self.handle); }
+    pub fn line_width(&mut self, width: f64) { capi::cairo_set_line_width(self.handle, width); }
+    pub fn stroke(&mut self) { capi::cairo_stroke(self.handle); }
+}
