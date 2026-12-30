@@ -208,12 +208,17 @@ fn guards_foreign_slots_fields_callback_environment_and_borrows() {
         import std::core
         import std::memory as mem
         #[repr(C)] struct View { data:*const i32 }
+        type Get = extern "C" fn()->*const i32
         extern "C" {
             fn mode()->i32;
             fn clear_ptr(out:&mut *const i32);
             fn clear_view(out:&mut View);
             fn visit(cb:impl Fn(i32)->i32)->i32;
             fn bad_ref()->&i32;
+            fn missing()->Get;
+            fn bad_result()->Get;
+            fn bad_arg(f:extern "C" fn(*const i32)->i32)->i32;
+            fn clear_callback(slot:&mut Get);
         }
         fn main()->i32 {
             let n=42
@@ -246,6 +251,14 @@ fn guards_foreign_slots_fields_callback_environment_and_borrows() {
                 }
                 return i32(ffi::addr(values.replace(0,ptr)))
             }
+            if choice==8 { let f=missing(); return 1 }
+            if choice==9 { let f=bad_result(); let value=f(); return 1 }
+            if choice==10 { return bad_arg([] |p| {1}) }
+            if choice==11 {
+                let mut f=bad_result()
+                clear_callback(&mut f)
+                return *f()
+            }
             *ptr
         }
     "#,
@@ -258,6 +271,12 @@ fn guards_foreign_slots_fields_callback_environment_and_borrows() {
         void clear_view(struct View *p) {p->data = 0;}
         int visit(void *env, int (*cb)(void *, int)) {return cb(0, 42);}
         int *bad_ref(void) {return (int *)1;}
+        typedef const int *(*Get)(void);
+        Get missing(void) {return 0;}
+        const int *broken(void) {return 0;}
+        Get bad_result(void) {return broken;}
+        int bad_arg(int (*f)(const int *)) {return f(0);}
+        void clear_callback(Get *slot) {*slot = 0;}
     "#);
     for opt in ["-O0", "-O2"] {
         case.run(
@@ -265,13 +284,13 @@ fn guards_foreign_slots_fields_callback_environment_and_borrows() {
             &["build", "main.dx", "--link", "host.o", opt, "-o", "app"],
             0,
         );
-        for mode in 0..=8 {
+        for mode in 0..=12 {
             let out = Command::new(case.0.join("app"))
                 .current_dir(&case.0)
                 .env("BAD_MODE", mode.to_string())
                 .output()
                 .unwrap();
-            if mode == 8 {
+            if mode == 12 {
                 assert_eq!(out.status.code(), Some(42));
             } else {
                 assert_trapped(out, &format!("{opt} mode {mode}"));
@@ -281,10 +300,70 @@ fn guards_foreign_slots_fields_callback_environment_and_borrows() {
 }
 
 #[test]
+fn native_c_function_pointers_cross_both_ways_and_option_is_one_word() {
+    let case = Case::new(
+        "callbacks",
+        include_str!("../../../tests/cffi/callbacks.dx"),
+    );
+    case.c(include_str!("../../../tests/cffi/callbacks.c"));
+    case.run(
+        DX,
+        &["check", "main.dx", "--all", "--borrow", "--strict"],
+        0,
+    );
+    case.native(42, "");
+    let bindings = case.run(DX, &["build", "main.dx", "--emit=rust"], 0);
+    fs::write(case.0.join("bindings.rs"), bindings.stdout).unwrap();
+    fs::write(
+        case.0.join("rust.rs"),
+        r#"
+        include!("bindings.rs");
+        unsafe extern "C" fn sub(x:i16,y:u8)->i32 {i32::from(x)-i32::from(y)}
+        unsafe extern "C" fn provider(_:i32)->Option<unsafe extern "C" fn(i16,u8)->i32> {
+            Some(sub)
+        }
+        const _:host = provider;
+        const _:Table = Table {fun:None};
+        const _:Table = Table {fun:Some(sub)};
+    "#,
+    )
+    .unwrap();
+    case.run(
+        "rustc",
+        &["--edition=2024", "--crate-type=lib", "rust.rs"],
+        0,
+    );
+}
+
+#[test]
 fn rejects_null_and_incompatible_pointers_at_compile_time() {
     for (src, expected) in [
         ("fn main()->i32{let p:*const i32=null;0}", "non-null"),
         ("fn main()->i32{let r:&i32=null;0}", "non-null"),
+        (
+            r#"fn main()->i32{let v=1;let f:extern "C" fn(i32)->i32=[v]|x|{x+v};0}"#,
+            "empty capture list",
+        ),
+        (
+            r#"fn main()->i32{let f:extern "C" fn(i32)->i32=[]|x:u8|{i32(x)};0}"#,
+            "incompatible closure",
+        ),
+        (
+            r#"fn main()->i32{let f:extern "C" fn(i32)->i32=[]|x|{x};f()}"#,
+            "pointer argument count",
+        ),
+        (
+            r#"fn main()->i32{let f:extern "C" fn()->i32=null;0}"#,
+            "non-null",
+        ),
+        (
+            r#"type F=extern "C" fn(&i32);fn main()->i32{0}"#,
+            "C function pointers require",
+        ),
+        (
+            r#"import std::core;extern fn abs(x:i32)->i32;fn main()->i32{let abs:core::Option<extern "C" fn(i32)->i32>=core::Option::None();abs(0)}"#,
+            "unwrap the optional",
+        ),
         (
             "import std::core;fn main()->i32{let p:*const i32=core::Option::<*const i32>::None();0}",
             "E0109",

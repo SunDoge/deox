@@ -1246,6 +1246,9 @@ impl<'a> Checker<'a> {
             }
             Kind::Lit(v) => (Kind::Lit(v), v.ty()),
             Kind::Builtin(Builtin::Closure(id), mut args) => {
+                if let Some(Ty::CFunction(index)) = hint {
+                    return self.c_callback(index, id, args.pop().unwrap(), e.span);
+                }
                 return self.make_closure(id, args.pop().unwrap(), e.span, None);
             }
             Kind::Builtin(Builtin::Decimal(d, f), _) => {
@@ -1369,7 +1372,10 @@ impl<'a> Checker<'a> {
                         span: e.span,
                     });
                 }
-                let l = self.lookup(&n)?.0;
+                let l = match self.lookup(&n) {
+                    Ok((l, _)) => l,
+                    Err(e) => return self.c_address(&n, e),
+                };
                 if self.hook && l.0 == 1 && !projection {
                     return Err(e.span.error("E0204 cannot move destructor receiver"));
                 }
@@ -1421,13 +1427,18 @@ impl<'a> Checker<'a> {
                 self.in_lambda = nested;
                 (Kind::Inline(body), t)
             }
-            Kind::Call(n, mut args, explicit) if n.0 == "$invoke" || self.callable_name(&n) => {
+            Kind::Call(mut n, mut args, explicit)
+                if n.0 == "$invoke" || self.local_callee(&n).is_some() =>
+            {
                 if !explicit.is_empty() {
                     return Err(n.1.error("E0803 unexpected closure type arguments"));
                 }
                 let recv = if n.0 == "$invoke" {
                     args.remove(0)
                 } else {
+                    if let Some(i) = n.0.rfind('$') {
+                        n.0.drain(..=i);
+                    }
                     Expr {
                         span: n.1,
                         kind: Kind::Read(n),
@@ -1439,7 +1450,7 @@ impl<'a> Checker<'a> {
             Kind::Call(mut n, args, explicit) if n.0.starts_with("$trailing.") => {
                 n.0.drain(.."$trailing.".len());
                 self.resolve_associated(&mut n)?;
-                if self.callable_name(&n)
+                if self.local_callee(&n).is_some()
                     || !n.0.starts_with('.') && !self.defs.get(&n.0).is_some_and(|s| s.trailing)
                 {
                     return Err(n.1.error("E0801 trailing closure requires #[trailing]"));
@@ -2028,7 +2039,9 @@ impl Checker<'_> {
                     expected = self.known(t, &vars)
                 }
             }
-            let v = if let Kind::Builtin(Builtin::Closure(id), mut args) = arg.kind {
+            let v = if matches!(expected, Some(Ty::CFunction(_))) {
+                self.expected(arg, false, expected)?
+            } else if let Kind::Builtin(Builtin::Closure(id), mut args) = arg.kind {
                 let hint = if let (Some(s), Some(Ty::Param(k))) = (sig, pattern) {
                     self.types
                         .callable_params

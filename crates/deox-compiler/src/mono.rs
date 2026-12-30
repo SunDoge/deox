@@ -237,6 +237,13 @@ impl Collector<'_> {
                 self.layout_depth -= 1;
                 Ty::Struct(id)
             }
+            Ty::CFunction(i) => {
+                let (mut sig, span) = self.types.c_functions.borrow()[i].clone();
+                for t in sig.params.iter_mut().chain([&mut sig.ret]) {
+                    *t = self.concrete(*t, &[]);
+                }
+                Ty::CFunction(self.types.intern_c_function(sig, span))
+            }
             Ty::Ptr(i, m) | Ty::Ref(i, m) | Ty::Slice(i, m) => {
                 let elem = self.concrete(self.types.elem(i), &[]);
                 let j = self.types.intern(elem);
@@ -367,6 +374,19 @@ impl Collector<'_> {
                 let id = self.types.literals.len();
                 self.types.literals.push(bytes);
                 e.kind = Kind::Builtin(Builtin::Text(id), vec![]);
+            }
+            Kind::Builtin(Builtin::CAddress(index, target), _) => {
+                let Ty::CFunction(id) = e.info else {
+                    unreachable!()
+                };
+                *index = id;
+                let f = &self.templates[*target];
+                let closure = f.sig.name.starts_with("closure.");
+                let args = if f.generic { inst.args.clone() } else { vec![] };
+                *target = self.request(Def(*target), args, inst.depth + 1)?.0;
+                if closure {
+                    self.types.c_trampolines.insert(*target);
+                }
             }
             Kind::Builtin(op, args) => {
                 if let Builtin::Heap(_, t) | Builtin::Pointer(crate::ffi::Pointer::Cast(t)) = op {

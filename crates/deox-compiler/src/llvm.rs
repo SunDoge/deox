@@ -45,7 +45,7 @@ impl Ty {
             Ty::F64 => "double".into(),
             Ty::U8 | Ty::I8 => "i8".into(),
             Ty::U16 | Ty::I16 => "i16".into(),
-            Ty::Ptr(..) | Ty::Ref(..) => "ptr".into(),
+            Ty::Ptr(..) | Ty::CFunction(_) | Ty::Ref(..) => "ptr".into(),
             Ty::Slice(..) => format!("{{ptr, {}}}", types.layout().word),
             Ty::Array(i, n) => format!("[{} x {}]", n.get(), types.elem(i).ir(types)),
             Ty::Bool => "i1".into(),
@@ -126,7 +126,7 @@ impl Writer<'_> {
                 let p = self.slot(i);
                 self.line(format!("{v} = load {ty}, ptr {p}"));
                 // Foreign code may have changed a pointer slot through an out argument.
-                if matches!(m.locals[i], Ty::Ptr(..)) {
+                if m.locals[i].nonnull_pointer() {
                     self.nonnull(&v);
                 }
                 if self.types.lifetime && matches!(op, Operand::Move(..)) {
@@ -237,6 +237,7 @@ impl Writer<'_> {
                 return format!("{{ptr @text.{i}, {word} {}}}", self.types.literals[i].len());
             }
             CText(i) => return format!("@text.{i}"),
+            CInvoke => return self.c_invoke(m, args, dst),
             Pointer(operation) => return self.pointer(m, operation, args, dst),
             Heap(kind, t) => return self.heap(m, kind, t, args, dst),
             _ => {}
@@ -565,6 +566,14 @@ impl Writer<'_> {
                         self.repeat(m, *i, args[0], n);
                         continue;
                     }
+                    Rvalue::Builtin(Builtin::CAddress(_, target), ..) => {
+                        let symbol = &module[target].sig.name;
+                        if self.types.c_trampolines.contains(&target) {
+                            format!("@c.{symbol}")
+                        } else {
+                            format!("@{}", self.types.symbol(symbol))
+                        }
+                    }
                     Rvalue::Builtin(op, ref args, _) => self.builtin(m, op, args, m.locals[*i]),
                     Rvalue::Address(op, ref path, _, _) => {
                         let base = op.local().unwrap().0;
@@ -661,7 +670,7 @@ impl Writer<'_> {
                         v
                     }
                 };
-                if matches!(m.locals[*i], Ty::Ptr(..))
+                if m.locals[*i].nonnull_pointer()
                     && matches!(
                         r,
                         Rvalue::Field(..)
@@ -890,6 +899,10 @@ pub fn emit(
     for (i, m) in module.iter().enumerate() {
         if live.is_some_and(|used| !used.functions[i]) {
             continue;
+        }
+        if types.c_trampolines.contains(&i) {
+            w.id = 0;
+            w.trampoline(&format!("c.{}", m.sig.name), &m.sig, false);
         }
         if let Some(import) = types.callback_imports.get(&m.sig.name) {
             w.callback_import(module, &m.sig, import);

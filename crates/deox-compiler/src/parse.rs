@@ -678,6 +678,26 @@ impl<'a> Parser<'a> {
         if d > 64 {
             return Err(self.cur().span.error("E0002 type too deep"));
         }
+        if self.at("extern") {
+            let span = self.cur().span;
+            self.pos += 1;
+            self.need("\"C\"")?;
+            self.need("fn")?;
+            let params = self.list(|p| p.nested_ty(d + 1))?;
+            let ret = if self.eat("->") {
+                self.nested_ty(d + 1)?
+            } else {
+                Ty::Unit
+            };
+            return Ok(Ty::CFunction(self.types.intern_c_function(
+                Callable {
+                    mutable: false,
+                    params,
+                    ret,
+                },
+                span,
+            )));
+        }
         if self.eat("*") {
             let mutable = self.eat("mut");
             if !mutable {

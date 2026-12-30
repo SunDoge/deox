@@ -7,6 +7,29 @@ use std::fmt::Write;
 fn scalar(t: Ty) -> bool {
     t.numeric() || t == Ty::Bool
 }
+impl Types {
+    pub fn intern_c_function(&self, sig: Callable, span: Span) -> usize {
+        let mut table = self.c_functions.borrow_mut();
+        if let Some(i) = table.iter().position(|(s, _)| *s == sig) {
+            return i;
+        }
+        let i = table.len();
+        table.push((sig, span));
+        i
+    }
+    pub fn c_signature(&self, index: usize) -> Callable {
+        self.c_functions.borrow()[index].0.clone()
+    }
+    pub fn valid_c_signature(&self, sig: &Callable) -> bool {
+        let pass = |t: Ty| {
+            scalar(t)
+                || (t.nonnull_pointer() || self.optional_pointer(t).is_some()) && layout(self, t)
+        };
+        !self.target.is_some_and(|t| t.wasm())
+            && sig.params.iter().copied().all(pass)
+            && (sig.ret == Ty::Unit || pass(sig.ret))
+    }
+}
 fn layout(types: &Types, t: Ty) -> bool {
     if let Some(ptr) = types.optional_pointer(t) {
         return layout(types, ptr);
@@ -15,12 +38,18 @@ fn layout(types: &Types, t: Ty) -> bool {
         Ty::Ptr(i, _) => {
             matches!(types.elem(i), Ty::Unit | Ty::Opaque(_)) || layout(types, types.elem(i))
         }
+        Ty::CFunction(_) => !types.target.is_some_and(|t| t.wasm()),
         Ty::Struct(i) => types.c_records.contains(&i),
         Ty::Array(i, Length::Fixed(n)) => n > 0 && layout(types, types.elem(i)),
         _ => scalar(t),
     }
 }
 pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
+    for (sig, span) in types.c_functions.borrow().iter() {
+        if !types.valid_c_signature(sig) {
+            return Err(span.error("E0504 C function pointers require a native target and concrete scalar or pointer types"));
+        }
+    }
     for &i in &types.c_records {
         let r = &types.records[i];
         if r.arity != 0
@@ -79,7 +108,7 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
         }
         let allowed = |t| match t {
             Ty::Ref(i, _) => layout(types, types.elem(i)),
-            Ty::Ptr(..) | Ty::App(..) => layout(types, t),
+            Ty::Ptr(..) | Ty::CFunction(_) | Ty::App(..) => layout(types, t),
             _ => scalar(t),
         };
         let unsupported =
@@ -92,18 +121,10 @@ pub fn validate(types: &Types, functions: &[Function]) -> Result<()> {
                 Ty::Param(i) => {
                     let spec = types.callable_params.get(&f.generics[i].name.1.start);
                     if !types.imports.contains(name)
-                        || types.target.is_some_and(|t| t.wasm())
-                        || !spec.is_some_and(|cb| {
-                            let pass = |t| {
-                                scalar(t)
-                                    || matches!(t, Ty::Ptr(..) | Ty::App(..)) && layout(types, t)
-                            };
-                            cb.params.iter().all(|t| pass(*t))
-                                && (cb.ret == Ty::Unit || pass(cb.ret))
-                        })
+                        || !spec.is_some_and(|cb| types.valid_c_signature(cb))
                     {
                         return Err(param.1.error(
-                            "E0504 callbacks require a native import and impl Fn or FnMut with scalar arguments and scalar or unit result",
+                            "E0504 callbacks require a native import and impl Fn or FnMut with scalar or pointer arguments and scalar, pointer or unit result",
                         ));
                     }
                 }
@@ -189,6 +210,9 @@ fn ident(name: &str) -> String {
 }
 fn rust(types: &Types, t: Ty) -> String {
     if let Some(ptr) = types.optional_pointer(t) {
+        if matches!(ptr, Ty::CFunction(_)) {
+            return format!("Option<{}>", rust(types, ptr));
+        }
         return rust(types, ptr);
     }
     match t {
@@ -206,6 +230,19 @@ fn rust(types: &Types, t: Ty) -> String {
         Ty::I32 => "i32".into(),
         Ty::Bool => "bool".into(),
         Ty::Unit => "()".into(),
+        Ty::CFunction(i) => {
+            let sig = types.c_signature(i);
+            let params = sig
+                .params
+                .into_iter()
+                .map(|t| rust(types, t))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "unsafe extern \"C\" fn({params}) -> {}",
+                rust(types, sig.ret)
+            )
+        }
         Ty::Ptr(i, m) | Ty::Ref(i, m) | Ty::Slice(i, m) => format!(
             "*{} {}",
             if m { "mut" } else { "const" },

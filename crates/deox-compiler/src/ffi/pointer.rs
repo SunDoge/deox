@@ -70,10 +70,10 @@ impl Types {
             Ty::Struct(id) => self.nullable.get(&id).copied(),
             Ty::App(id, _) if self.records[id].name.0 == "std$core$Option" => {
                 let (_, args) = self.try_parts(t, self.records[id].name.1).ok()?;
-                let [p @ Ty::Ptr(..)] = args.as_slice() else {
+                let [p] = args.as_slice() else {
                     return None;
                 };
-                Some(*p)
+                p.nonnull_pointer().then_some(*p)
             }
             _ => None,
         }

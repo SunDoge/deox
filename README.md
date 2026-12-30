@@ -81,7 +81,7 @@ PLICO_DIR=/path/to/plico pixi run plico-bridge-check
 
 [C 接口](spec/cffi.md) 支持 `extern "C" { ... }`、不透明句柄和 `c"…"` 字符串。指针和引用都非空，C 的可空地址用 `core::Option<*mut T>` 或 `core::Option<*const T>` 表示，布局仍是一个指针。可用 `-L` 和 `-l` 查找系统库。[文件示例](examples/cffi/file.dx) 用 Deox 的 `?` 和 `Drop` 管理 libc 文件句柄。
 
-使用 `deox-bindgen --header` 从头文件生成普通 Deox 包，按需选取函数、结构体和整型常量。运行 `pixi run cffi-check` 验证[系统时钟](examples/cffi/clock.dx)、[SQLite 内存查询](examples/cffi/sqlite.dx)和 [Zstd 压缩解压](examples/cffi/zstd.dx)。
+使用 `deox-bindgen --header` 从头文件生成普通 Deox 包，按需选取函数、结构体和整型常量。运行 `pixi run cffi-check` 验证[系统时钟](examples/cffi/clock.dx)、[排序和查找回调](examples/cffi/sort.dx)、[SQLite 内存查询](examples/cffi/sqlite.dx)和 [Zstd 压缩解压](examples/cffi/zstd.dx)。
 
 CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出格式和链接选项。
 

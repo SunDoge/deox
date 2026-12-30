@@ -1,6 +1,6 @@
 use crate::{
     mir::*,
-    syntax::{Ty, Types},
+    syntax::{Builtin, Ty, Types},
     typed::Local,
 };
 
@@ -22,6 +22,9 @@ pub fn verify_types(module: &[Mir], types: &Types) -> Result<(), String> {
                 }
                 Ty::Const(_) | Ty::Param(_) | Ty::App(..) | Ty::Opaque(_) => {
                     return Err(err(0, "unresolved type"));
+                }
+                Ty::CFunction(i) if i >= types.c_functions.borrow().len() => {
+                    return Err(err(0, "invalid C function pointer signature"));
                 }
                 Ty::Ptr(i, _) | Ty::Ref(i, _) | Ty::Array(i, _) | Ty::Slice(i, _)
                     if i >= types.elements.borrow().len() =>
@@ -111,6 +114,17 @@ impl Mir {
         for Assign(dst, r) in &bb.assigns {
             let ty = match *r {
                 Rvalue::Builtin(op, ref args, _) => {
+                    if let Builtin::CAddress(i, target) = op {
+                        let sig = &module.get(target).ok_or("invalid C function target")?.sig;
+                        let registered = types.c_functions.borrow();
+                        let (expected, _) = registered.get(i).ok_or("invalid C signature")?;
+                        let skip = usize::from(types.c_trampolines.contains(&target));
+                        if sig.ret != expected.ret
+                            || sig.params.get(skip..) != Some(&expected.params)
+                        {
+                            return Err("mismatched C function pointer signature");
+                        }
+                    }
                     let ts = args
                         .iter()
                         .map(|a| read(*a, live))

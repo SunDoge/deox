@@ -4,7 +4,7 @@ mod clang;
 mod types;
 
 use super::Package;
-use clang::{Clang, Probes, Selection, children, kind, spelling_of};
+use clang::{Clang, Probes, Selection, prototype, spelling_of};
 use deox_compiler::{
     Sources, Timer,
     target::{HOST, Target},
@@ -229,18 +229,7 @@ impl Bindings {
         for f in &selected.functions {
             let name = &f.name;
             let proto = probes.ty(&format!("fn_{name}"))?;
-            if kind(proto) != "FunctionProtoType"
-                || proto["cc"] != "cdecl"
-                || proto["variadic"] == true
-            {
-                return Err(format!(
-                    "{name}: expected a fixed-arity C prototype, got {}",
-                    spelling_of(proto)
-                ));
-            }
-            let Some((ret, params)) = children(proto).split_first() else {
-                return Err(format!("missing signature for {name}"));
-            };
+            let (ret, params) = prototype(proto).map_err(|e| format!("{name}: {e}"))?;
             if params.len() != f.params.len() {
                 return Err(format!("inconsistent C parameter count for {name}"));
             }

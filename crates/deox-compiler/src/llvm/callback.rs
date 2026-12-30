@@ -5,12 +5,19 @@ use super::*;
 use crate::{syntax::CallbackImport, typed::Sig};
 
 impl Writer<'_> {
-    fn trampoline(&mut self, name: &str, target: &Sig) {
+    pub(super) fn trampoline(&mut self, name: &str, target: &Sig, environment: bool) {
         let types = self.types;
-        let mut params = String::from("ptr %env");
-        let mut args = params.clone();
+        let mut params = if environment {
+            String::from("ptr %env")
+        } else {
+            String::new()
+        };
+        let mut args = String::from("ptr %env");
         for (i, t) in target.params.iter().enumerate().skip(1) {
-            write!(params, ", {} %a{i}", t.c_param(types)).unwrap();
+            if !params.is_empty() {
+                params.push_str(", ");
+            }
+            write!(params, "{} %a{i}", t.c_param(types)).unwrap();
             write!(args, ", {} %a{i}", t.ir(types)).unwrap();
         }
         let ret = target.ret.ir(types);
@@ -20,8 +27,13 @@ impl Writer<'_> {
             target.ret.c_return(types)
         )
         .unwrap();
-        // Even a closure with no captures is passed a real environment slot.
-        self.nonnull("%env");
+        if environment {
+            self.nonnull("%env");
+        } else {
+            // Plain C callbacks have no environment parameter, and the
+            // closure cannot capture anything. Still supply a real receiver.
+            self.line("%env = alloca i8".into());
+        }
         for (i, t) in target.params.iter().enumerate().skip(1) {
             self.foreign_in(*t, &format!("%a{i}"));
         }
@@ -39,7 +51,7 @@ impl Writer<'_> {
         let name = &sig.name;
         let word = types.layout().word;
         for (&i, &target) in &import.functions {
-            self.trampoline(&format!("callback.{name}.{i}"), &module[target].sig);
+            self.trampoline(&format!("callback.{name}.{i}"), &module[target].sig, true);
         }
         let params = sig
             .params
@@ -98,5 +110,26 @@ impl Writer<'_> {
         }
         self.line(format!("ret {ret} {value}"));
         self.out.push_str("}\n");
+    }
+
+    pub(super) fn c_invoke(&mut self, m: &Mir, args: &[Operand], ret: Ty) -> String {
+        let callee = self.operand(m, args[0]).1;
+        let args = args[1..]
+            .iter()
+            .map(|&arg| {
+                let value = self.operand(m, arg).1;
+                format!("{} {value}", arg.ty(m).c_param(self.types))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let call = format!("call {} {callee}({args})", ret.c_return(self.types));
+        if ret == Ty::Unit {
+            self.line(call);
+            "0".into()
+        } else {
+            let value = self.instruction(call);
+            self.foreign_in(ret, &value);
+            value
+        }
     }
 }

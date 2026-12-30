@@ -35,13 +35,25 @@ impl<'a> Layer<'a> {
                     }
                 }
                 "AttributedType" => {
+                    // JSON omits the attribute kind. Isolate the spelling
+                    // inserted by this node, including for (* _Nullable)(...)
+                    // where the return and parameters carry their own tags.
                     let spelling = spelling_of(node);
-                    if spelling.ends_with("_Nonnull") {
-                        nullable = Some(false);
-                    } else if spelling.ends_with("_Nullable") {
-                        nullable = Some(true);
-                    } else if !spelling.ends_with("_Null_unspecified") {
-                        return Err(format!("unsupported C type attribute on {spelling}"));
+                    let inner = spelling_of(child(node)?);
+                    let prefix = spelling
+                        .bytes()
+                        .zip(inner.bytes())
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    let attr = spelling
+                        .get(prefix..)
+                        .and_then(|s| s.strip_suffix(inner.get(prefix..)?))
+                        .map(str::trim);
+                    match attr {
+                        Some("_Nonnull") => nullable = Some(false),
+                        Some("_Nullable") => nullable = Some(true),
+                        Some("_Null_unspecified") => (),
+                        _ => return Err(format!("unsupported C type attribute on {spelling}")),
                     }
                 }
                 "TypedefType" | "PredefinedSugarType" => {
@@ -145,6 +157,22 @@ impl Types {
         self.convert(Layer::read(node)?, position)
     }
 
+    fn callback(&mut self, proto: &Value) -> Result<String> {
+        let (result, params) = prototype(proto)?;
+        let params = params
+            .iter()
+            .map(|arg| self.render(arg, Position::Input { nullable: false }))
+            .collect::<Result<Vec<_>>>()?
+            .join(", ");
+        let ret = self.render(result, Position::Output { nonnull: false })?;
+        let mut ty = format!("extern \"C\" fn({params})");
+        if ret != "()" {
+            ty.push_str(" -> ");
+            ty.push_str(&ret);
+        }
+        Ok(ty)
+    }
+
     fn convert(&mut self, layer: Layer<'_>, position: Position) -> Result<String> {
         let node = layer.node;
         let text = spelling_of(node);
@@ -166,9 +194,16 @@ impl Types {
             }
             "PointerType" => {
                 let target = Layer::read(child(node)?)?;
-                let qualifier = if target.constant { "const" } else { "mut" };
-                let ty = self.convert(target, Position::Pointee)?;
-                let ptr = format!("*{qualifier} {ty}");
+                let ptr = if matches!(
+                    kind(target.node),
+                    "FunctionProtoType" | "FunctionNoProtoType"
+                ) {
+                    self.callback(target.node)?
+                } else {
+                    let qualifier = if target.constant { "const" } else { "mut" };
+                    let ty = self.convert(target, Position::Pointee)?;
+                    format!("*{qualifier} {ty}")
+                };
                 let nullable = match (position, layer.nullable) {
                     (Position::Input { nullable: true }, Some(false))
                     | (Position::Output { nonnull: true }, Some(true)) => {
@@ -215,9 +250,6 @@ impl Types {
                     .ok_or_else(|| format!("invalid array size for {text}"))?;
                 let inner = self.render(child(node)?, Position::Field)?;
                 Ok(format!("[{inner};{size}]"))
-            }
-            "FunctionProtoType" | "FunctionNoProtoType" => {
-                Err(format!("function pointer {text} requires a C wrapper"))
             }
             _ => Err(format!("unsupported {} {text}", kind(node))),
         }

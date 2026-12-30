@@ -51,6 +51,14 @@ fn preserves_nullability_at_each_pointer_level_and_abi_names() {
         void * _Nonnull pinned(int);
         char *name(void) __attribute__((returns_nonnull));
         void many(void *a, void *b) __attribute__((nonnull(1)));
+        typedef int (*Action)(int);
+        typedef struct Registry {
+            void (*_Nullable hook)(const char *_Nullable);
+            Action _Nonnull run;
+        } Registry;
+        int apply(Action _Nullable fn, int n);
+        int (*_Nullable pick(void))(int);
+        void set(void (*_Nonnull cb)(int));
         int type(const int buf[4], long type, unsigned short let);
         extern int other(int) __asm__("abi_v1");
         const char *version(void);
@@ -65,6 +73,10 @@ fn preserves_nullability_at_each_pointer_level_and_abi_names() {
             "query,get,take,pinned,give,many,read_ptrs",
             "--function",
             "type,name,version,lookup,other",
+            "--record",
+            "Registry",
+            "--function",
+            "apply,pick,set",
             "--nonnull-return",
             "version",
             "--nullable-arg",
@@ -82,6 +94,11 @@ fn preserves_nullability_at_each_pointer_level_and_abi_names() {
         "fn read_ptrs(data: *const core::Option<*const u8>);",
         "fn pinned(arg1: i32) -> *mut ();",
         "fn many(a: *mut (), b: core::Option<*mut ()>);",
+        "pub hook: core::Option<extern \"C\" fn(core::Option<*const u8>)>,",
+        "pub run: extern \"C\" fn(i32) -> i32,",
+        "fn apply(fn_: core::Option<extern \"C\" fn(i32) -> i32>, n: i32) -> i32;",
+        "fn pick() -> core::Option<extern \"C\" fn(i32) -> i32>;",
+        "fn set(cb: extern \"C\" fn(i32));",
         "fn name() -> *mut u8;",
         "fn version() -> *const u8;",
         "fn lookup(arg1: *const u8) -> core::Option<*const u8>;",
@@ -174,7 +191,7 @@ fn refuses_unknown_abis_and_contradictory_annotations_before_writing() {
         struct Outer { Inner field; };
         void by_value(Inner);
         long double wide(void);
-        void cb(void (*f)(char));
+        void cb(void (*f)(char, ...));
         int format(const char *, ...);
         static inline int twice(int i){return i*2;}
         char *_Nullable nullable(char *_Nonnull name);
@@ -195,7 +212,7 @@ fn refuses_unknown_abis_and_contradictory_annotations_before_writing() {
         ("--function by_value", "by value"),
         ("--function wide", "unsupported C scalar"),
         ("--function bad_width", "layout check failed"),
-        ("--function cb", "function pointer"),
+        ("--function cb", "fixed-arity"),
         ("--function format", "fixed-arity"),
         ("--function twice", "static or inline"),
         ("--function count --nonnull-return count", "non-pointer"),

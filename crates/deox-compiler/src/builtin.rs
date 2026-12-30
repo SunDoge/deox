@@ -47,6 +47,16 @@ impl Builtin {
         match (self, args) {
             (Text(i), []) if i < types.literals.len() => Ok(Ty::Slice(types.intern(Ty::U8), false)),
             (CText(i), []) if i < types.literals.len() => Ok(Ty::Ptr(types.intern(Ty::U8), false)),
+            (CAddress(index, _), []) if index < types.c_functions.borrow().len() => {
+                Ok(Ty::CFunction(index))
+            }
+            (CInvoke, [Ty::CFunction(index), rest @ ..]) => {
+                let sig = types.c_signature(*index);
+                if sig.params != rest {
+                    return Err("invalid C function pointer arguments");
+                }
+                Ok(sig.ret)
+            }
             (Pointer(op), args) => op.result(args, types),
             (Heap(op, t), args) => types.heap_result(op, t, args),
             (Len, [ty])

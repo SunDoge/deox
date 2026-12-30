@@ -48,6 +48,8 @@ pub enum Ty {
     U64,
     // A non-null C address. Unlike a reference it never carries a loan token.
     Ptr(usize, bool),
+    // A non-null, fixed-prototype C function pointer, with no environment.
+    CFunction(usize),
     Ref(usize, bool),
     Slice(usize, bool),
     Array(usize, Length),
@@ -220,7 +222,7 @@ pub enum Capture {
     Borrow(bool),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Callable {
     pub mutable: bool,
     pub params: Vec<Ty>,
@@ -265,6 +267,8 @@ pub struct Types {
     pub link_names: std::collections::HashMap<String, String>,
     pub numeric_aliases: std::collections::HashMap<String, Ty>,
     pub opaque: Vec<Name>,
+    pub c_functions: std::cell::RefCell<Vec<(Callable, Span)>>,
+    pub c_trampolines: std::collections::BTreeSet<usize>,
     pub callback_imports: std::collections::HashMap<String, CallbackImport>,
     pub system_imports: std::collections::HashSet<String>,
     pub exports: std::collections::HashSet<String>,
@@ -449,6 +453,9 @@ pub enum Builtin {
     Complement,
     Text(usize),
     CText(usize),
+    // Index into the C signature table and the referenced function.
+    CAddress(usize, usize),
+    CInvoke,
     Pointer(crate::ffi::Pointer),
     Format(crate::format::Sink),
     Show(crate::format::Style),
@@ -510,6 +517,10 @@ pub enum Heap {
 }
 
 impl Ty {
+    pub fn nonnull_pointer(self) -> bool {
+        matches!(self, Ty::Ptr(..) | Ty::CFunction(_))
+    }
+
     pub fn check_kind(&mut self, expected: Option<Ty>, env: &Generics, span: Span) -> Result<()> {
         if let (Some(to), Ty::Const(Value::Int(n))) = (expected, *self)
             && to.numeric()

@@ -55,18 +55,33 @@ impl Callable {
 }
 
 impl Checker<'_> {
-    pub(super) fn callable_name(&self, n: &Name) -> bool {
-        if self.types.closures.is_empty() && self.types.callable_params.is_empty() {
-            return false;
+    pub(super) fn local_callee<'n>(&self, n: &'n Name) -> Option<&'n str> {
+        if (self.types.closures.is_empty()
+            && self.types.callable_params.is_empty()
+            && self.types.c_functions.borrow().is_empty())
+            || self.types.visibility.qualified.contains(&n.1.start)
+            || n.0.starts_with(['.', '$'])
+        {
+            return None;
         }
-        if let Some((v, _)) = self.capture(n) {
-            return self.callable(v.info).is_some();
-        }
-        self.scopes
+        // Resolution qualified a same-file function before local scopes
+        // existed. A local callable still takes precedence over that name.
+        let key = n.0.rsplit('$').next()?;
+        let ty = self
+            .scopes
             .iter()
             .rev()
-            .find_map(|s| s.get(&n.0))
-            .is_some_and(|(l, _)| self.callable(self.locals[l.0]).is_some())
+            .find_map(|s| s.get(key))
+            .map(|(l, _)| self.locals[l.0])
+            .or_else(|| self.captures.get(key).map(|(v, _)| v.info))?;
+        let value = match ty {
+            Ty::Ref(i, _) => self.types.elem(i),
+            _ => ty,
+        };
+        (matches!(value, Ty::CFunction(_))
+            || matches!(self.types.optional_pointer(value), Some(Ty::CFunction(_)))
+            || self.callable(ty).is_some())
+        .then_some(key)
     }
     pub(super) fn callable(&self, t: Ty) -> Option<Callable> {
         match t {
@@ -144,6 +159,62 @@ impl Checker<'_> {
         Ok(value)
     }
 
+    pub(super) fn c_address(&self, n: &Name, e: Error) -> Result<ExprT> {
+        let key = self
+            .types
+            .visibility
+            .function_values
+            .get(&n.1.start)
+            .unwrap_or(&n.0);
+        if !self.types.imports.contains(key) && !self.types.exports.contains(key) {
+            return Err(e);
+        }
+        let f = self.defs.get(key).ok_or(e)?;
+        crate::imports::visible(&self.types.visibility, f.span, n.1)?;
+        if f.span.file != n.1.file && !self.types.visibility.qualified.contains(&n.1.start) {
+            return Err(n.1.error("E0507 qualify function with its module"));
+        }
+        let sig = Callable {
+            mutable: false,
+            params: f.params.clone(),
+            ret: f.ret,
+        };
+        if !f.generics.is_empty() || !self.types.valid_c_signature(&sig) {
+            return Err(n
+                .1
+                .error("E0504 expected a native C function with scalar or pointer types"));
+        }
+        let index = self.types.intern_c_function(sig, n.1);
+        Ok(Expr {
+            kind: Kind::Builtin(Builtin::CAddress(index, f.id.0), vec![]),
+            info: Ty::CFunction(index),
+            span: n.1,
+        })
+    }
+
+    pub(super) fn c_callback(
+        &mut self,
+        index: usize,
+        id: usize,
+        body: Ast,
+        span: Span,
+    ) -> Result<ExprT> {
+        let closure = self.types.closure(id).unwrap();
+        if !closure.captures.is_empty() {
+            return Err(span.error("E0803 C function pointers require an empty capture list []"));
+        }
+        let sig = self.types.c_signature(index);
+        let value = self.make_closure(id, body, span, Some(sig.clone()))?;
+        self.check_callable(value.info, &sig, span)?;
+        // There is no environment to construct. The generated C entry will
+        // supply the empty receiver when invoking this closure's body.
+        let target = closure.target.get().unwrap().0;
+        Ok(Expr {
+            kind: Kind::Builtin(Builtin::CAddress(index, target), vec![]),
+            info: Ty::CFunction(index),
+            span,
+        })
+    }
     pub(super) fn make_closure(
         &mut self,
         id: usize,
@@ -296,6 +367,38 @@ impl Checker<'_> {
         } else {
             recv.info
         };
+        if matches!(self.types.optional_pointer(ty), Some(Ty::CFunction(_))) {
+            return Err(span.error("E0504 unwrap the optional C function pointer with match, let ... else or ? before calling it"));
+        }
+        if let Ty::CFunction(index) = ty {
+            let spec = self.types.c_signature(index);
+            if args.len() != spec.params.len() {
+                return Err(span.error("E0504 C function pointer argument count"));
+            }
+            if recv.info != ty {
+                recv = Expr {
+                    span,
+                    info: ty,
+                    kind: Kind::Builtin(Builtin::Load, vec![recv]),
+                };
+            }
+            let mut values = vec![recv];
+            for (arg, param) in args.into_iter().zip(spec.params) {
+                let value = self.expected(arg, false, Some(param))?;
+                expect(
+                    value.info,
+                    param,
+                    value.span,
+                    "E0103 C function pointer argument",
+                )?;
+                values.push(value);
+            }
+            return Ok(Expr {
+                kind: Kind::Builtin(Builtin::CInvoke, values),
+                info: spec.ret,
+                span,
+            });
+        }
         let spec = self
             .callable(ty)
             .ok_or_else(|| span.error("E0803 expected callable value"))?;

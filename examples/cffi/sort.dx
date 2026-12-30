@@ -1,0 +1,31 @@
+// The generated stdlib.h declarations use one function pointer per callback.
+import libc
+import std::core
+import std::ffi
+import std::io
+
+type Compare = extern "C" fn(*const (), *const ()) -> i32
+
+fn find(data:&[i32], key:i32, cmp:Compare) -> core::Option<i32> {
+    let ptr = ffi::cast::<()>(ffi::as_ptr(&key))
+    let base = ffi::cast::<()>(ffi::as_ptr(data))
+    let hit = libc::bsearch(ptr, base, data.len(), usize(size_of::<i32>()), cmp)?
+    core::Option::Some(*ffi::cast::<i32>(hit))
+}
+
+fn main() -> i32 {
+    let cmp:Compare = [] |a, b| {
+        let x = *ffi::cast::<i32>(a)
+        let y = *ffi::cast::<i32>(b)
+        if x<y { -1 } else { if x>y { 1 } else { 0 } }
+    }
+    let mut values = [42, -5, 77, 8]
+    let base = ffi::cast::<()>(ffi::as_mut_ptr(&mut values[0..4]))
+    libc::qsort(base, values.len(), usize(size_of::<i32>()), cmp)
+    assert(values[0]==-5 && values[1]==8 && values[2]==42 && values[3]==77)
+    let sorted = &values[0..4]
+    if let core::Option::Some(v) = find(sorted, 13, cmp) { return 1 }
+    let core::Option::Some(v) = find(sorted, 42, cmp) else { return 2 }
+    io::println("bsearch found {}", v)
+    if v==42 { 0 } else { 3 }
+}

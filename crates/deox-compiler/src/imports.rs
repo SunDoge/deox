@@ -211,6 +211,8 @@ pub struct Visibility {
     pub public: HashSet<usize>,
     pub qualified: HashSet<usize>,
     pub dotted_modules: HashSet<usize>,
+    // A bare function name in value position can still be shadowed by a local.
+    pub function_values: HashMap<usize, String>,
 }
 pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<Visibility> {
     let mut visibility = Visibility::default();
@@ -274,15 +276,21 @@ pub fn resolve<'a>(tokens: &mut Vec<Token<'a>>, scopes: &'a [Scope]) -> Result<V
             && !(depth != 0 && !in_extern && prev == "fn")
             && at(i + 1) != ":"
             && let Some(sym) = scope.names.get(t.text)
-            && (!sym.function
+        {
+            if !sym.function
                 || prev == "fn"
                 || matches!(at(i + 1), "(" | "::")
                 || prev == "("
                     && out >= 4
                     && at(out - 4) == "#"
-                    && matches!(at(out - 2), "caller_site" | "component"))
-        {
-            t.text = &sym.internal;
+                    && matches!(at(out - 2), "caller_site" | "component")
+            {
+                t.text = &sym.internal;
+            } else {
+                visibility
+                    .function_values
+                    .insert(t.span.start, sym.internal.clone());
+            }
         }
         match t.text {
             "{" => {

@@ -23,7 +23,7 @@ impl Writer<'_> {
 
     pub(super) fn foreign_in(&mut self, t: Ty, value: &str) {
         match t {
-            Ty::Ptr(..) => self.nonnull(value),
+            Ty::Ptr(..) | Ty::CFunction(_) => self.nonnull(value),
             Ty::Ref(i, _) => self.check_address(value, self.types.elem(i)),
             Ty::Slice(i, _) => {
                 let ty = t.ir(self.types);

@@ -7,10 +7,11 @@ dx=target/debug/deox
 gen=target/debug/deox-bindgen
 src=$work/app/src
 mkdir -p "$src"
-cp examples/cffi/{clock,sqlite,zstd}.dx "$src/"
+cp examples/cffi/{clock,sort,sqlite,zstd}.dx "$src/"
 cat > "$work/app/deox.toml" <<'TOML'
 [dependencies]
 clock = { path = "../clock" }
+libc = { path = "../libc" }
 sqlite = { path = "../sqlite" }
 zstd = { path = "../zstd" }
 TOML
@@ -20,6 +21,7 @@ generate() {
     "$gen" --header "$@" --check
 }
 generate time.h --function clock_gettime --record timespec --constant CLOCK_MONOTONIC -o "$work/clock"
+generate stdlib.h --function qsort,bsearch -o "$work/libc"
 generate sqlite3.h -I "$CONDA_PREFIX/include" -o "$work/sqlite" \
     --function sqlite3_open,sqlite3_close,sqlite3_prepare_v2,sqlite3_step,sqlite3_finalize,sqlite3_column_int \
     --nullable-arg sqlite3_prepare_v2:5 --constant SQLITE_OK,SQLITE_ROW
@@ -38,6 +40,7 @@ client() {
     done
 }
 client clock
+client sort
 client sqlite -L "$CONDA_PREFIX/lib" -lsqlite3
 client zstd -L "$CONDA_PREFIX/lib" -lzstd
 

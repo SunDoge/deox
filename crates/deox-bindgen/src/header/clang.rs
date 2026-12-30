@@ -325,6 +325,18 @@ pub fn child(t: &Value) -> Result<&Value> {
         .ok_or_else(|| format!("missing Clang type information for {}", spelling_of(t)))
 }
 
+pub fn prototype(node: &Value) -> Result<(&Value, &[Value])> {
+    if kind(node) != "FunctionProtoType" || node["cc"] != "cdecl" || node["variadic"] == true {
+        return Err(format!(
+            "expected a fixed-arity C prototype, got {}",
+            spelling_of(node)
+        ));
+    }
+    children(node)
+        .split_first()
+        .ok_or_else(|| "missing C function signature".into())
+}
+
 pub struct Probes(BTreeMap<String, Value>);
 impl Probes {
     fn get(&self, key: &str) -> Result<&Value> {

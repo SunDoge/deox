@@ -11,7 +11,7 @@ pub fn deferred(tokens: &[Token<'_>], formats: &crate::format::Forwards) -> Hash
     let mut implicit = HashMap::new();
     let mut i = 0;
     while i < tokens.len() {
-        if tokens[i].text != "fn" || i + 1 >= tokens.len() {
+        if tokens[i].text != "fn" || i + 1 >= tokens.len() || tokens[i + 1].text == "(" {
             if matches!(tokens[i].text, "(" | "::") && i > 0 {
                 work.push(tokens[i - 1].text);
             }
@@ -34,7 +34,8 @@ pub fn deferred(tokens: &[Token<'_>], formats: &crate::format::Forwards) -> Hash
             match tokens[i].text {
                 "[" => brackets += 1,
                 "]" => brackets = brackets.saturating_sub(1),
-                "{" | "}" | "fn" | "" => break,
+                "{" | "}" | "" => break,
+                "fn" if tokens.get(i + 1).is_none_or(|t| t.text != "(") => break,
                 ";" if brackets == 0 => break,
                 _ => {}
             }

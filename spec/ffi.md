@@ -65,7 +65,7 @@ Linux 原生可执行文件链接外部 `.a` 时会启用 `--gc-sections`。即�
 
 ## 调用期间的闭包
 
-原生 C 导入允许 `impl Fn` 和 `impl FnMut` 形参，回调接受标量并返回标量或 `()`。
+原生 C 导入允许 `impl Fn` 和 `impl FnMut` 形参，回调接受标量和指针，可返回标量、指针或 `()`。只需要传递一个函数地址时，使用[无捕获的 C 函数指针](cffi.md#函数指针)。
 
 ```deox
 extern "C" fn visit(values:&[i32], callback:impl FnMut(i32)->i32)->i32;
@@ -90,6 +90,7 @@ fn sum(values:&[i32])->i32 {
 | &T、&mut T | *const T、*mut T |
 | `*const T`、`*mut T` | 同名 Rust 裸指针，要求非空。`()` 指向目标映射到 `core::ffi::c_void` |
 | `core::Option<*const T>`、`core::Option<*mut T>` | 同一裸指针，零地址表示 `None` |
+| `extern "C" fn(i32)->i32` | `unsafe extern "C" fn(i32)->i32`，可空时两端都包裹 `Option` |
 | &[T]、&mut [T] 参数 | 数据指针后紧跟 usize 元素数 |
 | #[repr(C)] struct | 同字段顺序的 Rust #[repr(C)] struct，按引用传递 |
 

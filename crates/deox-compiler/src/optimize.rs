@@ -199,6 +199,7 @@ impl Live {
                     Rvalue::Builtin(Builtin::Text(i) | Builtin::CText(i), _, _) => {
                         self.literals[*i] = true
                     }
+                    Rvalue::Builtin(Builtin::CAddress(_, target), _, _) => work.push(*target),
                     Rvalue::Builtin(Builtin::Heap(_, t), _, _) => {
                         self.memory = true;
                         pending.push(*t);

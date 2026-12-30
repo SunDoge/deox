@@ -31,9 +31,10 @@ fn main() -> i32 {
 | `*const T`、`*mut T` | 一个非空地址，可复制，不携带借用或所有权 |
 | `*const ()`、`*mut ()` | 非空的 `const void *` 和 `void *` |
 | `core::Option<*mut T>` | 一个可空的 `T *`，只读版本同理 |
+| `extern "C" fn(i32) -> i32` | 一个非空的 `int (*)(int)`，支持用 `core::Option` 表示可空 |
 | `&mut core::Option<*mut T>` | 指向可空指针槽的非空 `T **`，适用于输出参数 |
 
-只有标准库 `Option` 包裹裸指针时采用这个单字表示。函数参数、返回值、数组、`#[repr(C)]` 记录和 `size_of` 共用相同布局。传入 C 的空地址写 `core::Option::None()`，非空分支写 `core::Option::Some(ptr)`。其他枚举仍使用显式标签。Windows 等平台的特殊失败值可能是非零地址，按对应接口检查。
+标准库 `Option` 包裹数据指针或 C 函数指针时采用这个单字表示。函数参数、返回值、数组、`#[repr(C)]` 记录和 `size_of` 共用相同布局。传入 C 的空地址写 `core::Option::None()`，非空分支写 `core::Option::Some(ptr)`。其他枚举仍使用显式标签。Windows 等平台的特殊失败值可能是非零地址，按对应接口检查。
 
 编译器在 C 导入的返回处和导出入口检查非空声明。C 违反契约时，即使在 Release 下也会触发陷阱。由指针构造借用时还会检查对齐，构造切片时检查总字节数不超过目标的 `isize::MAX`。这些检查无法证明地址仍有效、可读写或实际分配了足够的字节。调用方负责生命周期、别名和边界，不得在缓冲区扩容或释放后继续使用旧地址。
 
@@ -58,6 +59,28 @@ fn main() -> i32 {
 标准库提供 `c_void`、`c_char`、`c_schar`、`c_uchar`、`c_short`、`c_ushort`、`c_int`、`c_uint`、`c_long`、`c_ulong`、`c_longlong`、`c_ulonglong`、`c_float`、`c_double`、`wchar_t`、`size_t`、`ssize_t`、`ptrdiff_t`。按编译目标选择宽度和符号，例如 64 位 Windows 的 `c_long` 是 `i32`。字符串指针使用字节视图，单个按值传入的 C `char` 使用 `ffi::c_char`。
 
 数值别名可以直接做显式转换，例如 `ffi::c_ulong(bytes.len())`。窄化前先按目标检查范围。
+
+## 函数指针
+
+原生目标支持固定签名的 `extern "C" fn`。签名可包含具体标量、数据指针、函数指针和对应的可空指针，也可以返回 `()`。用无捕获闭包、已声明的 C 函数或 `#[export]` 函数创建函数指针。回调只占一个地址，C 端可以在所属代码仍加载时调用该地址。
+
+```deox
+import std::core
+
+type Operation = extern "C" fn(i32) -> i32
+extern "C" fn select_operation(kind:i32) -> core::Option<Operation>;
+
+fn apply(kind:i32, x:i32) -> core::Option<i32> {
+    let op = select_operation(kind)?
+    core::Option::Some(op(x))
+}
+
+fn increment() -> Operation {
+    [] |x| { x+1 }
+}
+```
+
+参见 [qsort 与 bsearch 示例](../examples/cffi/sort.dx)。在 C 函数指针上下文里写 `[] |a, b| { ... }`，参数类型从签名推导。编译器拒绝捕获局部变量。需要携带环境并由宿主同步调用时，可以使用 [impl Fn 与 impl FnMut](ffi.md#调用期间的闭包)。间接调用的非空参数与结果也受 C 边界检查。签名、线程、地址有效期以及是否允许重入仍由两端约定。
 
 ## 从 C 头文件生成绑定
 
