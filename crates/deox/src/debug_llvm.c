@@ -12,7 +12,7 @@
 #include <string.h>
 #include <unistd.h>
 
-enum { MAX_UNITS = 4096, MAX_THREADS = 12 };
+enum { MAX_UNITS = 4096, MAX_THREADS = 24 };
 static const char *triple = "x86_64-unknown-linux-gnu";
 static LLVMTargetRef target;
 static struct Job {
@@ -120,7 +120,8 @@ int main(int argc, char **argv) {
     size_t started = 0;
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
     size_t limit = cpus > 0 && cpus < MAX_THREADS ? (size_t)cpus : MAX_THREADS;
-    while (started + 1 < limit && (started + 1) * 3 < count) {
+    size_t jobs_per_thread = LLVMGetBufferSize(input) >= 4 * 1024 * 1024 ? 1 : 3;
+    while (started + 1 < limit && (started + 1) * jobs_per_thread < count) {
         if (pthread_create(&threads[started], NULL, compile, NULL)) break;
         ++started;
     }

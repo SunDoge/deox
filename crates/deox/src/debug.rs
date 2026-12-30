@@ -1,13 +1,9 @@
 //! Batch debug codegen. Split only our own canonical LLVM printer output;
 //! every unit is checked by LLVM before it reaches the target machine.
 mod pack;
-mod partition;
-use crate::{
-    cache::{self, Index},
-    cli::Emit,
-};
+use crate::partition::{Mode, partition};
+use crate::{cache, cli::Emit};
 use deox_compiler::{Sources, Timer};
-use partition::partition;
 use std::{
     borrow::Cow,
     fs,
@@ -112,17 +108,15 @@ impl Codegen<'_> {
             return Ok(vec![self.packed(sources, ir, timer)?]);
         }
         let kind = self.kind();
-        let entries = self
-            .dir
-            .and_then(|d| cache::Entries::new(d, kind, self.worker.as_os_str(), "-O0"));
-        let index = self
-            .dir
-            .filter(|_| entries.is_some())
-            .and_then(|d| Index::new(d, sources, self.trace, kind));
-        if let Some(entries) = &entries
-            && let Some(paths) = index.as_ref().and_then(|idx| idx.restore_all(ir, entries))
-        {
-            timer.mark("source + object cache hit");
+        let cache = cache::Units::new(
+            self.dir,
+            sources,
+            self.trace,
+            kind,
+            self.worker.as_os_str(),
+            "-O0",
+        );
+        if let Some(paths) = cache.restore(ir, timer) {
             return Ok(paths);
         }
         let code = self.ir(sources, timer)?;
@@ -130,7 +124,7 @@ impl Codegen<'_> {
             && (code.matches("\ndefine ").take(65).count() >= 65
                 || code.len() >= 32 * 1024 && code.contains("@std$"))
         {
-            partition(&code, false)
+            partition(&code, Mode::Debug)
                 .ok_or("unexpected generated function format")?
                 .into_iter()
                 .map(Cow::Owned)
@@ -138,43 +132,9 @@ impl Codegen<'_> {
         } else {
             vec![Cow::Borrowed(&code)]
         };
-        let mut paths = vec![];
-        let mut keys = vec![];
-        let mut missing = vec![];
-        let mut jobs = vec![];
-        for (i, unit) in units.iter().enumerate() {
-            let obj = ir.with_extension(format!("{i}.o"));
-            paths.push(obj.clone());
-            let key = entries.as_ref().map(|e| {
-                let hash = blake3::hash(unit.as_bytes());
-                keys.extend_from_slice(hash.as_bytes());
-                e.entry(&hash)
-            });
-            if key.as_ref().is_some_and(|k| cache::restore(k, &obj)) {
-                continue;
-            }
-            missing.push(unit.as_ref());
-            jobs.push((key, obj));
-        }
-        self.report(timer, units.len(), missing.len());
-        if missing.is_empty() {
-            timer.mark("object cache hit");
-        } else {
-            let data = batch(self.worker, ir, &missing)?;
-            timer.mark("LLVM debug codegen");
-            for ((key, obj), data) in jobs.into_iter().zip(data) {
-                fs::write(obj, &data).map_err(|e| e.to_string())?;
-                if let Some(k) = key
-                    && let Err(e) = cache::publish(&k, &data)
-                {
-                    eprintln!("cache write skipped: {e}");
-                }
-            }
-        }
-        if let Some(idx) = index {
-            idx.save_keys(&keys)
-        }
-        Ok(paths)
+        cache.compile(ir, &units, cache::Batch::Debug, timer, |missing| {
+            batch(self.worker, ir, missing)
+        })
     }
 
     pub fn library(

@@ -208,6 +208,95 @@ impl Link<'_> {
     }
 }
 
+fn optimize_unit(input: &Path, code: &str) -> Result<Vec<u8>, String> {
+    fs::write(input, code).map_err(|e| e.to_string())?;
+    let result = Command::new("clang")
+        .args(["-Wno-override-module", "-O2", "-x", "ir", "-c"])
+        .arg(input)
+        .args(["-o", "-"])
+        .output()
+        .map_err(|e| format!("clang: {e}"))?;
+    if !result.status.success() || result.stdout.is_empty() {
+        return Err(format!(
+            "clang failed ({}): {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    Ok(result.stdout)
+}
+
+pub fn optimized(
+    sources: &deox_compiler::Sources,
+    ir: &Path,
+    trace: bool,
+    dir: Option<&Path>,
+    requested: Option<usize>,
+    timer: &mut Timer,
+) -> Result<Vec<PathBuf>, String> {
+    use crate::partition::{Mode, partition};
+    use std::thread;
+    let jobs =
+        requested.unwrap_or_else(|| thread::available_parallelism().map_or(1, |n| n.get().min(12)));
+    // Explicit and automatic requests can have the same upper bound while
+    // producing different partitions. A source hit skips IR generation.
+    let policy = if requested.is_some() {
+        "explicit"
+    } else {
+        "auto"
+    };
+    let cache = crate::cache::Units::new(
+        dir,
+        sources,
+        trace,
+        &format!("LLVM optimized {policy} {jobs}"),
+        "clang".as_ref(),
+        "-O2",
+    );
+    if let Some(paths) = cache.restore(ir, timer) {
+        return Ok(paths);
+    }
+    let code = sources.native_ir(timer, trace, false)?;
+    let count = if requested.is_some() {
+        jobs
+    } else {
+        jobs.min(code.len().div_ceil(1024 * 1024))
+    };
+    let units = if count > 1 {
+        let units = partition(&code, Mode::Optimized(count))
+            .ok_or("unexpected generated function format")?;
+        drop(code);
+        units
+    } else {
+        vec![code]
+    };
+    cache.compile(
+        ir,
+        &units,
+        crate::cache::Batch::Optimized,
+        timer,
+        |missing| {
+            if let [unit] = missing {
+                return Ok(vec![optimize_unit(ir, unit)?]);
+            }
+            thread::scope(|scope| {
+                let mut tasks = vec![];
+                for (i, unit) in missing.iter().enumerate() {
+                    let path = ir.with_extension(format!("{i}.ll"));
+                    let task = thread::Builder::new()
+                        .spawn_scoped(scope, move || optimize_unit(&path, unit))
+                        .map_err(|e| format!("LLVM codegen: {e}"))?;
+                    tasks.push(task);
+                }
+                tasks
+                    .into_iter()
+                    .map(|handle| handle.join().map_err(|_| "LLVM thread failed")?)
+                    .collect()
+            })
+        },
+    )
+}
+
 pub fn build(
     backend: Backend,
     ir: &Path,

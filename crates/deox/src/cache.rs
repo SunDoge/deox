@@ -289,3 +289,101 @@ impl Index {
         }
     }
 }
+
+// Both native LLVM paths use the ordered IR digests to restore a complete
+// build, or recompile only missed units. Publish a new index after success.
+pub struct Units<'a> {
+    entries: Option<Entries<'a>>,
+    index: Option<Index>,
+}
+
+pub enum Batch {
+    Debug,
+    Optimized,
+}
+
+impl<'a> Units<'a> {
+    pub fn new(
+        dir: Option<&'a Path>,
+        sources: &deox_compiler::Sources,
+        trace: bool,
+        kind: &str,
+        tool: &OsStr,
+        opt: &str,
+    ) -> Self {
+        let entries = dir.and_then(|d| Entries::new(d, kind, tool, opt));
+        let index = dir
+            .filter(|_| entries.is_some())
+            .and_then(|d| Index::new(d, sources, trace, kind));
+        Self { entries, index }
+    }
+
+    pub fn restore(&self, ir: &Path, timer: &mut Timer) -> Option<Vec<PathBuf>> {
+        let paths = self
+            .index
+            .as_ref()?
+            .restore_all(ir, self.entries.as_ref()?)?;
+        timer.mark("source + object cache hit");
+        Some(paths)
+    }
+
+    pub fn compile(
+        self,
+        ir: &Path,
+        units: &[impl AsRef<str>],
+        batch: Batch,
+        timer: &mut Timer,
+        generate: impl FnOnce(&[&str]) -> Result<Vec<Vec<u8>>, String>,
+    ) -> Result<Vec<PathBuf>, String> {
+        let mut paths = vec![];
+        let mut keys = vec![];
+        let mut missing = vec![];
+        let mut jobs = vec![];
+        for (i, unit) in units.iter().enumerate() {
+            let obj = ir.with_extension(format!("{i}.o"));
+            paths.push(obj.clone());
+            let key = self.entries.as_ref().map(|e| {
+                let hash = blake3::hash(unit.as_ref().as_bytes());
+                keys.extend_from_slice(hash.as_bytes());
+                e.entry(&hash)
+            });
+            if key.as_ref().is_some_and(|k| restore(k, &obj)) {
+                continue;
+            }
+            missing.push(unit.as_ref());
+            jobs.push((key, obj));
+        }
+        let (label, stage) = match batch {
+            Batch::Debug => ("debug", "LLVM debug codegen"),
+            Batch::Optimized => ("optimized", "LLVM codegen"),
+        };
+        if timer.enabled {
+            eprintln!(
+                "{label} units: {} reused, {} compiled",
+                units.len() - missing.len(),
+                missing.len()
+            );
+        }
+        if missing.is_empty() {
+            timer.mark("object cache hit");
+        } else {
+            let data = generate(&missing)?;
+            timer.mark(stage);
+            if data.len() != jobs.len() {
+                return Err("LLVM codegen returned an incomplete batch".into());
+            }
+            for ((key, obj), data) in jobs.into_iter().zip(data) {
+                fs::write(obj, &data).map_err(|e| e.to_string())?;
+                if let Some(k) = key
+                    && let Err(e) = publish(&k, &data)
+                {
+                    eprintln!("cache write skipped: {e}");
+                }
+            }
+        }
+        if let Some(idx) = self.index {
+            idx.save_keys(&keys)
+        }
+        Ok(paths)
+    }
+}

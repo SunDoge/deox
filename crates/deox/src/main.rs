@@ -6,6 +6,7 @@ mod debug;
 mod headers;
 mod link;
 mod packages;
+mod partition;
 mod runner;
 mod toolchain;
 use backend::Backend;
@@ -232,6 +233,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         format
     };
+    let optimized = backend == Backend::Llvm
+        && target.is_none()
+        && opt == "-O2"
+        && emit == Emit::Exe
+        && b.sanitize.is_none();
+    if let Some(n) = b.codegen_units
+        && (!optimized || !(1..=24).contains(&n))
+    {
+        return Err(
+            "--codegen-units requires 1–24 and a native -O2 LLVM executable without --sanitize"
+                .into(),
+        );
+    }
     let worker = (default_backend
         && target.is_none()
         && opt == "-O0"
@@ -400,6 +414,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 bindings: None,
             };
             let objects = codegen.compile(&sources, &ir, b.function_cache, &mut timer)?;
+            backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
+        } else if optimized {
+            let objects = backend::optimized(
+                &sources,
+                &ir,
+                trace,
+                cache.as_deref(),
+                b.codegen_units,
+                &mut timer,
+            )?;
             backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
         } else {
             let index = cache

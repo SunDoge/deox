@@ -1,7 +1,7 @@
 //! One checksummed snapshot per entry point. Keep the last indexed archive
 //! and each member's IR key together. An edit can borrow unchanged ELF bytes
 //! directly from the snapshot, without materializing N files for the linker.
-use super::{Codegen, batch, partition};
+use super::{Codegen, Mode, batch, partition};
 use crate::backend::archive;
 use crate::cache;
 use ar_archive_writer::DEFAULT_OBJECT_READER;
@@ -137,7 +137,8 @@ impl Codegen<'_> {
             return Ok(output);
         }
         let code = self.ir(sources, timer)?;
-        let units = partition(&code, true).ok_or("unexpected generated function format")?;
+        let units =
+            partition(&code, Mode::Function).ok_or("unexpected generated function format")?;
         let reused = previous
             .as_ref()
             .and_then(Snapshot::objects)

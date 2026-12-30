@@ -131,6 +131,9 @@ pub struct Build {
     /// Optimization level (0, 2, s or z)
     #[usage(short = 'O', choices("0", "2", "s", "z"))]
     pub level: Option<String>,
+    /// Maximum LLVM units for a native -O2 executable (1–24, 1 keeps a single module)
+    #[usage(long)]
+    pub codegen_units: Option<usize>,
     /// Output format
     #[usage(long, value_enum)]
     pub emit: Option<Emit>,

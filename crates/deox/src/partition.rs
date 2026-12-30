@@ -1,5 +1,5 @@
-//! Split only Deox's canonical LLVM output. Internal functions need hidden
-//! cross-unit linkage. External names must keep their original C visibility.
+//! Split only Deox's canonical LLVM output. Internal functions referenced
+//! across units need hidden linkage. Keep the original C visibility of exports.
 use crate::cache;
 use std::{
     collections::{HashMap, HashSet},
@@ -16,7 +16,7 @@ struct Function<'a> {
 struct Declaration {
     group: usize,
     signature: String,
-    internal: bool,
+    hidden: bool,
 }
 
 fn symbol(signature: &str) -> Option<&str> {
@@ -74,7 +74,73 @@ fn layouts(unit: String, types: &HashMap<&str, &str>) -> Option<String> {
     Some(definitions)
 }
 
-pub(super) fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Debug,
+    Function,
+    Optimized(usize),
+}
+
+fn reference_name(reference: &str) -> &str {
+    reference
+        .split(['(', ' ', ',', '\n', ')', '}'])
+        .next()
+        .unwrap()
+}
+
+// A source-order split would put most call sites in different units from
+// their callees. Walk the call graph in first-use order so LLVM can inline
+// within a subtree. Include address-taken functions and break cycles without
+// relying on the host stack. IR bytes approximate the optimization cost.
+fn optimized_groups(functions: &[Function<'_>], groups: usize) -> (Vec<usize>, Vec<bool>) {
+    let ids: HashMap<_, _> = functions
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.name, i))
+        .collect();
+    let refs: Vec<_> = functions
+        .iter()
+        .map(|f| {
+            f.body
+                .split('@')
+                .skip(1)
+                .filter_map(|r| ids.get(reference_name(r)).copied())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let total = functions.iter().map(|f| f.body.len() + 1).sum::<usize>();
+    let width = total.div_ceil(groups);
+    let mut group = vec![usize::MAX; functions.len()];
+    let mut pending = Vec::new();
+    let mut used = 0;
+    for root in ids
+        .get("main")
+        .copied()
+        .into_iter()
+        .chain(0..functions.len())
+    {
+        pending.push(root);
+        while let Some(i) = pending.pop() {
+            if group[i] != usize::MAX {
+                continue;
+            }
+            group[i] = used / width;
+            used += functions[i].body.len() + 1;
+            pending.extend(refs[i].iter().rev());
+        }
+    }
+    let mut shared = vec![false; functions.len()];
+    for (i, targets) in refs.iter().enumerate() {
+        for &j in targets {
+            if group[i] != group[j] {
+                shared[j] = true;
+            }
+        }
+    }
+    (group, shared)
+}
+
+pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
     let mut header = String::new();
     let mut functions = vec![];
     let mut remaining = ir;
@@ -97,11 +163,12 @@ pub(super) fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
         return Some(vec![ir.to_owned()]);
     }
 
-    // Two independently compiled libraries can contain identical private
-    // function names. Give them disjoint names even if linked together.
+    // Give hidden definitions a namespace even in an executable. For
+    // example a private helper called "read" must not override libc's
+    // read() in a C object, or collide with a helper in a linked library.
     let mut exports = functions
         .iter()
-        .filter(|f| !f.internal && f.name != "main")
+        .filter(|f| !f.internal)
         .map(|f| f.name)
         .collect::<Vec<_>>();
     let prefix = if exports.is_empty() {
@@ -114,27 +181,36 @@ pub(super) fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
         )
     };
 
-    let separate = per_fn && count <= cache::MAX_UNITS;
-    let width = count.div_ceil(15).max(64);
-    let groups = if separate {
-        count
-    } else {
-        1 + count.div_ceil(width)
+    let separate = matches!(mode, Mode::Function) && count <= cache::MAX_UNITS;
+    let groups = match mode {
+        Mode::Optimized(n) => n.min(count),
+        Mode::Function if separate => count,
+        _ => 1 + count.div_ceil(64).min(48),
     };
+    let optimized =
+        matches!(mode, Mode::Optimized(_)).then(|| optimized_groups(&functions, groups));
     let mut members = vec![vec![]; groups];
     let mut signatures = HashMap::with_capacity(count);
     for (i, f) in functions.iter().enumerate() {
-        let group = if separate {
+        let group = if let Some((owners, _)) = &optimized {
+            owners[i]
+        } else if separate {
             i
         } else if f.name == "main" || count <= 64 && f.name.starts_with("dx0$") {
             0
         } else {
-            1 + i / width
+            // MIR discovery interleaves runs of tiny destructors with runs
+            // of much larger methods. Stripe instead of slicing contiguous
+            // ranges. Editing one body still leaves other units unchanged.
+            1 + i % (groups - 1)
         };
         members[group].push(f);
-        let signature = if f.internal {
+        let hidden = f.internal && optimized.as_ref().is_none_or(|(_, shared)| shared[i]);
+        let signature = if hidden {
             let (ty, rest) = f.signature.split_once('@')?;
             format!("hidden {ty}@{prefix}{rest}")
+        } else if f.internal {
+            format!("internal {}", f.signature)
         } else {
             f.signature.to_owned()
         };
@@ -143,7 +219,7 @@ pub(super) fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
             Declaration {
                 group,
                 signature,
-                internal: f.internal,
+                hidden,
             },
         );
     }
@@ -182,7 +258,7 @@ pub(super) fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
             let mut chunks = f.body.split('@');
             unit.push_str(chunks.next()?);
             for reference in chunks {
-                let name = reference.split(['(', ' ', ',', '\n', ')', '}']).next()?;
+                let name = reference_name(reference);
                 if let Some(index) = name.strip_prefix("text.") {
                     let next = local.len();
                     if !local.contains_key(index) {
@@ -196,7 +272,7 @@ pub(super) fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
                         if target.group != group && seen.insert(name) {
                             writeln!(declarations, "declare {}", target.signature).ok()?;
                         }
-                        if target.internal {
+                        if target.hidden {
                             unit.push_str(&prefix);
                         }
                     } else if let Some(external) = externs.get(name)
@@ -219,7 +295,7 @@ pub(super) fn partition(ir: &str, per_fn: bool) -> Option<Vec<String>> {
         let unit = layouts(unit, &types)?;
         used += unit.len();
         if separate && used > ir.len().saturating_add(64 * 1024 * 1024) {
-            return partition(ir, false);
+            return partition(ir, Mode::Debug);
         }
         units.push(unit);
     }

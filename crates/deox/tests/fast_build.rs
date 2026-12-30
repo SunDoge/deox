@@ -50,6 +50,116 @@ fn build(root: &Path, flags: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn optimized_units_recover_one_corrupt_object_and_reuse_other_groups() {
+    let root = std::env::temp_dir().join(format!("deox-opt-units-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let mut src = String::from("extern fn getpid()->i32;\n");
+    for i in 0..120 {
+        src += &format!("fn leaf_{i}(x:i32)->i32{{x+1}}\n");
+    }
+    src += "fn main()->i32{let p=getpid();let mut n=p;\n";
+    for i in 0..120 {
+        src += &format!("n=leaf_{i}(n);\n");
+    }
+    src += "n-p-78}";
+    let input = root.join("app.dx");
+    fs::write(&input, &src).unwrap();
+    let flags = ["-O2", "--codegen-units", "8"];
+    let first = build(&root, &flags, 42);
+    assert!(first.contains("optimized units: 0 reused,"), "{first}");
+    assert!(!first.contains("0 reused, 1 compiled"), "{first}");
+    assert!(build(&root, &flags, 42).contains("source + object cache hit"));
+    let damaged = fs::read_dir(root.join("cache"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|s| s == "dxo"))
+        .unwrap();
+    fs::write(damaged, b"corrupt").unwrap();
+    let repaired = build(&root, &flags, 42);
+    assert!(repaired.contains("reused, 1 compiled"), "{repaired}");
+    assert!(!repaired.contains("0 reused,"), "{repaired}");
+    assert!(build(&root, &flags, 42).contains("source + object cache hit"));
+
+    fs::write(
+        &input,
+        src.replace("leaf_86(x:i32)->i32{x+1}", "leaf_86(x:i32)->i32{x+2}"),
+    )
+    .unwrap();
+    let edit = build(&root, &flags, 43);
+    assert!(
+        edit.contains("reused, 1 compiled") && !edit.contains("0 reused,"),
+        "{edit}"
+    );
+    let single = build(&root, &["-O2", "--codegen-units=1"], 43);
+    assert!(single.contains("0 reused, 1 compiled"), "{single}");
+    let auto = build(&root, &["-O2"], 43);
+    assert!(auto.contains("0 reused, 1 compiled"), "{auto}");
+    assert!(build(&root, &flags, 43).contains("source + object cache hit"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_units_keep_private_symbols_distinct_and_pass_c_callbacks() {
+    let root = std::env::temp_dir().join(format!("deox-opt-abi-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::write(
+        root.join("host.c"),
+        "
+        int helper(int n) { return n+1; }
+        int host(int (*f)(int)) { return f(helper(39)); }
+    ",
+    )
+    .unwrap();
+    let obj = root.join("host.o");
+    assert!(
+        Command::new("clang")
+            .arg("-c")
+            .arg(root.join("host.c"))
+            .arg("-o")
+            .arg(&obj)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(
+        root.join("app.dx"),
+        r#"
+        type Callback = extern "C" fn(i32)->i32;
+        extern "C" fn host(f:Callback)->i32;
+        fn helper(n:i32)->i32 { n+2 }
+        fn main()->i32 {
+            let cb:Callback = [] |n| { helper(n) };
+            host(cb)
+        }
+    "#,
+    )
+    .unwrap();
+    let link = ["--link", obj.to_str().unwrap()];
+    let result = build(&root, &["-O2", "--codegen-units=24", link[0], link[1]], 42);
+    assert!(!result.contains("0 reused, 1 compiled"), "{result}");
+    let debug = build(&root, &link, 42);
+    if debug.contains("LLVM debug codegen") {
+        build(&root, &["--function-cache", link[0], link[1]], 42);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn optimized_units_support_owning_values_closures_and_coroutines() {
+    let root = std::env::temp_dir().join(format!("deox-opt-app-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    for src in [
+        include_str!("../../../examples/async.dx"),
+        include_str!("../../../examples/closures.dx"),
+        include_str!("../../../examples/gui.dx"),
+    ] {
+        fs::write(root.join("app.dx"), src).unwrap();
+        build(&root, &["-O2", "--codegen-units=5"], 42);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn edited_unit_and_corrupt_executable() {
     let root = std::env::temp_dir().join(format!("deox-units-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
