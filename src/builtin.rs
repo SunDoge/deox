@@ -4,7 +4,6 @@ impl Builtin {
         Some(match name {
             ".len" | "len" => Self::Len,
             "assert" => Self::Assert,
-            "std$io$raw_write" => Self::Write,
             _ => Self::Cast(Ty::number_type(name)?),
         })
     }
@@ -81,7 +80,6 @@ impl Builtin {
                 Ty::Array(types.intern(*first), Length::Fixed(args.len() as u64)),
             ),
             (Cast(t), [from]) if types.number(*from) && types.number(t) => Ok(t),
-            (Write, [Ty::I32, Ty::Slice(i, false)]) if types.elem(*i) == Ty::U8 => Ok(Ty::Usize),
             (Assert, [Ty::Bool]) => Ok(Ty::Unit),
             (Arithmetic(op), [a, b]) if a == b && types.supports(*a, op) => Ok(
                 if matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Eq) {

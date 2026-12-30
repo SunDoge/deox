@@ -114,6 +114,12 @@ fn format_diagnostics_and_pruning() {
             .unwrap_err();
         assert!(msg.contains(error), "{body} {msg}");
     }
+    let empty = r#"import std.io; fn main()->i32 {io.print("");io.eprint("");0}"#;
+    let ir = Sources::configured("empty.dx", empty, true, false)
+        .unwrap()
+        .llvm_ir(&mut Timer::new(false), false)
+        .unwrap();
+    assert!(!ir.contains("@write("));
     let src = r#"import std.io;import std.log;
         fn slow()->i32 {io.println("expensive");42}
         fn main()->i32 {io.println("hello"); log.debug("{}",slow());0}"#;

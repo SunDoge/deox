@@ -1,6 +1,8 @@
 import std.io;
 import std.log;
 import std.fmt;
+import std.time;
+import std.str;
 import std.math;
 import std.memory as mem;
 
@@ -49,4 +51,14 @@ struct Metrics { x: f32, time: i64, scale: f64, color: u32 }
     let text=fmt.format("FPS: {:.2}",x)
     io.println("{} 中文", text)
     log.info("ticks {}",42)
+}
+#[export] fn interval()->u64 {
+    let start=time.now()
+    start.elapsed().as_nanos()
+}
+#[export] fn parse_amount(s:str.View)->f64 {
+    match str.parse_f64(str.trim(s)) { .Some(x)=>x, .None=> -1.0 }
+}
+#[export] fn index_overflow(s:str.View)->bool {
+    match str.parse_usize(s) { .Some(_)=>false, .None=>true }
 }

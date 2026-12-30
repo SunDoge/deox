@@ -114,17 +114,25 @@ pub fn bindings(
     if !typescript {
         out.push_str("};\nconst functions = [\n");
     }
+    let system = |m: &Mir| types.system_imports.contains(&m.sig.name);
     for (label, names, import) in [
         ("Imports", &types.imports, true),
         ("Exports", &types.exports, false),
     ] {
         if typescript {
             writeln!(out, "export interface {label} {{").unwrap();
-            if import && types.record("std$io$Stream").is_some() {
+            if import
+                && module
+                    .iter()
+                    .any(|m| system(m) && m.sig.name == "dx_web_write")
+            {
                 out.push_str("  dx_web_write?(fd: number, bytes: Uint8Array): void;\n");
             }
         }
-        for m in module.iter().filter(|m| names.contains(&m.sig.name)) {
+        for m in module
+            .iter()
+            .filter(|m| !system(m) && names.contains(&m.sig.name))
+        {
             let f = &m.sig;
             if matches!(f.ret, Ty::Ref(..)) {
                 return Err(format!(
@@ -162,7 +170,10 @@ pub fn bindings(
         }
     }
     if typescript {
-        let optional = if !module.iter().any(|m| types.imports.contains(&m.sig.name)) {
+        let optional = if !module
+            .iter()
+            .any(|m| !system(m) && types.imports.contains(&m.sig.name))
+        {
             "?"
         } else {
             ""

@@ -144,6 +144,9 @@ impl Checker<'_> {
         args: Vec<Expr<Name, Name, Height>>,
         span: Span,
     ) -> Result<ExprT> {
+        if matches!(sink, Sink::Stream(_)) && args.is_empty() {
+            return Ok(literal(span, Value::Unit));
+        }
         if let Sink::Stream(fd) = sink
             && args.len() == 1
             && matches!(args[0].kind, Kind::Builtin(Builtin::Text(_), _))

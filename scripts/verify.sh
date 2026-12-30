@@ -36,3 +36,6 @@ target/debug/deox check examples/closures.dx --borrow --strict
 target/debug/deox build examples/closures.dx --emit=llvm-ir | opt -passes=verify -disable-output
 target/debug/deox test lib/str.dx
 target/debug/deox check examples/println.dx --strict --borrow
+target/debug/deox test lib/time.dx
+target/debug/deox check examples/gui.dx --strict --borrow
+target/debug/deox build examples/gui.dx --emit=llvm-ir | opt -passes=verify -disable-output

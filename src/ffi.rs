@@ -111,7 +111,9 @@ pub fn bindings(types: &Types, module: &[Mir]) -> String {
     out.push_str("unsafe extern \"C\" {\n");
     for m in module {
         let f = &m.sig;
-        if !types.exports.contains(&f.name) && !types.imports.contains(&f.name) {
+        if types.system_imports.contains(&f.name)
+            || !types.exports.contains(&f.name) && !types.imports.contains(&f.name)
+        {
             continue;
         }
         let mut params = vec![];

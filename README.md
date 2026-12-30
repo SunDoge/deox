@@ -157,7 +157,7 @@ target/hash
 
 ## 模块和标准库
 
-[GUI 基础 API](spec/gui.md) 包含浮点数学、格式化和分级日志。用 `pixi run target/debug/deox build examples/println.dx -o target/hello` 构建[完整示例](examples/println.dx)，运行 `target/hello` 查看输出。
+[GUI 基础 API](spec/gui.md) 包含浮点数学、格式化、分级日志、字符串解析和单调时间。[业务示例](examples/gui.dx) 把输入解析、进度插值、颜色和标签更新放在同一帧，复用字符串分配。用 `pixi run target/debug/deox build examples/println.dx -o target/hello` 构建[完整示例](examples/println.dx)，运行 `target/hello` 查看输出。
 
 ```deox
 import std.io;

@@ -87,6 +87,17 @@ pub const TARGETS: &[Target] = &[
 ];
 
 impl Target {
+    pub(crate) fn property(self, name: &str) -> Option<bool> {
+        Some(match name {
+            "linux" => self.linux(),
+            "windows" => self.windows(),
+            "macos" => self.macos(),
+            "wasm" => self.wasm(),
+            "web" => self.web(),
+            "wasi" => self.zig == "wasm32-wasi",
+            _ => return None,
+        })
+    }
     pub fn wasm(self) -> bool {
         self.zig.starts_with("wasm32-")
     }

@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 pub struct Scope {
     pub order: usize,
     pub testing: bool,
+    pub standard: bool,
     scanned: bool,
     pub aliases: HashMap<String, usize>,
     names: HashMap<String, Symbol>,
@@ -37,6 +38,7 @@ pub fn scan(
 ) -> Result<(Scope, Vec<Import>)> {
     let mut scope = Scope {
         scanned: true,
+        standard: prefix.starts_with("std$"),
         ..Default::default()
     };
     let mut imports = vec![];
@@ -145,13 +147,13 @@ pub fn scan(
             name.into(),
             Symbol {
                 internal: format!("{prefix}{name}"),
-                public: name != "raw_write",
+                public: true,
                 function: true,
             },
         );
     };
     match prefix {
-        "std$io$" => ["print", "println", "eprint", "eprintln", "raw_write"]
+        "std$io$" => ["print", "println", "eprint", "eprintln"]
             .into_iter()
             .for_each(builtin),
         "std$log$" => ["debug", "info", "warn", "error"]

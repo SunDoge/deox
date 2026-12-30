@@ -168,6 +168,9 @@ pub fn parse(
             if name.0 == "main" {
                 return Err(span.error("E0504 cannot import main"));
             }
+            if scopes.get(span.file as usize).is_some_and(|s| s.standard) {
+                p.types.system_imports.insert(name.0.clone());
+            }
             p.types.imports.insert(name.0.clone());
             p.types.externals.insert(name.0.clone());
             functions.push(Function {
@@ -1060,7 +1063,17 @@ impl<'a> Parser<'a> {
             return Err(t.span.error("E0002 expression too deep"));
         }
         let mut height = 1;
-        let kind = if self.eat("$selected") {
+        let kind = if self.at("build")
+            && self.tokens[self.pos + 1].text == "."
+            && let Some(flag) = self
+                .types
+                .target
+                .unwrap_or(crate::target::HOST)
+                .property(self.tokens[self.pos + 2].text)
+        {
+            self.pos += 3;
+            Kind::Lit(Value::Bool(flag))
+        } else if self.eat("$selected") {
             let body = self.block(d + 1)?;
             height += block_height(&body);
             let empty = Block {

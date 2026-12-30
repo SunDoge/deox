@@ -130,19 +130,7 @@ pub fn check(mut items: Vec<Function>, types: &Types, solver: &Solver) -> Result
         validate(types, i, &mut marks, 0)?
     }
     let mut defs = HashMap::new();
-    let output = types.record("std$io$Stream").is_some();
-    let target = types.target.unwrap_or(crate::target::HOST);
-    let write = if target.web() {
-        "dx_web_write"
-    } else if target.windows() {
-        "_write"
-    } else {
-        "write"
-    };
     for (i, f) in items.iter().enumerate() {
-        if output && f.name.0 == write {
-            return Err(f.name.1.error("E1302 reserved std.io runtime symbol"));
-        }
         if types.lifetime && matches!(f.name.0.as_str(), "dx_borrow" | "dx_expire" | "dx_access") {
             return Err(f.name.1.error("E0107 reserved lifetime runtime symbol"));
         }

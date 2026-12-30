@@ -29,3 +29,23 @@ fn send(fd:i32, data:&[u8]) {
         at+=wrote
     }
 }
+
+// The target branch is selected before monomorphization requests external
+// symbols. On Windows _write takes a 32-bit byte count even on 64-bit hosts.
+extern "C" fn write(fd:i32, data:&[u8]) -> usize;
+extern "C" fn _write(fd:i32, data:&u8, n:u32) -> i32;
+extern "C" fn dx_web_write(fd:i32, data:&[u8]) -> usize;
+
+fn raw_write(fd:i32,data:&[u8])->usize {
+    comptime if build.web {
+        dx_web_write(fd,data)
+    } else {
+        comptime if build.windows {
+            let n=if data.len()>2147483647 {2147483647u32} else {u32(data.len())}
+            let written=_write(fd,&data[0],n)
+            if written<0 {0usize} else {usize(written)}
+        } else {
+            write(fd,data)
+        }
+    }
+}

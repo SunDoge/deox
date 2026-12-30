@@ -1,0 +1,32 @@
+// The host can retain State and feed the next event. Reuse the same label
+// allocation on each frame instead of recreating the widget's text.
+import std.core;
+import std.str;
+import std.math;
+import std.memory as mem;
+import std.io;
+import std.fmt;
+import std.log;
+import std.time;
+
+struct State { count:i64, progress:f32, color:u32, label:mem.String }
+
+fn next(state:&mut State, input:str.View, delta:time.Duration) {
+    let step=core.unwrap_or(str.parse_i64(str.trim(input)),0i64)
+    state.count+=step
+    let t=math.clamp(delta.as_secs_f32()*4,0,1)
+    state.progress=math.lerp(state.progress,1,t)
+    state.label.clear()
+    fmt.write(&mut state.label,"Count: {}  Progress: {:.2}%  Color: #{:X}",
+              state.count,state.progress*100,state.color)
+}
+
+fn main()->i32 {
+    let start=time.Instant.now()
+    let mut state=State(40,0.0,0xfface0ff,mem.String.new_in(mem.allocator()))
+    next(&mut state," 2 ",time.Duration.from_millis(125))
+    assert(str.eq(state.label.as_bytes(),"Count: 42  Progress: 50.00%  Color: #FFACE0FF"))
+    io.println("{}",state.label)
+    log.debug("frame {} ns", start.elapsed().as_nanos())
+    i32(state.count)
+}

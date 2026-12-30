@@ -36,6 +36,8 @@ while read -r triple rust; do
     esac
     "$compiler" build examples/owners.dx --target "$triple" -o "$dir/app"
     verify_header "$dir/app"
+    "$compiler" build examples/gui.dx --target "$triple" -o "$dir/gui"
+    verify_header "$dir/gui"
     "$compiler" build examples/ffi/math.dx --target "$rust" --emit=staticlib -O2 -o "$dir/libmath.a"
     verify_header "$dir/libmath.a"
     zig cc -target "$triple" tests/cross_ffi.c "$dir/libmath.a" -o "$dir/client"
@@ -62,6 +64,9 @@ while read -r triple rust; do
     fi
     echo "Running $triple"
     run_42 "${runner[@]}" "$dir/app"
+    run_42 "${runner[@]}" "$dir/gui" >"$dir/gui.out" 2>"$dir/gui.err"
+    grep -Fxq 'Count: 42  Progress: 50.00%  Color: #FFACE0FF' "$dir/gui.out"
+    grep -Eq '^\[DEBUG\] frame [0-9]+ ns$' "$dir/gui.err"
     run_42 "${runner[@]}" "$dir/client"
     run_42 "${runner[@]}" "$dir/ffi" >"$dir/trace"
     grep -qx 42 "$dir/trace"

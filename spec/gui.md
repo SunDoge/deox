@@ -74,3 +74,23 @@ fn parse_width(input: str.View) -> core.Option<f32> {
 - `trim_start`、`trim_end` 和 `trim` 去掉 ASCII 空白。`split_once(s, sep)` 返回 `Option<Pair>`，包含 left 和 right。`let mut fields = str.split(s, sep)` 后可用 `fields.next()` 逐段获取 `Option<View>`。保留空字段，空分隔符表示不拆分。以上操作均不分配堆内存。
 - `parse_i32`、`parse_i64`、`parse_u8`、`parse_u32`、`parse_u64`、`parse_usize` 接受十进制整数。支持前导加号，有符号类型还可带减号。`parse_f32`、`parse_f64` 接受带可选符号、小数点和指数的十进制数。失败和溢出返回 `None`，不会自动去空白，不接受 NaN 或 inf。下溢按目标精度舍入至次正规数或带符号零。反向转换使用 `fmt.format("{}", number)`。
 - [str.dx](../lib/str.dx) 和 [decimal.dx](../lib/decimal.dx) 用 Deox 实现。快速路径的整数和十次幂均可精确表示，长输入通过固定容量的多字整数直接舍入至目标精度。用 `deox test lib/str.dx` 运行库内测试。
+
+## 帧时间
+
+```deox
+import std.time;
+import std.io;
+
+fn main() -> i32 {
+    let start = time.Instant.now()
+    let budget = time.Duration.from_micros(16667)
+    let elapsed = start.elapsed()
+    io.println("{:.3} ms, budget {} µs", elapsed.as_secs_f64() * 1000, budget.as_micros())
+    0
+}
+```
+
+- `Instant.now()` 和 `time.now()` 读取同一个单调时钟，没有日期或 Unix 时间含义。`later.duration_since(earlier)` 和 `start.elapsed()` 返回 Duration。顺序颠倒时结果为零。
+- `Duration.from_nanos`、`from_micros`、`from_millis`、`from_secs` 接收 u64，`from_secs_f64` 将秒数舍入至纳秒。负数、非有限值和超出 u64 纳秒的输入触发陷阱。整数 `as_nanos`、`as_micros`、`as_millis`、`as_secs` 向下取整。`as_secs_f32` 和 `as_secs_f64` 保留小数，还可用 `is_zero()` 判断零间隔。
+- 在 [time.dx](../lib/time.dx) 和 [io.dx](../lib/io.dx) 中，`comptime if` 按目标裁剪 FFI 调用。函数体内的 `build.linux`、`build.windows`、`build.macos`、`build.wasm`、`build.wasi` 和 `build.web` 表示编译目标。Linux 和 macOS 使用 clock_gettime，Windows 使用性能计数器，WASI 使用单调时钟，Web 绑定使用 performance.now()。实际精度取决于平台。时钟调用失败会触发陷阱。
+- [业务示例](../examples/gui.dx) 模拟一次事件更新，不依赖窗口系统。运行 `deox test lib/time.dx` 可验证本机时钟和单位换算。
