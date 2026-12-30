@@ -80,6 +80,8 @@ impl Writer<'_> {
         match op {
             Operand::Const(Value::Bool(v)) => ("i1".into(), v.to_string()),
             Operand::Const(Value::Usize(v)) => ("i64".into(), v.to_string()),
+            Operand::Const(Value::Byte(v)) => ("i8".into(), v.to_string()),
+            Operand::Const(Value::Wide(v)) => ("i64".into(), v.to_string()),
             Operand::Const(Value::Int(v)) => ("i32".into(), v.to_string()),
             Operand::Const(Value::Unit) => ("i8".into(), "0".into()),
             Operand::Move(Local(i), _)
@@ -118,9 +120,49 @@ impl Writer<'_> {
     fn arithmetic(&mut self, op: Op, t: Ty, a: String, b: String) -> String {
         let ty = t.ir(self.types);
         let name = match op {
-            Op::Lt | Op::Le => {
+            Op::Div | Op::Rem => {
+                let nonzero = self.instruction(format!("icmp ne {ty} {b}, 0"));
+                self.guard(nonzero);
+                if t == Ty::I32 {
+                    let ok1 = self.instruction(format!("icmp ne i32 {a}, -2147483648"));
+                    let ok2 = self.instruction(format!("icmp ne i32 {b}, -1"));
+                    let valid = self.instruction(format!("or i1 {ok1}, {ok2}"));
+                    self.guard(valid);
+                }
+                match (op, t == Ty::I32) {
+                    (Op::Div, true) => "sdiv",
+                    (Op::Div, false) => "udiv",
+                    (_, true) => "srem",
+                    _ => "urem",
+                }
+            }
+            Op::BitAnd => "and",
+            Op::BitOr => "or",
+            Op::Xor => "xor",
+            Op::Shl | Op::Shr => {
+                let bits = match t {
+                    Ty::I32 => 32,
+                    Ty::U8 => 8,
+                    _ => 64,
+                };
+                let valid = self.instruction(format!("icmp ult {ty} {b}, {bits}"));
+                self.guard(valid);
+                if op == Op::Shl {
+                    "shl"
+                } else if t == Ty::I32 {
+                    "ashr"
+                } else {
+                    "lshr"
+                }
+            }
+            Op::Lt | Op::Le | Op::Gt | Op::Ge => {
                 let sign = if t == Ty::I32 { "s" } else { "u" };
-                let cmp = if op == Op::Lt { "lt" } else { "le" };
+                let cmp = match op {
+                    Op::Lt => "lt",
+                    Op::Le => "le",
+                    Op::Gt => "gt",
+                    _ => "ge",
+                };
                 return self.instruction(format!("icmp {sign}{cmp} {ty} {a}, {b}"));
             }
             Op::Add => "add",
@@ -128,7 +170,7 @@ impl Writer<'_> {
             Op::Mul => "mul",
             Op::Eq => unreachable!(),
         };
-        if t != Ty::Usize {
+        if t != Ty::Usize || !matches!(op, Op::Add | Op::Mul | Op::Sub) {
             return self.instruction(format!("{name} {ty} {a}, {b}"));
         }
         let pair = self.instruction(format!(
@@ -263,9 +305,19 @@ impl Writer<'_> {
                 }
             }
             Reborrow(_) => x,
-            Load => self.instruction(format!("load {result}, ptr {x}")),
+            Load | SliceBorrow => self.instruction(format!("load {result}, ptr {x}")),
             Store => {
                 let (ty, v) = self.operand(m, args[1]);
+                if let Ty::Struct(id) = args[1].ty(m)
+                    && !self.types.copy(Ty::Struct(id))
+                {
+                    let old = self.instruction(format!("load {ty}, ptr {x}"));
+                    self.line(format!("call void @destroy.{id}({ty} {old})"));
+                    if self.types.lifetime {
+                        let bytes = self.stride(Ty::Struct(id));
+                        self.line(format!("call void @dx_expire(ptr {x}, i64 {bytes}, i32 1)"));
+                    }
+                }
                 self.line(format!("store {ty} {v}, ptr {x}"));
                 "0".into()
             }

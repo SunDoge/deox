@@ -349,10 +349,22 @@ impl Eval<'_> {
                 _ => Err(unsupported()),
             },
             Kind::Builtin(Builtin::Cast(to), args) => match (to, self.expr(&args[0], frame)?) {
-                (Ty::Usize, Value::Int(n)) if n >= 0 => Ok(Value::Usize(n as u64)),
-                (Ty::I32, Value::Usize(n)) if n <= i32::MAX as u64 => Ok(Value::Int(n as i32)),
                 (t, v) if *t == v.ty() => Ok(v),
-                _ => Err(unsupported()),
+                (t, v) => {
+                    let n = match v {
+                        Value::Int(x) if x >= 0 => x as u64,
+                        Value::Byte(x) => x as u64,
+                        Value::Usize(x) | Value::Wide(x) => x,
+                        _ => return Err(unsupported()),
+                    };
+                    match t {
+                        Ty::U8 if n <= u8::MAX as u64 => Ok(Value::Byte(n as u8)),
+                        Ty::I32 if n <= i32::MAX as u64 => Ok(Value::Int(n as i32)),
+                        Ty::Usize => Ok(Value::Usize(n)),
+                        Ty::U64 => Ok(Value::Wide(n)),
+                        _ => Err(unsupported()),
+                    }
+                }
             },
             Kind::Builtin(Builtin::Property(prop, t), _) => {
                 let t = self.types.subst(*t, self.bindings);

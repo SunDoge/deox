@@ -1,3 +1,4 @@
+mod loops;
 use crate::{syntax::*, traits::Solver};
 use std::collections::HashMap;
 
@@ -212,7 +213,7 @@ pub fn check(items: Vec<Function>, types: &Types, solver: &Solver) -> Result<Vec
             for (n, t) in f.params {
                 c.bind(n, false, t)?;
             }
-            let (body, ty) = c.block(f.body)?;
+            let (body, ty) = c.block_hint(f.body, Some(f.ret))?;
             if !types.externals.contains(&sig.name) && ty == Ty::Unit && f.ret != Ty::Unit {
                 return Err(body.end.error("E0106 missing result"));
             }
@@ -333,6 +334,13 @@ pub(crate) fn predicate(
         match &e.kind {
             Kind::Read(_) | Kind::Lit(_) => true,
             Kind::Binary(_, l, r) => scalar(l) && scalar(r),
+            Kind::Builtin(Builtin::Number(..), _) => true,
+            Kind::If(c, y, n) => {
+                scalar(c)
+                    && [y, n]
+                        .iter()
+                        .all(|b| b.stmts.is_empty() && b.tail.as_deref().is_some_and(scalar))
+            }
             _ => false,
         }
     }
@@ -406,6 +414,9 @@ impl<'a> Checker<'a> {
     }
 
     fn block(&mut self, b: Block<Name, Name, Height>) -> Result<(Body, Ty)> {
+        self.block_hint(b, None)
+    }
+    fn block_hint(&mut self, b: Block<Name, Name, Height>, hint: Option<Ty>) -> Result<(Body, Ty)> {
         let mut stmts = vec![];
         let mut exited = false;
         for stmt in b.stmts {
@@ -440,7 +451,7 @@ impl<'a> Checker<'a> {
                     if !m {
                         return Err(n.1.error("E0101 immutable binding"));
                     }
-                    let e = self.expr(e)?;
+                    let e = self.expected(e, false, Some(self.locals[l.0]))?;
                     exited |= e.info == Ty::Never;
                     if matches!(e.kind,Kind::Read(x) if x.0==l.0) && !self.types.copy(e.info) {
                         return Err(e.span.error("E0204 self move"));
@@ -454,7 +465,7 @@ impl<'a> Checker<'a> {
                             .span
                             .error("E0802 use a final expression for the lambda result"));
                     }
-                    let e = self.expr(e)?;
+                    let e = self.expected(e, false, Some(self.locals[0]))?;
                     expect(e.info, self.locals[0], e.span, "E0109 wrong return type")?;
                     exited = true;
                     Stmt::Return(e)
@@ -467,7 +478,10 @@ impl<'a> Checker<'a> {
             };
             stmts.push(s)
         }
-        let tail = b.tail.map(|e| self.expr(*e).map(Box::new)).transpose()?;
+        let tail = b
+            .tail
+            .map(|e| self.expected(*e, false, hint).map(Box::new))
+            .transpose()?;
         let ty = if exited {
             Ty::Never
         } else {
@@ -487,41 +501,92 @@ impl<'a> Checker<'a> {
     fn expr(&mut self, e: Expr<Name, Name, Height>) -> Result<ExprT> {
         self.project(e, false)
     }
+    fn writable(&self, v: &ExprT) -> bool {
+        let mut root = v;
+        while let Kind::Field(inner, ..) = &root.kind {
+            root = inner
+        }
+        if let Ty::Ref(_, m) = root.info
+            && matches!(v.kind, Kind::Field(..))
+        {
+            return m;
+        }
+        if let Kind::Read(l) = root.kind {
+            return self
+                .scopes
+                .iter()
+                .flat_map(|s| s.values())
+                .any(|(id, m)| id.0 == l.0 && *m);
+        }
+        false
+    }
     fn builtin(
         &mut self,
-        op: Builtin,
+        mut op: Builtin,
         args: Vec<Expr<Name, Name, Height>>,
         span: Span,
     ) -> Result<ExprT> {
-        let mut values = vec![];
+        let mut values: Vec<ExprT> = vec![];
         for (i, a) in args.into_iter().enumerate() {
-            let mut v = self.project(a, i == 0 && op.views_first())?;
+            let hint = match (i, op) {
+                (1, Builtin::Store | Builtin::Update(_)) => {
+                    if let Ty::Ref(j, _) = values[0].info {
+                        Some(self.types.elem(j))
+                    } else {
+                        None
+                    }
+                }
+                (
+                    1,
+                    Builtin::IndexRef(_) | Builtin::Slice(_) | Builtin::Index | Builtin::SetIndex,
+                )
+                | (2, Builtin::Slice(_)) => Some(Ty::Usize),
+                (_, Builtin::Array) => values.first().map(|v| v.info),
+                _ => None,
+            };
+            let mut v = self.expected(
+                a,
+                i == 0 && (op.views_first() || op == Builtin::IndexPlace),
+                hint,
+            )?;
+            if i == 0
+                && matches!(
+                    op,
+                    Builtin::IndexPlace | Builtin::IndexRef(_) | Builtin::Slice(_) | Builtin::Index
+                )
+            {
+                if op == Builtin::IndexPlace {
+                    let mutable = match v.info {
+                        Ty::Ref(_, m) | Ty::Slice(_, m) => m,
+                        _ => self.writable(&v),
+                    };
+                    op = Builtin::IndexRef(mutable)
+                }
+                let root = if let Ty::Ref(id, _) = v.info {
+                    self.types.elem(id)
+                } else {
+                    v.info
+                };
+                if self.types.storage_of(root) == Some(Storage::Vec) {
+                    let mutable = matches!(op, Builtin::IndexRef(true) | Builtin::Slice(true));
+                    self.auto_borrow(&mut v, Ty::Ref(self.types.intern(root), mutable))?;
+                    let ty = Ty::Slice(self.types.intern(self.types.stored(root)), mutable);
+                    v = Expr {
+                        info: ty,
+                        span: v.span,
+                        kind: Kind::Builtin(Builtin::Heap(Heap::View(mutable), Ty::Unit), vec![v]),
+                    };
+                }
+            }
             if i == 0
                 && (matches!(op, Builtin::Borrow(true))
                     || matches!(
                         op,
                         Builtin::IndexRef(true) | Builtin::Slice(true) | Builtin::SetIndex
                     ) && matches!(v.info, Ty::Array(..)))
+                && !self.writable(&v)
             {
-                let mut root = &v;
-                while let Kind::Field(inner, ..) = &root.kind {
-                    root = inner
-                }
-                let writable = if let Ty::Ref(_, m) = root.info
-                    && matches!(v.kind, Kind::Field(..))
-                {
-                    m
-                } else if let Kind::Read(l) = root.kind {
-                    self.scopes
-                        .iter()
-                        .flat_map(|s| s.values())
-                        .any(|(id, m)| id.0 == l.0 && *m)
-                } else {
-                    false
-                };
-                if !writable {
-                    return Err(v.span.error("E0301 expected mutable storage"));
-                }
+                return Err(v.span.error("E0301 expected mutable storage"));
             }
             if i == 0
                 && matches!(
@@ -541,21 +606,21 @@ impl<'a> Checker<'a> {
                     kind: Kind::Builtin(Builtin::Borrow(m), vec![v]),
                 };
             }
-            if i > 0
-                && matches!(
-                    op,
-                    Builtin::IndexRef(_) | Builtin::Slice(_) | Builtin::Index | Builtin::SetIndex
-                )
-                && (i == 1 || matches!(op, Builtin::Slice(_)))
-                && matches!(v.kind, Kind::Lit(Value::Int(_)))
-            {
-                v = Expr {
-                    span: v.span,
-                    kind: Kind::Builtin(Builtin::Cast(Ty::Usize), vec![v]),
-                    info: Ty::Usize,
-                }
-            }
             values.push(v)
+        }
+        if let Builtin::Update(bin) = op {
+            let Ty::Ref(j, true) = values[0].info else {
+                return Err(span.error("E0301 expected writable reference"));
+            };
+            let t = self.types.elem(j);
+            if !t.numeric() || values[1].info != t {
+                return Err(span.error("E0109 invalid compound assignment"));
+            }
+            return Ok(Expr {
+                kind: Kind::Builtin(Builtin::Update(bin), values),
+                span,
+                info: Ty::Unit,
+            });
         }
         let info = op
             .result(
@@ -576,6 +641,7 @@ impl<'a> Checker<'a> {
         explicit: Vec<Ty>,
         span: Span,
         lambda: Option<Expr<Name, Name, Height>>,
+        hint: Option<Ty>,
     ) -> Result<ExprT> {
         let mut out = out;
         let mut n = n;
@@ -667,6 +733,11 @@ impl<'a> Checker<'a> {
                 if proto.params.len() != out.len() || !explicit.is_empty() {
                     return Err(n.1.error("E0103 argument count"));
                 }
+                if qual.is_none()
+                    && let Some(t) = proto.params.first()
+                {
+                    self.auto_borrow(&mut out[0], *t)?;
+                }
                 for (arg, t) in out.iter().zip(&proto.params) {
                     expect(
                         arg.info,
@@ -724,6 +795,11 @@ impl<'a> Checker<'a> {
                 return Err(n.1.error("E0103 argument count"));
             }
 
+            if n.0.starts_with('.')
+                && let Some(t) = signature.params.first()
+            {
+                self.auto_borrow(&mut out[0], *t)?;
+            }
             for (a, t) in out.iter().zip(&signature.params) {
                 if !self.types.infer(*t, a.info, &mut vars) {
                     return Err(a.span.error("E0103 argument type"));
@@ -754,7 +830,9 @@ impl<'a> Checker<'a> {
                 let loops = std::mem::take(&mut self.loops);
                 let outer_tries = std::mem::take(&mut self.tries);
                 let nested = std::mem::replace(&mut self.in_lambda, true);
-                let (body, ty) = self.block(body)?;
+                let cb_hint = self.types.subst(cb.ret, &known);
+                let (body, ty) =
+                    self.block_hint(body, (!unresolved(self.types, cb_hint)).then_some(cb_hint))?;
                 self.loops = loops;
                 self.in_lambda = nested;
                 self.tries = outer_tries;
@@ -777,6 +855,14 @@ impl<'a> Checker<'a> {
                     return Err(arg.span.error("E0604 conflicting comptime argument"));
                 }
                 *slot = Some(known);
+            }
+            if vars.iter().any(Option::is_none)
+                && let Some(t) = hint
+            {
+                let mut trial = vars.clone();
+                if self.types.infer(signature.ret, t, &mut trial) {
+                    vars = trial
+                }
             }
             let args = finish(vars, n.1)?;
             self.solver
@@ -802,14 +888,25 @@ impl<'a> Checker<'a> {
         })
     }
     fn project(&mut self, e: Expr<Name, Name, Height>, projection: bool) -> Result<ExprT> {
+        self.expected(e, projection, None)
+    }
+    fn expected(
+        &mut self,
+        e: Expr<Name, Name, Height>,
+        projection: bool,
+        hint: Option<Ty>,
+    ) -> Result<ExprT> {
         let (kind, ty) = match e.kind {
             Kind::Try(body, annotation) => {
+                let annotation = annotation
+                    .or_else(|| hint.filter(|t| self.types.try_parts(*t, e.span).is_ok()));
                 if let Some(t) = annotation {
                     self.types.try_parts(t, e.span)?;
                 }
                 self.tries.push(annotation);
                 self.scopes.push(HashMap::new());
-                let (mut body, success) = self.block(body)?;
+                let success_hint = annotation.map(|t| self.types.args(t)[0]);
+                let (mut body, success) = self.block_hint(body, success_hint)?;
                 let carrier = match self.tries.pop().unwrap() {
                     Some(t) => t,
                     None if !self.in_lambda
@@ -885,7 +982,29 @@ impl<'a> Checker<'a> {
                 let mut seen = vec![false; record.fields.len()];
                 let mut result = Ty::Never;
                 let mut resolved = vec![];
+                let conditional = arms.last().is_some_and(|a| a.name.0.starts_with('$'));
                 for arm in arms {
+                    if arm.name.0.starts_with('$') {
+                        self.scopes.push(HashMap::new());
+                        let (body, ty) = self.block_hint(arm.body, hint)?;
+                        if arm.name.0 == "$diverge" && ty != Ty::Never {
+                            return Err(arm.name.1.error("E0501 let else must exit"));
+                        }
+                        if result == Ty::Never {
+                            result = ty
+                        } else {
+                            expect(ty, result, arm.name.1, "E0105 incompatible arms")?
+                        }
+                        seen.fill(true);
+                        resolved.push(Arm {
+                            name: arm.name,
+                            index: 0,
+                            binding: None,
+                            borrow: false,
+                            body,
+                        });
+                        continue;
+                    }
                     let variant = if let Some((owner, v)) = arm.name.0.split_once("::") {
                         if owner != record.name.0 {
                             return Err(arm.name.1.error("E0501 wrong enum"));
@@ -911,7 +1030,12 @@ impl<'a> Checker<'a> {
                             if n.0 == "_" {
                                 None
                             } else {
-                                if !arm.borrow && !self.types.copy(field) {
+                                if !arm.borrow
+                                    && !self.types.copy(field)
+                                    && (!conditional
+                                        || record.hook.is_some()
+                                        || !self.types.movable(field))
+                                {
                                     return Err(n.1.error("E0503 bind resource by ref"));
                                 }
                                 let ty = if arm.borrow {
@@ -924,7 +1048,7 @@ impl<'a> Checker<'a> {
                         }
                         _ => return Err(arm.name.1.error("E0501 invalid variant pattern")),
                     };
-                    let (body, ty) = self.block(arm.body)?;
+                    let (body, ty) = self.block_hint(arm.body, hint)?;
                     if result == Ty::Never {
                         result = ty
                     } else {
@@ -945,7 +1069,52 @@ impl<'a> Checker<'a> {
                 }
                 (Kind::Match(Box::new(value), resolved), result)
             }
+            Kind::Lit(Value::Int(n)) if n >= 0 && hint.is_some_and(Ty::numeric) => {
+                return integer(n as u64, hint, e.span);
+            }
             Kind::Lit(v) => (Kind::Lit(v), v.ty()),
+            Kind::Builtin(Builtin::Number(v, suffix), _) => {
+                return integer(v, suffix.or(hint), e.span);
+            }
+            Kind::Builtin(Builtin::For(inclusive), args) => {
+                return self.for_loop(args, inclusive, e.span);
+            }
+            Kind::Builtin(Builtin::Hint(t), mut args) => {
+                let v = self.expected(args.remove(0), false, Some(t))?;
+                expect(v.info, t, v.span, "E0109 binding type")?;
+                return Ok(v);
+            }
+            Kind::Builtin(Builtin::Complement, mut args) => {
+                let x = self.expected(args.remove(0), false, hint)?;
+                let t = x.info;
+                let mask = match t {
+                    Ty::I32 => Value::Int(-1),
+                    Ty::Usize => Value::Usize(u64::MAX),
+                    Ty::U64 => Value::Wide(u64::MAX),
+                    Ty::U8 => Value::Byte(255),
+                    _ => return Err(e.span.error("E0109 expected integer")),
+                };
+                let y = Expr {
+                    kind: Kind::Lit(mask),
+                    span: e.span,
+                    info: t,
+                };
+                (Kind::Binary(Op::Xor, Box::new(x), Box::new(y)), t)
+            }
+            Kind::Builtin(Builtin::Array, args) if matches!(hint, Some(Ty::Array(..))) => {
+                let Some(Ty::Array(i, _)) = hint else {
+                    unreachable!()
+                };
+                let args = args
+                    .into_iter()
+                    .map(|a| Expr {
+                        info: a.info,
+                        span: a.span,
+                        kind: Kind::Builtin(Builtin::Hint(self.types.elem(i)), vec![a]),
+                    })
+                    .collect();
+                return self.builtin(Builtin::Array, args, e.span);
+            }
             Kind::Read(n) => {
                 if let Some((i, g)) = self
                     .env
@@ -1004,13 +1173,34 @@ impl<'a> Checker<'a> {
                 (Kind::Inline(vec![], body), t)
             }
             Kind::Invoke(..) => unreachable!(),
-            Kind::Call(n, mut args, mut explicit) => {
+            Kind::Call(mut n, mut args, mut explicit) => {
+                if n.0.starts_with("$case.") || n.0 == "record.$record" {
+                    let id = hint
+                        .and_then(Ty::head)
+                        .ok_or_else(|| n.1.error("E0401 missing contextual type"))?;
+                    let owner = &self.types.records[id].name.0;
+                    n.0 = if let Some(case) = n.0.strip_prefix("$case.") {
+                        if !self.types.records[id].enumeration {
+                            return Err(n.1.error("E0501 expected enum context"));
+                        }
+                        format!("{owner}::{case}")
+                    } else {
+                        format!("record.{owner}")
+                    };
+                }
                 let owner =
                     n.0.strip_prefix("record.")
                         .unwrap_or(&n.0)
                         .split("::")
                         .next()
                         .unwrap();
+                if explicit.is_empty()
+                    && let Some(t) = hint
+                    && t.head().is_some()
+                    && t.head() == self.types.record(owner)
+                {
+                    explicit = self.types.args(t)
+                }
                 if !explicit.is_empty()
                     && let Some(id) = self.types.record(owner)
                 {
@@ -1070,7 +1260,7 @@ impl<'a> Checker<'a> {
                     )];
                     let mut diverged = false;
                     if let Some(arg) = args.into_iter().next() {
-                        let v = self.expr(arg)?;
+                        let v = self.expected(arg, false, self.known(payload, &vars))?;
                         diverged = v.info == Ty::Never;
                         if !self.types.infer(payload, v.info, &mut vars) {
                             return Err(v.span.error("E0103 payload type"));
@@ -1147,7 +1337,7 @@ impl<'a> Checker<'a> {
                         } else {
                             (index, arg)
                         };
-                        let v = self.expr(arg)?;
+                        let v = self.expected(arg, false, self.known(fields[i].1, &vars))?;
                         if !self.types.infer(fields[i].1, v.info, &mut vars) {
                             return Err(v.span.error("E0103 field type"));
                         }
@@ -1183,11 +1373,8 @@ impl<'a> Checker<'a> {
                     } else {
                         None
                     };
-                    let mut out = vec![];
-                    for a in args {
-                        out.push(self.expr(a)?)
-                    }
-                    return self.call(n, out, explicit, e.span, lambda);
+                    let out = self.arguments(&n, args, &explicit, hint)?;
+                    return self.call(n, out, explicit, e.span, lambda, hint);
                 }
             }
             Kind::Field(base, name, _) => {
@@ -1216,6 +1403,11 @@ impl<'a> Checker<'a> {
                     });
                 }
                 let base = match *base {
+                    Expr {
+                        kind: Kind::Builtin(Builtin::Index, args),
+                        span,
+                        ..
+                    } => self.builtin(Builtin::IndexPlace, args, span)?,
                     Expr {
                         kind: Kind::Builtin(Builtin::Load, mut args),
                         ..
@@ -1246,10 +1438,17 @@ impl<'a> Checker<'a> {
             }
             Kind::Trace(..) | Kind::Construct(..) => unreachable!(),
             Kind::Binary(op, l, r) => {
-                let mut l = self.expr(*l)?;
-                let mut r = self.expr(*r)?;
-                l.coerce_literal(r.info);
-                r.coerce_literal(l.info);
+                let numeric = hint.filter(|t| t.numeric());
+                let (l, r) = if matches!(l.kind, Kind::Lit(Value::Int(_)))
+                    && !matches!(r.kind, Kind::Lit(Value::Int(_)))
+                {
+                    let r = self.expected(*r, false, numeric)?;
+                    (self.expected(*l, false, Some(r.info))?, r)
+                } else {
+                    let l = self.expected(*l, false, numeric)?;
+                    let r = self.expected(*r, false, Some(l.info))?;
+                    (l, r)
+                };
                 let mut ty = if matches!(op, Op::Eq) {
                     if !l.info.numeric() && !matches!(l.info, Ty::Never | Ty::Bool) {
                         return Err(l.span.error("E0109 expected scalar"));
@@ -1294,12 +1493,12 @@ impl<'a> Checker<'a> {
                     None
                 };
                 self.scopes.push(HashMap::new());
-                let (y, a) = self.block(y)?;
+                let (y, a) = self.block_hint(y, hint)?;
                 if let Some((_, saved)) = &refinement {
                     self.locals[..saved.len()].copy_from_slice(saved)
                 }
                 self.scopes.push(HashMap::new());
-                let (n, b) = self.block(n)?;
+                let (n, b) = self.block_hint(n, hint)?;
                 let ty = if c.info == Ty::Never {
                     Ty::Never
                 } else if a == Ty::Never {
@@ -1325,5 +1524,174 @@ impl<'a> Checker<'a> {
             info: ty,
             kind,
         })
+    }
+}
+
+fn integer(x: u64, hint: Option<Ty>, span: Span) -> Result<ExprT> {
+    let err = || span.error("E0003 integer literal out of range");
+    let v = match hint {
+        Some(Ty::U8) => Value::Byte(x.try_into().map_err(|_| err())?),
+        Some(Ty::Usize) => Value::Usize(x),
+        Some(Ty::U64) => Value::Wide(x),
+        _ => Value::Int(x.try_into().map_err(|_| err())?),
+    };
+    Ok(Expr {
+        kind: Kind::Lit(v),
+        info: v.ty(),
+        span,
+    })
+}
+
+impl Checker<'_> {
+    fn known(&self, t: Ty, vars: &[Option<Ty>]) -> Option<Ty> {
+        if !self.types.free(t) {
+            return Some(t);
+        }
+        let subst = vars
+            .iter()
+            .map(|v| v.unwrap_or(Ty::Never))
+            .collect::<Vec<_>>();
+        let ty = self.types.subst(t, &subst);
+        (!unresolved(self.types, ty)).then_some(ty)
+    }
+    fn arguments(
+        &mut self,
+        n: &Name,
+        args: Vec<Expr<Name, Name, Height>>,
+        explicit: &[Ty],
+        hint: Option<Ty>,
+    ) -> Result<Vec<ExprT>> {
+        // Hints only flow from known types and earlier arguments. The
+        // normal call resolver remains authoritative for bounds and arity.
+        let mut out = Vec::with_capacity(args.len());
+        let method = n.0.strip_prefix('.');
+        let mut sig = self.defs.get(&n.0);
+        let mut vars = vec![];
+        for (i, arg) in args.into_iter().enumerate() {
+            if i == 0
+                && let Some(method) = method
+            {
+                let recv = match arg {
+                    Expr {
+                        kind: Kind::Builtin(Builtin::Index, args),
+                        span,
+                        ..
+                    } => self.builtin(Builtin::IndexPlace, args, span)?,
+                    arg => self.project(arg, true)?,
+                };
+                let root = if let Ty::Ref(id, _) = recv.info {
+                    self.types.elem(id)
+                } else {
+                    recv.info
+                };
+                sig = root
+                    .head()
+                    .and_then(|id| self.defs.get(&format!("method.{id}.{method}")));
+                if let Some(s) = sig {
+                    vars.resize(s.generics.len(), None);
+                    if let Some(&param) = s.params.first() {
+                        let pat = if let Ty::Ref(id, _) = param {
+                            self.types.elem(id)
+                        } else {
+                            param
+                        };
+                        self.types.infer(pat, root, &mut vars);
+                    }
+                }
+                out.push(recv);
+                continue;
+            }
+            let mut expected = self
+                .callback
+                .filter(|c| c.name.0 == n.0)
+                .and_then(|c| c.params.get(i))
+                .copied();
+            let mut pattern = None;
+            if let Some(s) = sig {
+                if i == 0 {
+                    vars.resize(s.generics.len(), None);
+                    for (slot, t) in vars.iter_mut().zip(explicit) {
+                        *slot = Some(*t)
+                    }
+                    if let Some(t) = hint
+                        && !vars.is_empty()
+                    {
+                        let mut trial = vars.clone();
+                        if self.types.infer(s.ret, t, &mut trial) {
+                            vars = trial
+                        }
+                    }
+                }
+                let pos = i - s
+                    .generics
+                    .iter()
+                    .filter(|g| g.position.is_some_and(|p| p < i))
+                    .count();
+                if let Some(g) = s.generics.iter().find(|g| g.position == Some(i)) {
+                    expected = g.value
+                } else if let Some(&t) = s.params.get(pos) {
+                    pattern = Some(t);
+                    expected = self.known(t, &vars)
+                }
+            }
+            let v = self.expected(arg, false, expected)?;
+            if let Some(t) = pattern
+                && !vars.is_empty()
+            {
+                self.types.infer(t, v.info, &mut vars);
+            }
+            out.push(v);
+        }
+        Ok(out)
+    }
+    fn auto_borrow(&self, v: &mut ExprT, param: Ty) -> Result<()> {
+        let Ty::Ref(_, mutable) = param else {
+            if let Ty::Ref(i, _) = v.info
+                && self.types.copy(self.types.elem(i))
+            {
+                let inner = self.types.elem(i);
+                let old = std::mem::replace(
+                    v,
+                    Expr {
+                        kind: Kind::Lit(Value::Unit),
+                        info: inner,
+                        span: v.span,
+                    },
+                );
+                v.kind = Kind::Builtin(Builtin::Load, vec![old]);
+                return Ok(());
+            }
+            if self.hook && matches!(v.kind, Kind::Read(Local(1))) {
+                return Err(v.span.error("E0204 cannot move destructor receiver"));
+            }
+            if matches!(v.kind, Kind::Field(..)) && !self.types.copy(v.info) {
+                return Err(v.span.error("E0204 cannot move out of a field"));
+            }
+            return Ok(());
+        };
+        let op = if let Ty::Ref(_, w) = v.info {
+            if mutable && !w {
+                return Err(v.span.error("E0301 expected mutable receiver"));
+            }
+            Builtin::Reborrow(mutable)
+        } else {
+            if mutable && matches!(v.kind, Kind::Field(..) | Kind::Read(_)) && !self.writable(v) {
+                return Err(v.span.error("E0301 expected mutable receiver"));
+            }
+            Builtin::Borrow(mutable)
+        };
+        let info = op
+            .result(&[v.info], self.types)
+            .map_err(|s| v.span.error(s))?;
+        let old = std::mem::replace(
+            v,
+            Expr {
+                kind: Kind::Lit(Value::Unit),
+                info,
+                span: v.span,
+            },
+        );
+        v.kind = Kind::Builtin(op, vec![old]);
+        Ok(())
     }
 }

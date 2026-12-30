@@ -205,6 +205,7 @@ impl Types {
             (Capacity | Limit, []) if buffer => Ok(Ty::Usize),
             (Reserve, [Ty::Usize]) if *mutable && buffer => Ok(Ty::Bool),
             (Push, [x]) if *mutable && vector && *x == elem => Ok(Ty::Unit),
+            (Reverse, []) if *mutable && vector => Ok(Ty::Unit),
             (Pop, []) if *mutable && vector => Ok(elem),
             (Append, [Ty::Slice(j, false)])
                 if *mutable && kind == Storage::String && self.elem(*j) == Ty::U8 =>

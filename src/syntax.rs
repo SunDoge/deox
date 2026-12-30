@@ -43,6 +43,15 @@ pub enum Ty {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
+    Div,
+    Rem,
+    Gt,
+    Ge,
+    BitAnd,
+    BitOr,
+    Xor,
+    Shl,
+    Shr,
     Mul,
     Sub,
     Lt,
@@ -55,6 +64,8 @@ pub enum Op {
 pub enum Value {
     Unit,
     Int(i32),
+    Byte(u8),
+    Wide(u64),
     Usize(u64),
     Bool(bool),
 }
@@ -66,23 +77,50 @@ impl Value {
         if op == Op::Eq {
             return Some(Self::Bool(self == rhs));
         }
+        macro_rules! compute {
+            ($a:ident,$b:ident,$ty:ty,$kind:ident,$checked:expr) => {{
+                let a = $a;
+                let b = $b;
+                Some(match op {
+                    Op::Add => Self::$kind(if $checked {
+                        a.checked_add(b)?
+                    } else {
+                        a.wrapping_add(b)
+                    }),
+                    Op::Sub => Self::$kind(if $checked {
+                        a.checked_sub(b)?
+                    } else {
+                        a.wrapping_sub(b)
+                    }),
+                    Op::Mul => Self::$kind(if $checked {
+                        a.checked_mul(b)?
+                    } else {
+                        a.wrapping_mul(b)
+                    }),
+                    Op::Div => Self::$kind(a.checked_div(b)?),
+                    Op::Rem => Self::$kind(a.checked_rem(b)?),
+                    Op::BitAnd => Self::$kind(a & b),
+                    Op::BitOr => Self::$kind(a | b),
+                    Op::Xor => Self::$kind(a ^ b),
+                    Op::Shl | Op::Shr => {
+                        if b as u64 >= <$ty>::BITS as u64 {
+                            return None;
+                        }
+                        Self::$kind(if op == Op::Shl { a << b } else { a >> b })
+                    }
+                    Op::Lt => Self::Bool(a < b),
+                    Op::Le => Self::Bool(a <= b),
+                    Op::Gt => Self::Bool(a > b),
+                    Op::Ge => Self::Bool(a >= b),
+                    Op::Eq => unreachable!(),
+                })
+            }};
+        }
         match (self, rhs) {
-            (Self::Int(a), Self::Int(b)) => Some(match op {
-                Op::Add => Self::Int(a.wrapping_add(b)),
-                Op::Sub => Self::Int(a.wrapping_sub(b)),
-                Op::Mul => Self::Int(a.wrapping_mul(b)),
-                Op::Lt => Self::Bool(a < b),
-                Op::Le => Self::Bool(a <= b),
-                Op::Eq => unreachable!(),
-            }),
-            (Self::Usize(a), Self::Usize(b)) => Some(match op {
-                Op::Add => Self::Usize(a.checked_add(b)?),
-                Op::Sub => Self::Usize(a.checked_sub(b)?),
-                Op::Mul => Self::Usize(a.checked_mul(b)?),
-                Op::Lt => Self::Bool(a < b),
-                Op::Le => Self::Bool(a <= b),
-                Op::Eq => unreachable!(),
-            }),
+            (Self::Int(a), Self::Int(b)) => compute!(a, b, i32, Int, false),
+            (Self::Byte(a), Self::Byte(b)) => compute!(a, b, u8, Byte, false),
+            (Self::Wide(a), Self::Wide(b)) => compute!(a, b, u64, Wide, false),
+            (Self::Usize(a), Self::Usize(b)) => compute!(a, b, u64, Usize, true),
             _ => None,
         }
     }
@@ -90,6 +128,8 @@ impl Value {
         match self {
             Self::Unit => Ty::Unit,
             Self::Int(_) => Ty::I32,
+            Self::Byte(_) => Ty::U8,
+            Self::Wide(_) => Ty::U64,
             Self::Usize(_) => Ty::Usize,
             Self::Bool(_) => Ty::Bool,
         }
@@ -254,6 +294,12 @@ pub enum Kind<L, D, T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
+    // Context-sensitive syntax eliminated during type checking.
+    Number(u64, Option<Ty>),
+    For(bool),
+    Update(Op),
+    Hint(Ty),
+    Complement,
     Text(usize),
     Heap(Heap, Ty),
     Eval,
@@ -272,6 +318,8 @@ pub enum Builtin {
     Store,
     Slice(bool),
     IndexRef(bool),
+    IndexPlace,
+    SliceBorrow,
     Index,
     SetIndex,
     Len,
@@ -301,6 +349,7 @@ pub enum Heap {
     Reserve,
     Push,
     Pop,
+    Reverse,
     Append,
     Clear,
     BoxInit(bool),

@@ -2,6 +2,8 @@
 
 用稳定版 Rust 实现的 Deox 原生编译器，支持多文件源码包，当前推进至 M8。运行平台为 Linux x86-64。
 
+从 [像素遍历示例](examples/modern.dx) 了解方法调用、枚举解构和容器遍历。语法规则见 [表达式与控制流](spec/syntax.md)。
+
 ## Rust 互操作
 
 使用 `export fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。

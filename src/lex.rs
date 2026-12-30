@@ -48,7 +48,7 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
                 }
             }
             Some(b'0'..=b'9') => {
-                while i < b.len() && b[i].is_ascii_digit() {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
                     i += 1
                 }
             }
@@ -84,8 +84,16 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
             }
             Some(b'#') if b.get(i + 1) == Some(&b'[') => i += 1,
             Some(b':') if b.get(i + 1) == Some(&b':') => i += 2,
-            Some(b'.') if b.get(i + 1) == Some(&b'.') => i += 2,
-            Some(b'<') if b.get(i + 1) == Some(&b'=') => i += 2,
+            Some(b'.') if b.get(i + 1) == Some(&b'.') => {
+                i += if b.get(i + 2) == Some(&b'=') { 3 } else { 2 }
+            }
+            Some(b'<') if b.get(i + 1..i + 3) == Some(b"<=") => i += 3,
+            Some(b'<' | b'!' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^')
+                if b.get(i + 1) == Some(&b'=') =>
+            {
+                i += 2
+            }
+            Some(b'!' | b'~' | b'^' | b'|' | b'%' | b'/') => i += 1,
             Some(b'-') if b.get(i + 1) == Some(&b'>') => i += 2,
             Some(b'>' | b'[' | b']' | b'&' | b'*' | b'-' | b'<') => i += 1,
             Some(b'=') if matches!(b.get(i + 1), Some(b'=' | b'>')) => i += 2,

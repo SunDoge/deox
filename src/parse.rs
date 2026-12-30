@@ -1,8 +1,10 @@
+mod expressions;
 mod type_fn;
 use crate::{
     lex::{Token, lex},
     syntax::*,
 };
+use expressions::*;
 
 type Ast = Expr<Name, Name, Height>;
 
@@ -110,7 +112,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             if !p.at("fn") {
                 return Err(p.cur().span.error("E0504 expected export fn"));
             }
-            let f = p.function(None, false)?;
+            let f = p.function(None, false, false)?;
             if !f.generics.is_empty() || f.name.0 == "main" {
                 return Err(f
                     .name
@@ -300,7 +302,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             match tr.as_deref() {
                 Some("Copy") => (),
                 Some("Drop") => {
-                    let mut f = p.function(Some(owner), true)?;
+                    let mut f = p.function(Some(owner), true, false)?;
                     if f.name.0 != "drop" || f.params.len() != 1 || f.ret != Ty::Unit {
                         return Err(span.error("E0203 expected fn drop(self)"));
                     }
@@ -310,7 +312,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
                 }
                 name => {
                     while !p.at("}") {
-                        let mut f = p.function(Some(owner), false)?;
+                        let mut f = p.function(Some(owner), false, name.is_none())?;
                         if f.callback.is_some() && name.is_some() {
                             return Err(f.name.1.error("E0801 trailing callback on trait method"));
                         }
@@ -324,7 +326,15 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
                         f.name.0 = if let Some(n) = name {
                             format!("impl.{n}.{}.{}", functions.len(), f.name.0)
                         } else {
-                            format!("method.{}.{}", owner.head().unwrap(), f.name.0)
+                            let kind = if f.params.first().is_some_and(|(n, _)| n.0 == "self") {
+                                "method"
+                            } else {
+                                if !imp.permutation.iter().copied().eq(0..imp.generics.len()) {
+                                    return Err(f.name.1.error("E0401 associated function requires parameters in declaration order"));
+                                }
+                                "static"
+                            };
+                            format!("{kind}.{}.{}", owner.head().unwrap(), f.name.0)
                         };
                         functions.push(f)
                     }
@@ -340,7 +350,7 @@ pub fn parse(src: &str, file: impl Fn(usize) -> u32) -> Result<Program> {
             if p.eat("async") {
                 async_bodies.push(functions.len())
             }
-            functions.push(p.function(None, false)?)
+            functions.push(p.function(None, false, false)?)
         }
     }
     let mut types = p.types;
@@ -501,9 +511,21 @@ impl<'a> Parser<'a> {
                 .ok_or_else(|| t.span.error("E0604 expected i32 constant"))?;
             self.pos += 1;
             Ty::Const(Value::Int(n))
-        } else if let Ok(v) = t.text.parse::<i32>() {
+        } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
+            let (v, ty) = number(t)?;
             self.pos += 1;
-            Ty::Const(Value::Int(v))
+            Ty::Const(match ty {
+                Some(Ty::Usize) => Value::Usize(v),
+                Some(Ty::U64) => Value::Wide(v),
+                Some(Ty::U8) => Value::Byte(
+                    v.try_into()
+                        .map_err(|_| t.span.error("E0003 u8 literal out of range"))?,
+                ),
+                _ => Value::Int(
+                    v.try_into()
+                        .map_err(|_| t.span.error("E0003 i32 literal out of range"))?,
+                ),
+            })
         } else if let Some(i) = self
             .generics
             .iter()
@@ -560,10 +582,13 @@ impl<'a> Parser<'a> {
             {
                 Length::Param(i)
             } else {
-                Length::Fixed(tok.text.parse::<u32>().map_err(|_| {
-                    tok.span
-                        .error("E0002 expected array length or comptime usize")
-                })? as u64)
+                let (len, suffix) = number(tok)?;
+                if !matches!(suffix, None | Some(Ty::Usize)) || len > u32::MAX as u64 {
+                    return Err(tok
+                        .span
+                        .error("E0002 expected array length or comptime usize"));
+                }
+                Length::Fixed(len)
             };
             self.pos += 1;
             self.need("]")?;
@@ -719,8 +744,7 @@ impl<'a> Parser<'a> {
                     .as_deref_mut()
                     .ok_or_else(|| n.1.error("E0801 add #[trailing] to enable a callback"))?;
                 let args = p.list(|p| p.ty())?;
-                p.need("->")?;
-                let ret = p.ty()?;
+                let ret = if p.eat("->") { p.ty()? } else { Ty::Unit };
                 if !p.at(")") {
                     return Err(n.1.error("E0801 callback must be last"));
                 }
@@ -743,15 +767,10 @@ impl<'a> Parser<'a> {
         if owner.is_some() && params.is_empty() {
             return Err(self.cur().span.error("E0203 expected self"));
         }
-        let ret = if hook && self.at("{") {
-            Ty::Unit
-        } else {
-            self.need("->")?;
-            self.ty()?
-        };
+        let ret = if self.eat("->") { self.ty()? } else { Ty::Unit };
         Ok((params, ret))
     }
-    fn function(&mut self, owner: Option<Ty>, hook: bool) -> Result<Function> {
+    fn function(&mut self, owner: Option<Ty>, hook: bool, inherent: bool) -> Result<Function> {
         let mut attrs = vec![];
         let mut saved = vec![];
         let mut trailing = false;
@@ -786,9 +805,15 @@ impl<'a> Parser<'a> {
         if owner.is_none() {
             self.parameters(true)?
         }
+        let associated = inherent
+            && self.at("(")
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| !matches!(t.text, "self" | "&"));
         let mut callback = None;
         let (params, ret) = self.signature(
-            owner,
+            if associated { None } else { owner },
             hook,
             trailing.then_some(&mut callback),
             owner.is_none(),
@@ -833,49 +858,55 @@ impl<'a> Parser<'a> {
         let mut tail = None;
         while !self.at("}") {
             let tok = self.cur();
-            let stmt = if self.eat("while") {
+            let stmt = if self.eat("for") {
+                Stmt::Discard(self.for_loop(d, tok.span)?)
+            } else if self.eat("while") {
                 let c = self.expr_mode(0, d + 1, true)?;
                 Stmt::While(c, self.block(d + 1)?)
             } else if self.eat("break") || self.eat("continue") {
                 Stmt::Jump(tok.text == "break", tok.span)
+            } else if self.at("let")
+                && (self.tokens[self.pos + 1].text == "."
+                    || self
+                        .tokens
+                        .get(self.pos + 2)
+                        .is_some_and(|t| matches!(t.text, "(" | "::")))
+            {
+                self.pos += 1;
+                let (binding, value) = self.pattern_test(d, true)?;
+                Stmt::Let(binding.unwrap(), false, value)
             } else if self.eat("let") {
                 let m = self.eat("mut");
                 let n = self.name()?;
                 if self.cur().newline {
                     return Err(self.cur().span.error("E0002 expected '=' on same line"));
                 }
+                let ty = if self.eat(":") {
+                    Some(self.ty()?)
+                } else {
+                    None
+                };
                 self.need("=")?;
-                Stmt::Let(n, m, self.expr(0, d)?)
+                let e = self.expr(0, d)?;
+                let e = if let Some(t) = ty {
+                    let h = e.info;
+                    node(Kind::Builtin(Builtin::Hint(t), vec![e]), n.1, h)
+                } else {
+                    e
+                };
+                Stmt::Let(n, m, e)
             } else if self.eat("return") {
-                if self.cur().newline {
-                    return Err(self.cur().span.error("E0002 expected return value"));
-                }
-                Stmt::Return(self.expr(0, d)?)
-            } else if self
-                .tokens
-                .get(self.pos + 1)
-                .is_some_and(|t| t.text == "=" && !t.newline)
-            {
-                let n = self.name()?;
-                self.need("=")?;
-                Stmt::Set(n, self.expr(0, d)?)
+                Stmt::Return(if self.cur().newline || self.at("}") || self.at(";") {
+                    literal(Value::Unit, tok.span)
+                } else {
+                    self.expr(0, d)?
+                })
             } else {
                 let e = self.expr(0, d)?;
-                if self.at("=") && !self.cur().newline {
-                    self.pos += 1;
-                    let rhs = self.expr(0, d)?;
-                    let info = e.info.max(rhs.info) + 1;
-                    let (op, mut args) = match e.kind {
-                        Kind::Builtin(Builtin::Load, a) => (Builtin::Store, a),
-                        Kind::Builtin(Builtin::Index, a) => (Builtin::SetIndex, a),
-                        _ => return Err(e.span.error("E0002 invalid assignment target")),
-                    };
-                    args.push(rhs);
-                    Stmt::Discard(Expr {
-                        span: e.span,
-                        info,
-                        kind: Kind::Builtin(op, args),
-                    })
+                if !self.cur().newline
+                    && let Some(op) = self.assignment_op()
+                {
+                    self.assignment(e, d, op)?
                 } else {
                     if self.at("}") {
                         tail = Some(Box::new(e));
@@ -973,7 +1004,7 @@ impl<'a> Parser<'a> {
             )
         } else if self.eat("comptime") {
             let is_if = self.at("if");
-            let mut e = self.expr_mode(4, d + 1, before_block)?;
+            let mut e = self.expr_mode(11, d + 1, before_block)?;
             height += e.info;
             if is_if {
                 if let Kind::If(c, _, _) = &mut e.kind {
@@ -1009,19 +1040,7 @@ impl<'a> Parser<'a> {
             self.need("{")?;
             let mut arms = vec![];
             while !self.eat("}") {
-                let mut name = self.name()?;
-                if self.eat("::") {
-                    name.0 = format!("{}::{}", name.0, self.name()?.0)
-                }
-                let mut borrow = false;
-                let binding = if self.eat("(") {
-                    borrow = self.eat("ref");
-                    let n = self.name()?;
-                    self.need(")")?;
-                    Some(n)
-                } else {
-                    None
-                };
+                let (name, binding, borrow) = self.pattern()?;
                 self.need("=>")?;
                 let body = if self.at("{") {
                     self.block(d + 1)?
@@ -1047,9 +1066,33 @@ impl<'a> Parser<'a> {
                 }
             }
             Kind::Match(Box::new(scrutinee), arms)
+        } else if self.eat("!") || self.eat("-") || self.eat("~") {
+            if t.text == "-"
+                && self.cur().text.starts_with(|c: char| c.is_ascii_digit())
+                && matches!(number(self.cur())?, (2147483648, None | Some(Ty::I32)))
+            {
+                self.pos += 1;
+                Kind::Lit(Value::Int(i32::MIN))
+            } else {
+                let v = self.expr_mode(11, d + 1, before_block)?;
+                height += v.info;
+                match t.text {
+                    "!" => Kind::Binary(
+                        Op::Eq,
+                        Box::new(v),
+                        Box::new(literal(Value::Bool(false), t.span)),
+                    ),
+                    "-" => Kind::Binary(
+                        Op::Sub,
+                        Box::new(literal(Value::Int(0), t.span)),
+                        Box::new(v),
+                    ),
+                    _ => Kind::Builtin(Builtin::Complement, vec![v]),
+                }
+            }
         } else if self.eat("&") || self.eat("*") {
             let m = t.text == "&" && self.eat("mut");
-            let base = self.expr_mode(4, d + 1, before_block)?;
+            let base = self.expr_mode(11, d + 1, before_block)?;
             height += base.info;
             if t.text == "&" {
                 match base.kind {
@@ -1077,6 +1120,11 @@ impl<'a> Parser<'a> {
                 }
             }
             Kind::Builtin(Builtin::Array, args)
+        } else if self.at("if") && self.tokens[self.pos + 1].text == "let" {
+            self.pos += 2;
+            let (_, v) = self.pattern_test(d, false)?;
+            height = v.info;
+            v.kind
         } else if self.eat("if") {
             let cond = self.expr_mode(0, d + 1, true)?;
             let yes = self.block(d + 1)?;
@@ -1124,13 +1172,22 @@ impl<'a> Parser<'a> {
             Kind::Lit(Value::Bool(t.text == "true"))
         } else if t.text.starts_with(|c: char| c.is_ascii_digit()) {
             self.pos += 1;
-            Kind::Lit(Value::Int(
-                t.text
-                    .parse()
-                    .map_err(|_| t.span.error("E0003 i32 literal out of range"))?,
-            ))
+            let (v, suffix) = number(t)?;
+            match suffix {
+                None if v <= i32::MAX as u64 => Kind::Lit(Value::Int(v as i32)),
+                _ => Kind::Builtin(Builtin::Number(v, suffix), vec![]),
+            }
         } else {
-            let mut n = if self.eat("i32") {
+            let dot = self.eat(".");
+            let mut n = if dot {
+                if self.at("{") {
+                    Name("$record".into(), t.span)
+                } else {
+                    let mut name = self.name()?;
+                    name.0.insert_str(0, "$case.");
+                    name
+                }
+            } else if self.eat("i32") {
                 Name("i32".into(), t.span)
             } else {
                 self.name()?
@@ -1147,16 +1204,34 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            if self.at(".")
+                && !self.cur().newline
+                && let Some(id) = self.names.iter().position(|&name| name == n.0)
+                && self
+                    .tokens
+                    .get(self.pos + 2)
+                    .is_some_and(|t| matches!(t.text, "(" | "{"))
+            {
+                self.pos += 1;
+                let member = self.name()?;
+                n.0 = format!("static.{id}.{}", member.0);
+            }
             if !explicit.is_empty() && !self.at("(") && !self.at("{") {
                 return Err(n.1.error("E0401 expected generic call"));
             }
-            if self.at("{") && self.names.contains(&n.0.as_str()) && !self.cur().newline {
+            if self.at("{")
+                && (n.0 == "$record" || self.names.contains(&n.0.as_str()))
+                && !self.cur().newline
+            {
                 self.pos += 1;
                 let mut args = vec![];
                 while !self.eat("}") {
                     let field = self.name()?;
-                    self.need(":")?;
-                    let a = self.expr(0, d + 1)?;
+                    let a = if self.eat(":") {
+                        self.expr(0, d + 1)?
+                    } else {
+                        node(Kind::Read(field.clone()), field.1, 1)
+                    };
                     height = height.max(1 + a.info);
                     args.push(Expr {
                         span: field.1,
@@ -1173,7 +1248,7 @@ impl<'a> Parser<'a> {
                 let args = self.list(|p| p.expr(0, d + 1))?;
                 height += args.iter().map(|a| a.info).max().unwrap_or(0);
                 Kind::Call(n, args, explicit)
-            } else if self.at("{") && !before_block && !self.cur().newline {
+            } else if dot || self.at("{") && !before_block && !self.cur().newline {
                 Kind::Call(n, vec![], explicit)
             } else {
                 Kind::Read(n)
@@ -1225,8 +1300,22 @@ impl<'a> Parser<'a> {
             }
             if self.eat("[") {
                 let mut args = vec![left, self.expr(0, d + 1)?];
-                let op = if self.eat("..") {
-                    args.push(self.expr(0, d + 1)?);
+                let inclusive = self.at("..=");
+                let op = if self.eat("..") || self.eat("..=") {
+                    let mut end = self.expr(0, d + 1)?;
+                    if inclusive {
+                        let h = end.info;
+                        end = node(
+                            Kind::Binary(
+                                Op::Add,
+                                Box::new(end),
+                                Box::new(literal(Value::Usize(1), t.span)),
+                            ),
+                            t.span,
+                            h + 1,
+                        )
+                    }
+                    args.push(end);
                     Builtin::Slice(false)
                 } else {
                     Builtin::Index
@@ -1270,34 +1359,46 @@ impl<'a> Parser<'a> {
                 };
                 continue;
             }
-            let (op, bp) = match self.cur().text {
-                "*" => (Op::Mul, 3),
-                "-" => (Op::Sub, 2),
-                "<" => (Op::Lt, 1),
-                "<=" => (Op::Le, 1),
-                "+" => (Op::Add, 2),
-                "==" => (Op::Eq, 1),
-                _ => break,
+            let Some((symbol, op, bp, width)) = self.infix() else {
+                break;
             };
             if bp < min {
                 break;
             }
-            if eq {
+            if eq && bp == 3 {
                 return Err(self.cur().span.error("E0002 chained equality"));
             }
-
-            eq = bp == 1;
-            self.pos += 1;
+            eq = bp == 3;
+            self.pos += width;
             let right = self.expr_mode(bp + 1, d + 1, before_block)?;
             height = 1 + left.info.max(right.info);
             if height > 128 {
                 return Err(self.cur().span.error("E0002 expression too deep"));
             }
-            left = Expr {
-                span: t.span.to(right.span),
-                kind: Kind::Binary(op, Box::new(left), Box::new(right)),
-                info: height,
+            let span = t.span.to(right.span);
+            let kind = match symbol {
+                "&&" => Kind::If(
+                    Box::new(left),
+                    tail(right),
+                    tail(literal(Value::Bool(false), span)),
+                ),
+                "||" => Kind::If(
+                    Box::new(left),
+                    tail(literal(Value::Bool(true), span)),
+                    tail(right),
+                ),
+                "!=" => Kind::Binary(
+                    Op::Eq,
+                    Box::new(node(
+                        Kind::Binary(Op::Eq, Box::new(left), Box::new(right)),
+                        span,
+                        height,
+                    )),
+                    Box::new(literal(Value::Bool(false), span)),
+                ),
+                _ => Kind::Binary(op, Box::new(left), Box::new(right)),
             };
+            left = node(kind, span, height);
         }
         Ok(left)
     }

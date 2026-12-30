@@ -290,6 +290,32 @@ impl Builder<'_> {
                 self.owned.truncate(depth);
                 return finish.or(end);
             }
+            Kind::Builtin(Builtin::Update(op), args) => {
+                // Freeze the address and read its old value before RHS side effects.
+                let ptr = self.temp(args[0].info);
+                if let Kind::Read(l) = args[0].kind {
+                    self.assign(b, ptr, Rvalue::Use(Operand::Inspect(l, args[0].span)));
+                } else {
+                    b = self.lower_into(&args[0], ptr, b)?;
+                }
+                self.own(ptr);
+                let p = Operand::Inspect(ptr, e.span);
+                let old = self.temp(args[1].info);
+                self.assign(b, old, Rvalue::Builtin(Builtin::Load, vec![p], e.span));
+                let (rhs, next) = self.operand(&args[1], b)?;
+                b = next;
+                let value = self.temp(args[1].info);
+                self.assign(
+                    b,
+                    value,
+                    Rvalue::Builtin(
+                        Builtin::Arithmetic(*op),
+                        vec![Operand::Copy(old), rhs],
+                        e.span,
+                    ),
+                );
+                Rvalue::Builtin(Builtin::Store, vec![p, Operand::Copy(value)], e.span)
+            }
             Kind::Builtin(op, args) => {
                 let mut values = vec![];
                 for (i, arg) in args.iter().enumerate() {
@@ -413,7 +439,12 @@ impl Builder<'_> {
                         let r = if arm.borrow {
                             Rvalue::Address(source, vec![arm.index], false, true)
                         } else {
-                            Rvalue::Field(source, vec![arm.index])
+                            let from = if self.types.copy(self.m.locals[l.0]) {
+                                source
+                            } else {
+                                self.take(owner, arm.name.1)
+                            };
+                            Rvalue::Field(from, vec![arm.index])
                         };
                         self.assign(start, l, r);
                         self.own(l)

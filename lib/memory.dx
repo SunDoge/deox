@@ -27,6 +27,8 @@ impl Allocation {
     fn bytes_mut(&mut self)->&mut [u8] { mem_view_mut(self) }
 }
 impl<T> Box<T> {
+    #[trailing]
+    fn init_in(a:Allocator,build:fn()->T)->Box<T> { box_in(a,build()) }
     fn get(&self)->&T { mem_ref(self) }
     fn get_mut(&mut self)->&mut T { mem_ref_mut(self) }
 }
@@ -34,6 +36,8 @@ impl<T> Box<T> {
 fn vec_in<T:Move>(a:Allocator)->Vec<T> { mem_vec::<T>(a.limit) }
 fn vec<T:Move>()->Vec<T> { vec_in::<T>(allocator()) }
 impl<T:Move> Vec<T> {
+    fn new()->Vec<T> { vec::<T>() }
+    fn new_in(a:Allocator)->Vec<T> { vec_in::<T>(a) }
     fn allocator(&self)->Allocator { Allocator(mem_limit(self)) }
     fn capacity(&self)->usize { mem_capacity(self) }
     fn as_slice(&self)->&[T] { mem_view(self) }
@@ -66,6 +70,8 @@ fn string(bytes:&[u8])->String {
     s
 }
 impl String {
+    fn new()->String { string_in(allocator()) }
+    fn new_in(a:Allocator)->String { string_in(a) }
     fn allocator(&self)->Allocator { Allocator(mem_limit(self)) }
     fn capacity(&self)->usize { mem_capacity(self) }
     fn as_bytes(&self)->&[u8] { mem_view(self) }

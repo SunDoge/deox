@@ -128,6 +128,42 @@ impl Writer<'_> {
                 self.line(format!("store i64 {next}, ptr {lp}"));
                 "0".into()
             }
+            // Consuming iteration reverses once and then pops in source
+            // order. The remaining prefix is always owned by the Vec.
+            Reverse => {
+                let label = self.id;
+                let half = self.instruction(format!("lshr i64 {n}, 1"));
+                if self.types.lifetime {
+                    let stride = self.stride(element);
+                    let bytes = self.instruction(format!("mul i64 {n}, {stride}"));
+                    self.line(format!(
+                        "call void @dx_expire(ptr {data}, i64 {bytes}, i32 2)"
+                    ));
+                }
+                writeln!(
+                    self.out,
+                    "  br label %rev.init{label}
+rev.init{label}:
+  br label %rev.test{label}
+rev.test{label}:
+  %idx{label} = phi i64 [0, %rev.init{label}], [%next{label}, %rev.swap{label}]
+  %more{label} = icmp ult i64 %idx{label}, {half}
+  br i1 %more{label}, label %rev.swap{label}, label %rev.end{label}
+rev.swap{label}:
+  %next{label} = add i64 %idx{label}, 1
+  %back{label} = sub i64 {n}, %next{label}
+  %left{label} = getelementptr {elem}, ptr {data}, i64 %idx{label}
+  %right{label} = getelementptr {elem}, ptr {data}, i64 %back{label}
+  %a.rev{label} = load {elem}, ptr %left{label}
+  %b.rev{label} = load {elem}, ptr %right{label}
+  store {elem} %b.rev{label}, ptr %left{label}
+  store {elem} %a.rev{label}, ptr %right{label}
+  br label %rev.test{label}
+rev.end{label}:"
+                )
+                .unwrap();
+                "0".into()
+            }
             Pop => {
                 let ok = self.instruction(format!("icmp ne i64 {n}, 0"));
                 self.guard(ok);

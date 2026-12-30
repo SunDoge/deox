@@ -16,11 +16,9 @@ struct Sample { tag: u8, value: i32, count: usize }
 
 extern "C" fn rust_sum(data: &[u8]) -> i32;
 
-export fn dx_update(sample: &mut Sample, data: &[u8]) -> () {
-    let value = &mut sample.value
-    *value = sample.value + rust_sum(data)
-    let count = &mut sample.count
-    *count = data.len()
+export fn dx_update(sample: &mut Sample, data: &[u8]) {
+    sample.value += rust_sum(data)
+    sample.count = data.len()
 }
 ```
 

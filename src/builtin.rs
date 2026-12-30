@@ -21,6 +21,7 @@ impl Builtin {
                     | Heap::Limit
                     | Heap::Reserve
                     | Heap::Push
+                    | Heap::Reverse
                     | Heap::Pop
                     | Heap::Append
                     | Heap::Clear
@@ -33,6 +34,7 @@ impl Builtin {
                 | Self::SetIndex
                 | Self::Load
                 | Self::Store
+                | Self::Update(_)
                 | Self::Len
                 | Self::Slice(_)
         )
@@ -61,11 +63,15 @@ impl Builtin {
             {
                 Ok(Ty::Usize)
             }
-            (Eval, [t @ (Ty::I32 | Ty::Usize | Ty::Bool | Ty::Unit)]) => Ok(*t),
+            (Eval, [t @ (Ty::I32 | Ty::Usize | Ty::Bool | Ty::Unit | Ty::U8 | Ty::U64)]) => Ok(*t),
             (Reborrow(m), [Ty::Ref(i, writable)]) if !m || *writable => Ok(Ty::Ref(*i, m)),
             (Borrow(m), [t]) => Ok(Ty::Ref(types.intern(*t), m)),
+            (SliceBorrow, [Ty::Ref(i, m)]) => match types.elem(*i) {
+                Ty::Slice(element, write) if !m || write => Ok(Ty::Slice(element, *m)),
+                _ => Err("expected compatible slice reference"),
+            },
             (Load, [Ty::Ref(i, _)]) if types.copy(types.elem(*i)) => Ok(types.elem(*i)),
-            (Store, [Ty::Ref(i, true), v]) if types.elem(*i) == *v && types.copy(*v) => {
+            (Store, [Ty::Ref(i, true), v]) if types.elem(*i) == *v && types.movable(*v) => {
                 Ok(Ty::Unit)
             }
             (Array, [first, ..]) if types.copy(*first) && args.iter().all(|a| a == first) => Ok(
@@ -73,13 +79,14 @@ impl Builtin {
             ),
             (Cast(t), [from]) if from.numeric() && t.numeric() => Ok(t),
             (Assert, [Ty::Bool]) => Ok(Ty::Unit),
-            (Arithmetic(op), [a, b]) if a == b && a.numeric() => {
-                Ok(if matches!(op, Op::Lt | Op::Le | Op::Eq) {
+            (Arithmetic(op), [a, b]) if a == b && a.numeric() => Ok(
+                if matches!(op, Op::Lt | Op::Le | Op::Gt | Op::Ge | Op::Eq) {
                     Ty::Bool
                 } else {
                     *a
-                })
-            }
+                },
+            ),
+            (Len, [Ty::Ref(i, _)]) if matches!(types.elem(*i), Ty::Array(..)) => Ok(Ty::Usize),
             (Len, [Ty::Array(..) | Ty::Slice(..)]) => Ok(Ty::Usize),
             (IndexRef(_) | Index | Slice(_) | SetIndex, [base, Ty::Usize, rest @ ..]) => {
                 let (i, writable) = match base {

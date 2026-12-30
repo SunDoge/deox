@@ -1,0 +1,33 @@
+mod memory;
+
+struct Pixel { red: u8, green: u8 }
+
+impl Pixel {
+    fn brighten(&mut self, delta: u8) {
+        if delta == 0 { return }
+        self.red += delta
+    }
+}
+
+fn pixel(red: u8) -> Option<Pixel> {
+    if red == 0 { return .None }
+    .Some(.{ red, green: 2 })
+}
+
+fn main() -> i32 {
+    let mut pixels: Vec<Pixel> = Vec::<Pixel>.new_in(allocator())
+    for i in 0..=2 {
+        let .Some(p) = pixel(u8(i)) else { continue }
+        pixels.push(p)
+    }
+    for p in &mut pixels {
+        p.brighten(18)
+    }
+    pixels[0].red += 1
+    let mut total = 0
+    for (i, p) in pixels.enumerate() {
+        total += i32(p.red)
+        if i == 0 { total += i32(p.green) }
+    }
+    total
+}
