@@ -6,7 +6,7 @@
 
 ## 在 Plico 里开发界面
 
-[桌面计数器](examples/plico/src/main.dx) 支持在启动时注入业务状态。Linux 上指定本地 Plico 仓库后，可以打开原生窗口，或直接生成 PNG。
+[桌面计数器](examples/plico/src/main.dx) 支持在启动时注入业务状态。控件和布局各自提供 `show`，例如 `plico.button(11, "+").primary().show(ui)`。自定义组件也可以像 `counter(10, "Local A", state.local_a).show(cells)` 一样组合。Linux 上指定本地 Plico 仓库后，可以打开原生窗口，或直接生成 PNG。
 
 ```sh
 export PLICO_DIR=/path/to/plico
