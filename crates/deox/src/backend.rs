@@ -277,6 +277,17 @@ fn link_inputs(cc: &mut Command, ir: &Path, options: Link) -> Result<(), String>
         cc.arg(runtime);
     }
     if !options.inputs.is_empty() {
+        // Rust staticlibs can place many function sections in a single
+        // archive member. Retain debug info for reachable code, and discard
+        // unreferenced sections at the final native ELF link.
+        if cfg!(target_os = "linux")
+            && options
+                .inputs
+                .iter()
+                .any(|p| p.extension().is_some_and(|s| s == "a"))
+        {
+            cc.arg("-Wl,--gc-sections");
+        }
         // A local Rust cdylib can depend on newer glibc symbols than the
         // compatibility sysroot bundled with Pixi. Match the host for these
         // native links, leaving explicit toolchains and cross targets alone.

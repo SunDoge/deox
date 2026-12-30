@@ -484,3 +484,49 @@ fn borrowed_callbacks_share_the_c_declaration_and_drop_captures() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn static_sdk_links_only_reachable_sections_from_the_same_member() {
+    let root = temp("gc");
+    fs::write(
+        root.join("provider.c"),
+        r#"
+        static int n;
+        __attribute__((constructor)) static void init(void) { n = 42; }
+        int answer(void) {return n;}
+        int unused_control(void) {return 99;}
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("client.dx"),
+        "extern fn answer()->i32; fn main()->i32{answer()}",
+    )
+    .unwrap();
+    run(
+        &root,
+        "clang",
+        &["-ffunction-sections", "-c", "provider.c"],
+        0,
+    );
+    run(&root, "ar", &["rcs", "provider.a", "provider.o"], 0);
+    run(
+        &root,
+        DX,
+        &["build", "client.dx", "--link", "provider.a", "-o", "client"],
+        0,
+    );
+    run(&root, "./client", &[], 42);
+    let symbols = Command::new("nm")
+        .current_dir(&root)
+        .arg("--defined-only")
+        .arg("client")
+        .output()
+        .unwrap();
+    assert!(symbols.status.success());
+    let symbols = String::from_utf8(symbols.stdout).unwrap();
+    assert!(symbols.lines().any(|l| l.ends_with(" answer")));
+    assert!(!symbols.contains("unused_control"));
+    fs::remove_dir_all(&root).unwrap();
+}
