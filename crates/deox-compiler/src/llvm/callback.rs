@@ -20,6 +20,8 @@ impl Writer<'_> {
             target.ret.c_return(types)
         )
         .unwrap();
+        // Even a closure with no captures is passed a real environment slot.
+        self.nonnull("%env");
         for (i, t) in target.params.iter().enumerate().skip(1) {
             self.foreign_in(*t, &format!("%a{i}"));
         }

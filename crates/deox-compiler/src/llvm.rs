@@ -6,7 +6,7 @@ mod numeric;
 mod pointer;
 use crate::{
     mir::*,
-    syntax::{Builtin, Op, Ty, Types, Value},
+    syntax::{Builtin, Heap, Op, Ty, Types, Value},
     typed::Local,
 };
 use std::fmt::Write;
@@ -664,7 +664,13 @@ impl Writer<'_> {
                 if matches!(m.locals[*i], Ty::Ptr(..))
                     && matches!(
                         r,
-                        Rvalue::Field(..) | Rvalue::Builtin(Builtin::Load | Builtin::Index, ..)
+                        Rvalue::Field(..)
+                            | Rvalue::Builtin(
+                                Builtin::Load
+                                    | Builtin::Index
+                                    | Builtin::Heap(Heap::Pop | Heap::Replace, _),
+                                ..
+                            )
                     )
                 {
                     self.nonnull(&value);

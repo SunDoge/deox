@@ -1,11 +1,23 @@
 use deox_compiler::{Sources, Timer, target::Target};
 use std::{
     fs,
+    os::unix::process::ExitStatusExt,
     path::PathBuf,
     process::{Command, Output},
 };
 
 const DX: &str = env!("CARGO_BIN_EXE_deox");
+
+fn assert_trapped(out: Output, label: &str) {
+    // On x86 LLVM lowers trap to ud2. A segmentation fault would mean the
+    // bad pointer reached an actual dereference instead of the guard.
+    if cfg!(target_arch = "x86_64") {
+        assert_eq!(out.status.signal(), Some(4), "{label}: {}", out.status);
+    } else {
+        assert!(out.status.signal().is_some(), "{label}: {}", out.status);
+    }
+}
+
 struct Case(PathBuf);
 impl Case {
     fn new(label: &str, src: &str) -> Self {
@@ -182,7 +194,88 @@ fn invalid_nonnull_import_traps_even_if_unused() {
                 .current_dir(&case.0)
                 .output()
                 .unwrap();
-            assert!(out.status.code().is_none(), "{label} {opt}: {}", out.status);
+            assert_trapped(out, &format!("{label} {opt}"));
+        }
+    }
+}
+
+#[test]
+fn guards_foreign_slots_fields_callback_environment_and_borrows() {
+    let case = Case::new(
+        "guards",
+        r#"
+        import std::ffi
+        import std::core
+        import std::memory as mem
+        #[repr(C)] struct View { data:*const i32 }
+        extern "C" {
+            fn mode()->i32;
+            fn clear_ptr(out:&mut *const i32);
+            fn clear_view(out:&mut View);
+            fn visit(cb:impl Fn(i32)->i32)->i32;
+            fn bad_ref()->&i32;
+        }
+        fn main()->i32 {
+            let n=42
+            let mut ptr=ffi::as_ptr(&n)
+            let choice=mode()
+            if choice==0 {clear_ptr(&mut ptr);return i32(ffi::addr(ptr))}
+            if choice==1 {
+                let mut v=View(ptr)
+                clear_view(&mut v)
+                return i32(ffi::addr(v.data))
+            }
+            if choice==2 {return visit([] |x:i32| {x})}
+            if choice==3 {let p=bad_ref();return 1}
+            if choice==4 {
+                let bad=ffi::from_raw_parts(ptr,9223372036854775807usize)
+                return i32(bad.len())
+            }
+            if choice==5 {
+                let bytes=ffi::cast::<u8>(ptr)
+                let zero=ffi::offset(bytes,0isize-isize(ffi::addr(bytes)))
+                return i32(ffi::addr(zero))
+            }
+            if choice==6 || choice==7 {
+                let mut values=mem::Vec::<*const i32>::new()
+                values.push(ptr)
+                clear_ptr(values.get_mut(0))
+                if choice==6 {
+                    let core::Option::Some(p)=values.pop() else {return 2}
+                    return i32(ffi::addr(p))
+                }
+                return i32(ffi::addr(values.replace(0,ptr)))
+            }
+            *ptr
+        }
+    "#,
+    );
+    case.c(r#"
+        #include <stdlib.h>
+        int mode(void) {return atoi(getenv("BAD_MODE"));}
+        void clear_ptr(const int **p) {*p = 0;}
+        struct View {const int *data;};
+        void clear_view(struct View *p) {p->data = 0;}
+        int visit(void *env, int (*cb)(void *, int)) {return cb(0, 42);}
+        int *bad_ref(void) {return (int *)1;}
+    "#);
+    for opt in ["-O0", "-O2"] {
+        case.run(
+            DX,
+            &["build", "main.dx", "--link", "host.o", opt, "-o", "app"],
+            0,
+        );
+        for mode in 0..=8 {
+            let out = Command::new(case.0.join("app"))
+                .current_dir(&case.0)
+                .env("BAD_MODE", mode.to_string())
+                .output()
+                .unwrap();
+            if mode == 8 {
+                assert_eq!(out.status.code(), Some(42));
+            } else {
+                assert_trapped(out, &format!("{opt} mode {mode}"));
+            }
         }
     }
 }
@@ -192,6 +285,18 @@ fn rejects_null_and_incompatible_pointers_at_compile_time() {
     for (src, expected) in [
         ("fn main()->i32{let p:*const i32=null;0}", "non-null"),
         ("fn main()->i32{let r:&i32=null;0}", "non-null"),
+        (
+            "import std::core;fn main()->i32{let p:*const i32=core::Option::<*const i32>::None();0}",
+            "E0109",
+        ),
+        (
+            "import std::ffi;fn main()->i32{let p=ffi::cast::<i32>(0usize);0}",
+            "invalid C pointer",
+        ),
+        (
+            "import std::core;import std::ffi;extern fn maybe()->core::Option<*const i32>;fn main()->i32{i32(ffi::addr(maybe()))}",
+            "invalid C pointer",
+        ),
         (r#"fn main()->i32{let s=c"hi\0";0}"#, "interior NUL"),
         (r#"fn main()->i32{let p=c"x";*p=1;0}"#, "*const pointer"),
         (r#"fn main()->i32{let p:*mut u8=c"x";0}"#, "E0109"),
@@ -310,7 +415,7 @@ fn rust_receives_one_pointer_for_an_option_and_checks_exports() {
         .arg("bad")
         .output()
         .unwrap();
-    assert!(out.status.code().is_none());
+    assert_trapped(out, "exported pointer");
 }
 
 #[test]
