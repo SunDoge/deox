@@ -66,7 +66,16 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
     let mut aliases = std::collections::HashMap::new();
     let mut opaque = Vec::<Name>::new();
     let mut depth = 0usize;
+    let mut associated_scope = false;
     for (idx, w) in tokens.windows(2).enumerate() {
+        if depth == 0 && matches!(w[0].text, "trait" | "impl") {
+            associated_scope = true;
+        } else if depth == 1 && w[0].text == "}" {
+            associated_scope = false;
+        }
+        if depth == 1 && associated_scope && w[0].text == "type" {
+            continue;
+        }
         match w[0].text {
             "if" if w[1].text == "comptime" => {
                 return Err(w[1].span.error(
@@ -145,6 +154,7 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
         aliases,
         expanding: vec![],
         generics: vec![],
+        associated: Default::default(),
         types: Types {
             facts: sources.inspection.as_ref().map(|_| Default::default()),
             visibility,
@@ -184,6 +194,7 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
             continue;
         }
         p.generics.clear();
+        p.associated.clear();
         if p.type_function()? {
             continue;
         }
@@ -301,6 +312,19 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
                 bounds: vec![name.clone()],
                 value: None,
             });
+            // Trait signatures substitute [Self, A, B, ...] in declaration order.
+            let mut associated = Vec::new();
+            while p.eat("type") {
+                let item = p.name()?;
+                if p.associated
+                    .insert(item.0.clone(), Ty::Param(associated.len() + 1))
+                    .is_some()
+                {
+                    return Err(item.1.error("E0401 duplicate associated type"));
+                }
+                associated.push(item.0);
+                p.terminator()?;
+            }
             let mut methods = std::collections::BTreeMap::new();
             while !p.eat("}") {
                 p.need("fn")?;
@@ -308,6 +332,11 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
                 let (params, ret) = p.signature(Some(Ty::Param(0)), false, false, None)?;
                 let signature = params.iter().map(|a| a.1).collect();
                 let default = if p.at("{") {
+                    if !associated.is_empty() {
+                        return Err(method
+                            .1
+                            .error("E0401 associated types require explicit methods"));
+                    }
                     // One generic template, instantiated only for receivers
                     // which don't override this method.
                     let id = functions.len();
@@ -346,6 +375,7 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
                 .insert(
                     name.0,
                     Trait {
+                        associated,
                         methods,
                         span: name.1,
                     },
@@ -435,12 +465,25 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
             }
             p.where_clause()?;
             let mut imp = Implementation {
+                associated: Default::default(),
                 span,
                 generics: p.generics.clone(),
                 permutation,
                 methods: Default::default(),
             };
             p.need("{")?;
+            if tr.is_some() && !matches!(tr.as_deref(), Some("Copy" | "Drop")) {
+                while p.eat("type") {
+                    let item = p.name()?;
+                    p.need("=")?;
+                    let ty = p.ty()?;
+                    if p.associated.insert(item.0, ty).is_some() {
+                        return Err(item.1.error("E0401 duplicate associated type"));
+                    }
+                    p.terminator()?;
+                }
+                imp.associated = p.associated.clone();
+            }
             match tr.as_deref() {
                 Some("Copy") => (),
                 Some("Drop") => {
@@ -561,6 +604,7 @@ struct Parser<'a> {
     type_fns: std::collections::HashMap<String, type_fn::TypeFn>,
     ct: crate::comptime::State,
     generics: Generics,
+    associated: std::collections::BTreeMap<String, Ty>,
 
     aliases: std::collections::HashMap<&'a str, usize>,
     expanding: Vec<&'a str>,
@@ -742,9 +786,29 @@ impl<'a> Parser<'a> {
         Ok(())
     }
     fn bounds(&mut self) -> Result<Vec<Name>> {
-        let mut bounds = vec![self.name()?];
-        while self.eat("+") {
-            bounds.push(self.name()?);
+        let mut bounds = vec![];
+        loop {
+            let bound = self.name()?;
+            if self.eat("<") {
+                let mut items = std::collections::BTreeMap::new();
+                loop {
+                    let item = self.name()?;
+                    self.need("=")?;
+                    let ty = self.ty()?;
+                    if items.insert(item.0, ty).is_some() {
+                        return Err(item.1.error("E0401 duplicate associated type constraint"));
+                    }
+                    if self.eat(">") {
+                        break;
+                    }
+                    self.need(",")?;
+                }
+                self.types.equalities.insert(bound.1.start, items);
+            }
+            bounds.push(bound);
+            if !self.eat("+") {
+                break;
+            }
         }
         Ok(bounds)
     }
@@ -894,12 +958,41 @@ impl<'a> Parser<'a> {
             return Ok(Ty::Array(self.types.intern(t), n));
         }
         let tok = self.cur();
+        if tok.text == "Self"
+            && self
+                .tokens
+                .get(self.pos + 1)
+                .is_some_and(|t| t.text == "::")
+        {
+            self.pos += 2;
+            let item = self.name()?;
+            return self
+                .associated
+                .get(&item.0)
+                .copied()
+                .ok_or_else(|| item.1.error("E0401 unknown associated type"));
+        }
         if let Some(i) = self
             .generics
             .iter()
             .position(|a| a.name.0 == tok.text && a.value.is_none())
         {
             self.pos += 1;
+            if self.eat("::") {
+                let item = self.name()?;
+                let mut found = self.generics[i]
+                    .bounds
+                    .iter()
+                    .filter_map(|b| self.types.equalities.get(&b.1.start)?.get(&item.0).copied());
+                let ty = found.next().ok_or_else(|| {
+                    item.1
+                        .error("E0401 specify an associated type equality on the bound")
+                })?;
+                if found.next().is_some() {
+                    return Err(item.1.error("E0403 ambiguous associated type"));
+                }
+                return Ok(ty);
+            }
             return Ok(Ty::Param(i));
         }
         if self.type_fns.contains_key(tok.text) {
@@ -1042,8 +1135,13 @@ impl<'a> Parser<'a> {
             if let Some(span) = free_function
                 && self.eat("impl")
             {
-                let spec = self.callable()?;
-                self.types.callable_returns.insert(span.start, spec);
+                if self.at("Fn") || self.at("FnMut") {
+                    let spec = self.callable()?;
+                    self.types.callable_returns.insert(span.start, spec);
+                } else {
+                    let bounds = self.bounds()?;
+                    self.types.trait_returns.insert(span.start, bounds);
+                }
                 Ty::Never
             } else {
                 self.ty()?
@@ -1236,7 +1334,7 @@ impl<'a> Parser<'a> {
         self.factory = (ret == Ty::Never).then_some(name.1.start);
         let mut body = self.function_body(name.1)?;
         self.factory = None;
-        if let Some(spec) = self.types.callable_returns.get(&name.1.start) {
+        if self.types.factory(name.1.start) {
             if body.tail.is_none()
                 && matches!(body.stmts.last(), Some(Stmt::Return(_)))
                 && let Some(Stmt::Return(e)) = body.stmts.pop()
@@ -1247,6 +1345,7 @@ impl<'a> Parser<'a> {
                 kind: Kind::Builtin(Builtin::Closure(id), _),
                 ..
             }) = body.tail.as_deref()
+                && let Some(spec) = self.types.callable_returns.get(&name.1.start)
             {
                 let c = &mut self.types.closures[id - self.types.record_params.len()];
                 for (t, &hint) in c.params.iter_mut().zip(&spec.params) {
@@ -2016,6 +2115,7 @@ pub(crate) fn body(tokens: Vec<Token<'_>>, types: &mut Types) -> Result<Block<Na
         aliases: Default::default(),
         expanding: vec![],
         generics: vec![],
+        associated: Default::default(),
         types: std::mem::take(types),
     };
     let block = parser.block(0)?;

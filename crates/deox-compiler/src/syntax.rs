@@ -321,6 +321,8 @@ pub struct Types {
     pub closure_base: usize,
     pub callable_params: std::collections::HashMap<usize, Callable>,
     pub factory_calls: std::collections::HashMap<usize, Vec<String>>,
+    pub equalities: std::collections::HashMap<usize, std::collections::BTreeMap<String, Ty>>,
+    pub trait_returns: std::collections::HashMap<usize, Vec<Name>>,
     pub callable_returns: std::collections::HashMap<usize, Callable>,
     pub record_params: Vec<Vec<Option<Ty>>>,
     pub literals: Vec<Vec<u8>>,
@@ -400,6 +402,9 @@ impl Types {
 
     // Storage owns its data pointer. Only its elements can carry external
     // borrows. In particular a String copied from a view never borrows it.
+    pub fn factory(&self, id: usize) -> bool {
+        self.callable_returns.contains_key(&id) || self.trait_returns.contains_key(&id)
+    }
     pub fn references(&self, t: Ty) -> bool {
         fn borrowed(
             types: &Types,
@@ -681,6 +686,7 @@ impl Generic {
 }
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Trait {
+    pub associated: Vec<String>,
     pub span: Span,
     pub methods: std::collections::BTreeMap<String, Prototype>,
 }
@@ -692,6 +698,7 @@ pub struct Prototype {
 }
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Implementation {
+    pub associated: std::collections::BTreeMap<String, Ty>,
     pub span: Span,
     pub generics: Generics,
     pub permutation: Vec<usize>,

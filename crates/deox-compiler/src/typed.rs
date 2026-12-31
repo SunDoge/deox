@@ -228,7 +228,8 @@ pub fn check(
     }
     // Resolve opaque result types before checking their users, without
     // changing definition indices referenced by implementations and hooks.
-    if dirty.is_none() && !types.callable_returns.is_empty() {
+    let factories = !types.callable_returns.is_empty() || !types.trait_returns.is_empty();
+    if dirty.is_none() && factories {
         closures::order_factories(types, &mut items);
     }
     let mut templates = Vec::with_capacity(items.len());
@@ -271,7 +272,7 @@ pub fn check(
             continue;
         }
         let checked = (|| -> Result<Typed> {
-            let factory = types.callable_returns.get(&f.name.1.start);
+            let factory = types.factory(f.name.1.start);
             *types.env.borrow_mut() = f.generics.clone();
             let generic = !f.generics.is_empty();
             if generic {
@@ -304,11 +305,32 @@ pub fn check(
                 let mutable = matches!(t,Ty::Param(k) if types.callable_params.get(&f.generics[k].name.1.start).is_some_and(|s|s.mutable));
                 c.bind(n, mutable, t)?;
             }
-            let (body, ty) = c.block_hint(f.body, factory.is_none().then_some(f.ret))?;
-            if let Some(spec) = factory {
-                c.check_callable(ty, spec, body.end)?;
-                if types.references(ty) {
-                    return Err(body.end.error("E0803 return an owned closure"));
+            let (body, ty) = c.block_hint(f.body, (!factory).then_some(f.ret))?;
+            if factory {
+                if let Some(spec) = types.callable_returns.get(&f.name.1.start) {
+                    c.check_callable(ty, spec, body.end)?;
+                    if types.references(ty) {
+                        return Err(body.end.error("E0803 return an owned closure"));
+                    }
+                } else {
+                    for bound in &types.trait_returns[&f.name.1.start] {
+                        solver
+                            .prove(types, &f.generics, &bound.0, ty)
+                            .map_err(|msg| bound.1.error(format!("E0402 {msg}")))?;
+                        if let Some(items) = types.equalities.get(&bound.1.start) {
+                            for (item, &expected) in items {
+                                let actual = types
+                                    .projection(&f.generics, &bound.0, ty, item)
+                                    .map_err(|msg| bound.1.error(format!("E0402 {msg}")))?;
+                                types.expect(
+                                    actual,
+                                    expected,
+                                    bound.1,
+                                    "E0402 associated type mismatch",
+                                )?;
+                            }
+                        }
+                    }
                 }
                 c.locals[0] = ty;
                 sig.ret = ty;
@@ -316,7 +338,7 @@ pub fn check(
             if !types.externals.contains(&sig.name) && ty == Ty::Unit && f.ret != Ty::Unit {
                 return Err(body.end.error("E0106 missing result"));
             }
-            if factory.is_none() && !types.externals.contains(&sig.name) {
+            if !factory && !types.externals.contains(&sig.name) {
                 types.expect(
                     ty,
                     f.ret,
@@ -337,7 +359,7 @@ pub fn check(
                 locals: c.locals,
                 body,
             };
-            if factory.is_some() {
+            if factory {
                 defs.get_mut(&function.sig.name).unwrap().ret = ty;
             }
             Ok(function)
@@ -362,7 +384,7 @@ pub fn check(
     if let Some(error) = first_error {
         return Err(error);
     }
-    if !types.callable_returns.is_empty() {
+    if factories {
         templates.sort_unstable_by_key(|t| defs[&t.sig.name].id.0);
     }
     check_instances(types, solver, &defs, &generated)?;
@@ -1135,18 +1157,26 @@ impl<'a> Checker<'a> {
                 {
                     self.auto_borrow(&mut out[0], *t)?;
                 }
+                let mut substitutions = vec![receiver];
+                for item in &self.types.traits[name].associated {
+                    substitutions.push(
+                        self.types
+                            .projection(self.env, name, receiver, item)
+                            .map_err(|msg| n.1.error(format!("E0402 {msg}")))?,
+                    );
+                }
                 for (arg, t) in out.iter_mut().zip(&proto.params) {
                     self.reborrow_argument(arg, *t)?;
                     self.types.expect(
                         arg.info,
-                        self.types.subst(*t, &[receiver]),
+                        self.types.subst(*t, &substitutions),
                         arg.span,
                         "E0103 argument type",
                     )?
                 }
                 slot = Some((
                     Site::Method(name.clone(), method.to_owned(), receiver),
-                    self.types.subst(proto.ret, &[receiver]),
+                    self.types.subst(proto.ret, &substitutions),
                 ))
             }
         }
@@ -1204,6 +1234,29 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
+            if !self.types.equalities.is_empty() {
+                for (i, g) in signature.generics.iter().enumerate() {
+                    let Some(receiver) = vars[i] else {
+                        continue;
+                    };
+                    for bound in &g.bounds {
+                        let Some(items) = self.types.equalities.get(&bound.1.start) else {
+                            continue;
+                        };
+                        for (item, pattern) in items {
+                            if let Ok(actual) =
+                                self.types.projection(self.env, &bound.0, receiver, item)
+                                && !self.types.infer(*pattern, actual, &mut vars)
+                            {
+                                return Err(n.1.error(format!(
+                                    "E0402 associated type mismatch for {}::{item}",
+                                    bound.0
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
             if vars.iter().any(Option::is_none)
                 && let Some(t) = hint
             {
@@ -1235,7 +1288,7 @@ impl<'a> Checker<'a> {
                 }
             }
             if signature.ret == Ty::Never {
-                return Err(n.1.error("E0803 unresolved closure factory result"));
+                return Err(n.1.error("E0803 unresolved impl return type"));
             }
             let ret = self.types.subst(signature.ret, &args);
             if !constants.is_empty() && unresolved(self.types, ret) {

@@ -110,3 +110,27 @@ pub fn collect_in<T: Move>(next: impl FnMut() -> core::Option<T>, allocator: mem
 pub fn collect<T: Move>(next: impl FnMut() -> core::Option<T>) -> mem::Vec<T> {
     collect_in(next, mem::allocator())
 }
+
+// Named iterators implement this protocol. The adapter lets them share
+// the closure-based map/filter/fold implementation without boxing.
+pub trait Iterator {
+    type Item;
+    fn next(&mut self) -> core::Option<Self::Item>;
+}
+
+pub fn pull<T, I: Iterator<Item = T>>(it: I) -> impl FnMut() -> core::Option<T> {
+    [mut it] || { it.next() }
+}
+
+pub struct Countdown { remaining: i32 }
+impl Iterator for Countdown {
+    type Item = i32;
+    fn next(&mut self) -> core::Option<Self::Item> {
+        if self.remaining <= 0 { return core::Option::None(); }
+        let value = self.remaining;
+        self.remaining -= 1;
+        core::Option::Some(value)
+    }
+}
+
+pub fn countdown(count: i32) -> impl Iterator<Item = i32> { Countdown(count) }

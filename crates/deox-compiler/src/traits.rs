@@ -131,6 +131,31 @@ impl Types {
         }
         Some((entry, bindings))
     }
+    pub fn projection(
+        &self,
+        env: &Generics,
+        name: &str,
+        receiver: Ty,
+        item: &str,
+    ) -> std::result::Result<Ty, String> {
+        let missing = || format!("missing {name}::{item}");
+        if let Ty::Param(i) = receiver {
+            let bound = env[i]
+                .bounds
+                .iter()
+                .find(|b| b.0 == name)
+                .ok_or_else(missing)?;
+            return self
+                .equalities
+                .get(&bound.1.start)
+                .and_then(|items| items.get(item))
+                .copied()
+                .ok_or_else(|| format!("specify {name}<{item} = T>"));
+        }
+        let (imp, args) = self.implementation(name, receiver).ok_or_else(missing)?;
+        Ok(self.subst(*imp.associated.get(item).ok_or_else(missing)?, &args))
+    }
+
     pub fn validate_impls(&self, items: &[Function]) -> Result<()> {
         for ((name, id), imp) in &self.implementations {
             if name == "Drop" || name == "Copy" {
@@ -146,6 +171,16 @@ impl Types {
                 }
                 ty => ty,
             };
+            if imp.associated.len() != tr.associated.len()
+                || tr
+                    .associated
+                    .iter()
+                    .any(|n| !imp.associated.contains_key(n))
+            {
+                return Err(imp.span.error("E0401 missing or extra associated type"));
+            }
+            let mut substitutions = vec![receiver];
+            substitutions.extend(tr.associated.iter().map(|name| imp.associated[name]));
             if imp.methods.keys().any(|m| !tr.methods.contains_key(m)) {
                 return Err(imp.span.error("E0401 missing or extra method"));
             }
@@ -160,9 +195,9 @@ impl Types {
                 if !proto
                     .params
                     .iter()
-                    .map(|t| self.subst(*t, &[receiver]))
+                    .map(|t| self.subst(*t, &substitutions))
                     .eq(f.params.iter().map(|a| a.1))
-                    || self.subst(proto.ret, &[receiver]) != f.ret
+                    || self.subst(proto.ret, &substitutions) != f.ret
                 {
                     return Err(f.name.1.error("E0401 method signature mismatch"));
                 }
@@ -175,6 +210,15 @@ impl Types {
         {
             for param in g {
                 for b in &param.bounds {
+                    if let Some(items) = self.equalities.get(&b.1.start)
+                        && items.keys().any(|n| {
+                            self.traits
+                                .get(&b.0)
+                                .is_none_or(|tr| !tr.associated.contains(n))
+                        })
+                    {
+                        return Err(b.1.error("E0401 unknown associated type constraint"));
+                    }
                     if !matches!(
                         b.0.as_str(),
                         "Drop" | "Copy" | "Move" | "Owned" | "Number" | "Float"
@@ -270,7 +314,18 @@ impl Solver {
     pub fn bounds(&self, types: &Types, env: &Generics, generics: &Generics, args: &[Ty]) -> Proof {
         for (g, arg) in generics.iter().zip(args) {
             for bound in &g.bounds {
-                self.prove(types, env, &bound.0, *arg)?
+                self.prove(types, env, &bound.0, *arg)?;
+                if let Some(items) = types.equalities.get(&bound.1.start) {
+                    for (item, expected) in items {
+                        let actual = types.projection(env, &bound.0, *arg, item)?;
+                        if actual != types.subst(*expected, args) {
+                            return Err(format!(
+                                "associated type mismatch for {}::{item}",
+                                bound.0
+                            ));
+                        }
+                    }
+                }
             }
         }
         Ok(())

@@ -75,7 +75,15 @@ impl Checker<'_> {
                         "E0205 iterator must return std::core::Option<T> and take no arguments",
                     ));
                 }
-                return self.pull_loop(source, name, indexed, raw, s);
+                return self.pull_loop(source, name, indexed, raw, s, false);
+            }
+            if self.types.traits.contains_key("std$iter$Iterator")
+                && self
+                    .solver
+                    .prove(self.types, self.env, "std$iter$Iterator", source.info)
+                    .is_ok()
+            {
+                return self.pull_loop(source, name, indexed, raw, s, true);
             }
             let mut by_ref = None;
             if let Ty::Ref(i, m) = source.info {
@@ -174,6 +182,7 @@ impl Checker<'_> {
         indexed: Option<Name>,
         mut raw: Block<Name, Name, Height>,
         s: Span,
+        iterator: bool,
     ) -> Result<ExprT> {
         let next = Name("$for.next".into(), s);
         let local = self.bind(next.clone(), true, source.info)?;
@@ -184,11 +193,15 @@ impl Checker<'_> {
             info: 1,
         };
         let read = |n| expr(Kind::Read(n));
-        let call = expr(Kind::Call(
-            Name("$invoke".into(), s),
-            vec![read(next)],
-            vec![],
-        ));
+        let (method, receiver) = if iterator {
+            (
+                "std$iter$Iterator::next",
+                expr(Kind::Builtin(Builtin::Borrow(true), vec![read(next)])),
+            )
+        } else {
+            ("$invoke", read(next))
+        };
+        let call = expr(Kind::Call(Name(method.into(), s), vec![receiver], vec![]));
         let item = Name("$for.value".into(), s);
         let some = Arm {
             name: Name("std$core$Option::Some".into(), s),

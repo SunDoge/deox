@@ -109,7 +109,7 @@ impl Pending {
                     && !f.constant
                     && f.site.is_none()
                     && !types.coroutines.contains_key(&f.name.0)
-                    && !types.callable_returns.contains_key(&f.name.1.start)
+                    && !types.factory(f.name.1.start)
                     && closures
                         .get(closures.partition_point(|&x| x < f.name.1.start))
                         .is_none_or(|&x| x >= f.body.end.start)

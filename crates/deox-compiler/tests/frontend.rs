@@ -315,3 +315,39 @@ fn main()->i32{
     compare(&changed).unwrap();
     assert_ne!(cache.load().unwrap(), snapshot);
 }
+
+#[test]
+fn associated_types_and_static_return_bounds() {
+    let src = r#"
+trait Source { type Item; fn value(&self) -> Self::Item; }
+struct One<T> { item: T }
+impl<T: Copy> Source for One<T> {
+    type Item = T;
+    fn value(&self) -> Self::Item { self.item }
+}
+fn read<T, S: Source<Item = T>>(source: S) -> S::Item { source.value() }
+fn main() -> i32 { read(make()) }
+fn make() -> impl Source<Item = i32> { one() }
+fn one() -> impl Source<Item = i32> { One(42) }
+"#;
+    ir(src).unwrap();
+    for (from, to, message) in [
+        ("type Item = T;", "", "unknown associated type"),
+        (
+            "type Item = T;",
+            "type Item = bool;",
+            "associated type mismatch",
+        ),
+        ("Item = i32", "Item = bool", "associated type mismatch"),
+        ("Item = T>", "Bad = T>", "associated type"),
+        (
+            "type Item;",
+            "type Item; type Item;",
+            "duplicate associated type",
+        ),
+        ("One(42)", "42", "no implementation"),
+    ] {
+        let err = ir(&src.replace(from, to)).unwrap_err();
+        assert!(err.contains(message), "{err}");
+    }
+}

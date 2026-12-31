@@ -104,3 +104,13 @@ fn collect_with_allocator() {
     let result = iter::try_collect_in(words, mem::limited_allocator(256));
     assert(result is core::Result::Err(_));
 }
+
+#[test]
+fn associated_items_and_closure_adapters() {
+    let mut n = 0;
+    for item in iter::countdown(3) { n = n * 10 + item; }
+    assert(n == 321);
+    let items = iter::pull(iter::countdown(3));
+    let total = iter::fold(items, 0) [] |sum, x| { sum + x };
+    assert(total == 6);
+}

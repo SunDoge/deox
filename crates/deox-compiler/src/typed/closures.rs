@@ -8,7 +8,7 @@ type Ast = Expr<Name, Name, Height>;
 pub(super) fn order_factories(types: &Types, items: &mut [Function]) {
     let factories: HashMap<_, _> = items
         .iter()
-        .filter(|f| types.callable_returns.contains_key(&f.name.1.start))
+        .filter(|f| types.factory(f.name.1.start))
         .map(|f| (f.name.0.as_str(), f.name.1.start))
         .collect();
     let mut waiting = HashMap::<usize, usize>::new();
@@ -16,7 +16,7 @@ pub(super) fn order_factories(types: &Types, items: &mut [Function]) {
     let mut ready = vec![];
     for f in items.iter() {
         let id = f.name.1.start;
-        if !types.callable_returns.contains_key(&id) {
+        if !types.factory(id) {
             continue;
         }
         let count = waiting.entry(id).or_default();

@@ -11,7 +11,7 @@
 
 ## 参数位置的 impl Trait
 
-普通函数和固有方法可以把约束直接写在参数上，例如 `fn draw(id: impl WidgetKey, value: impl Copy + Move)`。每个 `impl` 都引入独立的匿名类型参数，调用端从实参推导，编译器沿用命名泛型的约束检查和静态分发。显式 `::<...>` 只填写命名参数。若两个参数必须同型，使用 `fn pair<T: WidgetKey>(a: T, b: T)`。闭包仍用 `impl Fn(...)` 或 `impl FnMut(...)`，普通 trait 的返回位置暂未开放。
+普通函数和固有方法可以把约束直接写在参数上，例如 `fn draw(id: impl WidgetKey, value: impl Copy + Move)`。每个 `impl` 都引入独立的匿名类型参数，调用端从实参推导，编译器沿用命名泛型的约束检查和静态分发。显式 `::<...>` 只填写命名参数。若两个参数必须同型，使用 `fn pair<T: WidgetKey>(a: T, b: T)`。闭包仍用 `impl Fn(...)` 或 `impl FnMut(...)`，普通 trait 的返回约束见下文。
 
 测试见 [generics.rs](../crates/deox/tests/generics.rs)。
 
@@ -43,3 +43,22 @@ fn read<T>(value: &T) -> i32 where T: Score {
 当闭包类型也出现在存储类型中，可以声明 `fn run<R, F: FnMut() -> R>(work: F) -> R { work() }`。Fn 与 FnMut 使用现有的闭包签名推导和单态化机制。末参数为具名闭包时也可显式标记 `#[trailing]`。
 
 内置约束 `Owned` 检查值中是否含有引用或切片。可用 `where F: Owned` 对闭包的捕获环境施加约束。[线程 API](thread.md) 使用它限制跨线程借用。裸指针与宿主资源的线程安全仍由调用方检查。
+
+## 关联类型与返回约束
+
+```deox
+trait Source {
+    type Item;
+    fn next(&mut self) -> core::Option<Self::Item>;
+}
+
+fn first<T, S: Source<Item = T>>(source: &mut S) -> core::Option<S::Item> {
+    source.next()
+}
+```
+
+trait 先声明关联类型，再声明方法。实现体在方法之前写 `type Item = i32;`。编译器检查每个实现的类型集合及方法签名。泛型函数在约束里显式写等式，形如 `S: Source<Item = T>`，具体调用可从 S 推导 T。此阶段不支持关联类型的默认值、泛型关联类型、含关联类型的 trait 默认方法或无等式的泛型投影。
+
+普通自由函数可返回 `impl Source<Item = i32>`，由函数尾表达式确定一个具体类型，按声明检查约束并静态分发。它复用返回闭包的依赖排序，调用端仍能看到具体类型。当前没有类型隐藏或动态分发保证，不能在不同路径返回不同实现。
+
+`std::iter::Iterator` 遵循相同协议。具名迭代器可直接用于 for，或通过 `iter::pull(it)` 接入现有的闭包适配器。参见 [迭代器测试](../tests/std/iter.dx)。
