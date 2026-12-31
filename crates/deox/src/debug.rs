@@ -84,13 +84,19 @@ impl Codegen<'_> {
             _ => unreachable!(),
         }
     }
-    fn ir(&mut self, sources: &Sources, timer: &mut Timer) -> Result<String, String> {
+    fn ir(
+        &mut self,
+        sources: &Sources,
+        shared: Option<&cache::shared::Store>,
+        timer: &mut Timer,
+    ) -> Result<String, String> {
         if self.emit == Emit::Exe {
             if !self.trace
                 && sources.supports_frontend_cache()
                 && let Some(snapshot) = self.snapshot(sources, "dxm")
             {
-                return sources.incremental_ir(timer, &snapshot);
+                let index = shared.map(|store| store.frontend(sources.frontend_fingerprint()));
+                return sources.incremental_ir(timer, &cache::shared::Frontend { snapshot, index });
             }
             sources.native_ir(timer, self.trace, false)
         } else {
@@ -150,17 +156,32 @@ impl Codegen<'_> {
             timer.mark("source + object cache hit");
             return Ok(obj);
         }
-        let code = self.ir(sources, timer)?;
+        let code = self.ir(sources, None, timer)?;
         if timer.enabled {
             eprintln!("debug cache: single object");
         }
-        self.report(timer, 1, 1);
         let write = if let Some(worker) = self.worker {
+            let store = cache::shared::Store::open(worker, self.kind());
+            let digest = blake3::hash(code.as_bytes());
+            if let Some(bytes) = store.as_ref().and_then(|s| s.get(&digest)) {
+                self.report(timer, 1, 0);
+                fs::write(&obj, &bytes).map_err(|e| e.to_string())?;
+                if let Some(k) = key {
+                    let _ = k.save(&bytes);
+                }
+                timer.mark("global cache: 1 unit reused");
+                return Ok(obj);
+            }
+            self.report(timer, 1, 1);
             let objects = batch(worker, ir, &[&code])?;
             fs::write(&obj, &objects[0]).map_err(|e| e.to_string())?;
             timer.mark("LLVM debug codegen");
+            if let Some(s) = store {
+                s.put(&digest, &objects[0]);
+            }
             key.map(|k| k.save(&objects[0]))
         } else {
+            self.report(timer, 1, 1);
             fs::write(ir, code).map_err(|e| e.to_string())?;
             crate::backend::clang_object(ir, &obj, "-O0", self.emit != Emit::Exe)?;
             timer.mark("LLVM codegen");
@@ -191,7 +212,14 @@ impl Codegen<'_> {
             } else {
                 cache::MAX_UNITS
             };
-            return Ok(vec![self.packed(worker, sources, ir, limit, timer)?]);
+            return Ok(vec![self.packed(
+                worker,
+                sources,
+                ir,
+                limit,
+                strategy == Strategy::Auto,
+                timer,
+            )?]);
         }
         let kind = self.kind();
         let cache = cache::Units::new(
@@ -205,7 +233,7 @@ impl Codegen<'_> {
         if let Some(paths) = cache.restore(ir, timer) {
             return Ok(paths);
         }
-        let code = self.ir(sources, timer)?;
+        let code = self.ir(sources, None, timer)?;
         let units: Vec<Cow<str>> = if self.emit == Emit::Exe
             && (code.matches("\ndefine ").take(65).count() >= 65
                 || code.len() >= 32 * 1024 && code.contains("@std$"))
@@ -255,16 +283,5 @@ impl Codegen<'_> {
             _ => fs::rename(obj, output).map_err(|e| e.to_string())?,
         }
         Ok(())
-    }
-}
-
-impl deox_compiler::FrontendCache for cache::Snapshot {
-    fn load(&self) -> Option<Vec<u8>> {
-        self.read()
-    }
-    fn publish(&self, data: &[u8]) {
-        if let Err(e) = self.save(data) {
-            eprintln!("frontend cache write skipped: {e}");
-        }
     }
 }

@@ -296,9 +296,13 @@ deox build src/main.dx --no-cache
 deox test src/main.dx --timings
 deox clean
 deox clean path/to/other-project
+deox cache stats
+deox cache gc --max-size 5GB
 ```
 
 默认 LLVM 后端在 `-O0` 下按实际生成的函数数目选择粒度。最多 128 个定义时逐函数缓存，超过后分成最多 49 组。源码未变时可跳过前端和代码生成，Pixi 直接链接还可跳过链接。多模块可执行程序编辑普通函数体后，可复用其他模块的类型检查结果和 MIR。LLVM 只接收有变化的单元。见[四核前端缓存对照](benchmarks/wgpu-range/README.md#前端增量缓存)。`--emit obj` 和缺少批量 LLVM 后端的环境按整个目标文件缓存。Release、显式选择后端、交叉编译、运行时诊断和 IR 输出不自动缓存编译产物。
+
+原生 Debug 项目先查本项目快照，未命中的 LLVM 单元可从用户级共享缓存复用。相同源码的新工作目录还可复用已有的多模块前端检查结果和 MIR。详见[跨项目复用与回收](spec/incremental.md#跨项目复用与回收)。
 
 自动快照保存在 `$XDG_CACHE_HOME/deox/build` 或 `~/.cache/deox/build` 下，每个项目有独立的目录。`--timings` 显示目录、选用的粒度或缓存命中情况。`--no-cache` 跳过本次编译和 C 头文件缓存的读写。`deox clean [路径]` 只删除所选项目的自动快照，保留构建输出、Git 包、共享的 C 头文件缓存和手动指定的目录。只使用可信的本地缓存目录。
 

@@ -124,6 +124,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = cli::Cli::parse().command;
     let (src, timings, trace) = match &command {
         cli::Command::Test(t) => return runner::run(t),
+        cli::Command::Cache(c) => return Ok(cache::manage(c)?),
         cli::Command::Clean(c) => return Ok(cache::clean(c)?),
         cli::Command::Add(a) => return Ok(packages::add(a)?),
         cli::Command::Fetch(f) => return Ok(packages::fetch(f)?),

@@ -15,11 +15,22 @@ pub enum Command {
     Check(Check),
     Test(Test),
     Clean(Clean),
+    Cache(CacheCommand),
     Add(Add),
     Fetch(Fetch),
     Update(Update),
     /// List supported Zig and Rust targets
     Targets,
+}
+
+/// Inspect or reclaim automatic caches across projects
+#[derive(Args)]
+pub struct CacheCommand {
+    /// stats, gc or clean
+    pub action: String,
+    /// Limit retained bytes after gc (e.g. 5GB or 512MiB)
+    #[usage(long)]
+    pub max_size: Option<String>,
 }
 
 /// Remove automatic build and test snapshots for one project

@@ -108,6 +108,7 @@ impl Codegen<'_> {
         sources: &Sources,
         ir: &Path,
         limit: usize,
+        automatic: bool,
         timer: &mut Timer,
     ) -> Result<PathBuf, String> {
         let output = ir.with_extension("a");
@@ -131,7 +132,10 @@ impl Codegen<'_> {
             timer.mark("source + object cache hit");
             return Ok(output);
         }
-        let code = self.ir(sources, timer)?;
+        let shared = automatic
+            .then(|| cache::shared::Store::open(worker, self.kind()))
+            .flatten();
+        let code = self.ir(sources, shared.as_ref(), timer)?;
         let units = partition(&code, Mode::Function { limit })
             .ok_or("unexpected generated function format")?;
         if timer.enabled {
@@ -146,17 +150,25 @@ impl Codegen<'_> {
             .as_ref()
             .and_then(Snapshot::objects)
             .unwrap_or_default();
+        let mut hits = 0;
         let mut keys = Vec::with_capacity(units.len());
         let mut missing = Vec::new();
         let mut objects = Vec::with_capacity(units.len());
         for unit in &units {
             let digest = blake3::hash(unit.as_bytes());
-            let object = reused.get(&digest).copied();
+            let object = reused.get(&digest).copied().map(Cow::Borrowed).or_else(|| {
+                let bytes = shared.as_ref()?.get(&digest)?;
+                hits += 1;
+                Some(Cow::Owned(bytes))
+            });
             if object.is_none() {
                 missing.push(unit.as_str());
             }
             keys.push(*digest.as_bytes());
             objects.push(object);
+        }
+        if timer.enabled && shared.is_some() {
+            eprintln!("global cache: {hits} units reused");
         }
         self.report(timer, units.len(), missing.len());
         let archive = if let Some(old) = &previous
@@ -167,11 +179,22 @@ impl Codegen<'_> {
         } else {
             timer.mark("function cache lookup");
             let generated = batch(worker, ir, &missing)?;
-            timer.mark("LLVM debug codegen");
+            if !missing.is_empty() {
+                timer.mark("LLVM debug codegen");
+            }
             let mut fresh = generated.iter();
             let objects = objects
-                .into_iter()
-                .map(|hit| hit.unwrap_or_else(|| fresh.next().unwrap().as_slice()))
+                .iter()
+                .zip(&keys)
+                .map(|(hit, key)| {
+                    hit.as_deref().unwrap_or_else(|| {
+                        let bytes = fresh.next().unwrap().as_slice();
+                        if let Some(store) = &shared {
+                            store.put(&Hash::from_bytes(*key), bytes);
+                        }
+                        bytes
+                    })
+                })
                 .collect::<Vec<_>>();
             let patched = previous
                 .as_ref()

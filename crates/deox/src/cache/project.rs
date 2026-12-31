@@ -78,7 +78,7 @@ impl cli::Cache {
     }
 }
 
-fn is_snapshot(path: &Path) -> bool {
+pub(super) fn is_snapshot(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|s| s.to_str()),
         Some("dxf" | "dxe" | "dxr" | "dxs" | "dxm")

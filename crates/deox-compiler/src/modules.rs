@@ -287,6 +287,18 @@ impl Sources {
     pub fn fingerprint(&self) -> blake3::Hash {
         self.input_key(true)
     }
+    /// A frontend checkpoint contains file numbers and spans, not absolute
+    /// paths. Scope module names and aliases below are part of its identity.
+    /// Keep the normal source/diagnostic fingerprint path-sensitive.
+    pub fn frontend_fingerprint(&self) -> blake3::Hash {
+        let mut hash = blake3::Hasher::new();
+        hash.update(self.input_key(false).as_bytes());
+        for (offset, _) in &self.files {
+            hash.update(&offset.to_le_bytes());
+        }
+        hash.update(self.text.as_bytes());
+        hash.finalize()
+    }
     pub(crate) fn input_key(&self, include_text: bool) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
         h.update(&[self.debug as u8, self.all as u8, self.testing as u8]);
@@ -306,8 +318,16 @@ impl Sources {
                 h.update(&offset.to_le_bytes());
             }
             h.update(&owner.to_le_bytes());
-            h.update(&path.len().to_le_bytes());
-            h.update(path.as_bytes());
+            let name = if include_text {
+                path.as_str()
+            } else {
+                Path::new(path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(path)
+            };
+            h.update(&name.len().to_le_bytes());
+            h.update(name.as_bytes());
         }
         for scope in &self.scopes {
             h.update(&scope.order.to_le_bytes());

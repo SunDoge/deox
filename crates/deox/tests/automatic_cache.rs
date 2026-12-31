@@ -498,3 +498,169 @@ pub fn say() {{io::println("{msg} {{}}", 42);}}"#
         );
     }
 }
+
+#[test]
+fn shared_units_survive_relocation_reverts_and_corrupt_outputs() {
+    let p = Project::new("shared");
+    p.write("deox.toml", "");
+    p.write("src/main.dx", PROGRAM);
+    let first = p.build(&[], 42);
+    if !first.contains("LLVM debug codegen") {
+        return;
+    }
+    let base = p.0.join("cache/deox/shared-v1");
+    assert!(p.run(&["cache", "stats"]).contains("Objects: 2"));
+    fs::create_dir(p.0.join("clone")).unwrap();
+    p.write("clone/deox.toml", "");
+    p.write("clone/main.dx", PROGRAM);
+    let cmd = ["build", "clone/main.dx", "--timings", "-o", "clone/app"];
+    let hit = p.run(&cmd);
+    assert!(
+        hit.contains("global cache: 2 units reused") && hit.contains("2 reused, 0 compiled"),
+        "{hit}"
+    );
+    assert_eq!(
+        Command::new(p.0.join("clone/app")).status().unwrap().code(),
+        Some(42)
+    );
+    p.write("src/main.dx", &PROGRAM.replace("+42", "+43"));
+    p.build(&[], 43);
+    p.write("src/main.dx", PROGRAM);
+    let revert = p.build(&[], 42);
+    assert!(revert.contains("global cache: 1 units reused"), "{revert}");
+    let epoch = success(
+        p.cmd(&cmd)
+            .env("DEOX_CACHE_EPOCH", "another toolchain")
+            .output()
+            .unwrap(),
+    );
+    assert!(epoch.contains("0 reused, 2 compiled"), "{epoch}");
+    let stats = p.run(&["cache", "stats"]);
+    assert!(
+        stats.contains("Actions: 5") && stats.contains("Objects: 3"),
+        "{stats}"
+    );
+    p.run(&["clean"]);
+    for e in fs::read_dir(base.join("cas")).unwrap() {
+        fs::write(e.unwrap().path(), b"bad").unwrap();
+    }
+    assert!(p.build(&[], 42).contains("0 reused, 2 compiled"));
+    p.run(&["clean"]);
+    assert!(p.build(&[], 42).contains("2 reused, 0 compiled"));
+}
+
+#[test]
+fn global_maintenance_is_bounded_and_preserves_unmanaged_paths() {
+    let p = Project::new("retention");
+    p.write("deox.toml", "");
+    p.write("src/main.dx", PROGRAM);
+    p.build(&[], 42);
+    let stats = p.run(&["cache", "stats"]);
+    let cache = p.cache();
+    p.write("cache/deox/unrelated", "keep");
+    fs::write(cache.join("other.dxm"), "keep").unwrap();
+    let name = format!("{}.dxf", "b".repeat(64));
+    std::os::unix::fs::symlink(p.0.join("src/main.dx"), cache.join(name)).unwrap();
+    p.run(&["cache", "gc", "--max-size", "5GB"]);
+    assert_eq!(stats, p.run(&["cache", "stats"]));
+    for bad in ["-1", "MB", "18446744073709551615GiB", "123xyz"] {
+        assert!(
+            !p.cmd(&["cache", "gc", "--max-size", bad])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    p.run(&["cache", "gc", "--max-size", "1B"]);
+    assert!(p.run(&["cache", "stats"]).contains("Total: 0 bytes"));
+    p.build(&[], 42);
+    p.run(&["cache", "clean"]);
+    assert!(p.run(&["cache", "stats"]).contains("Total: 0 bytes"));
+    assert!(cache.join("other.dxm").exists());
+    assert!(p.0.join("cache/deox/unrelated").exists());
+    assert!(p.0.join("src/main.dx").exists());
+    assert!(p.0.join("app").exists());
+}
+
+#[test]
+fn identical_worktree_can_seed_its_own_frontend_checkpoint() {
+    let p = Project::new("worktree");
+    let main = "import app::helper; fn main()->i32{helper::n()}";
+    let helper = "pub fn n()->i32{42}";
+    p.write("src/main.dx", main);
+    p.write("src/helper.dx", helper);
+    if !p.build(&[], 42).contains("LLVM debug codegen") {
+        return;
+    }
+    fs::create_dir(p.0.join("other")).unwrap();
+    p.write("other/main.dx", main);
+    p.write("other/helper.dx", helper);
+    let cmd = ["build", "other/main.dx", "--timings", "-o", "app"];
+    let relocated = p.run(&cmd);
+    assert!(
+        relocated.contains("2 modules reused, 0 changed") && relocated.contains("0 lowered"),
+        "{relocated}"
+    );
+    p.run(&["clean", "src"]);
+    p.write("other/helper.dx", "pub fn n()->i32{43}");
+    let edited = p.run(&cmd);
+    assert!(edited.contains("1 modules reused, 1 changed"), "{edited}");
+    assert_eq!(
+        Command::new(p.0.join("app")).status().unwrap().code(),
+        Some(43)
+    );
+}
+
+#[test]
+fn concurrent_publishers_share_objects_and_daily_gc_removes_expired_entries() {
+    let p = Project::new("concurrent");
+    let mut jobs = vec![];
+    for id in 0..4 {
+        let d = format!("dir{id}");
+        fs::create_dir(p.0.join(&d)).unwrap();
+        p.write(&format!("{d}/deox.toml"), "");
+        p.write(&format!("{d}/main.dx"), PROGRAM);
+        jobs.push(
+            p.cmd(&["build", "main.dx", "-o", "app"])
+                .current_dir(p.0.join(d))
+                .spawn()
+                .unwrap(),
+        );
+    }
+    for (id, mut job) in jobs.into_iter().enumerate() {
+        assert!(job.wait().unwrap().success());
+        assert_eq!(
+            Command::new(p.0.join(format!("dir{id}/app")))
+                .status()
+                .unwrap()
+                .code(),
+            Some(42)
+        );
+    }
+    let base = p.0.join("cache/deox/shared-v1");
+    if !base.exists() {
+        return;
+    }
+    let stats = p.run(&["cache", "stats"]);
+    assert!(
+        stats.contains("Objects: 2") && stats.contains("Actions: 2"),
+        "{stats}"
+    );
+    for dir in ["cas", "actions"] {
+        for f in fs::read_dir(base.join(dir)).unwrap() {
+            fs::File::open(f.unwrap().path())
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH)
+                .unwrap();
+        }
+    }
+    fs::File::open(base.join("last-gc"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    p.write("deox.toml", "");
+    p.write("src/main.dx", "fn main()->i32{42}");
+    p.build(&[], 42);
+    assert!(p.run(&["cache", "stats"]).contains("Objects: 1"));
+}
