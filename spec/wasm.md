@@ -64,9 +64,26 @@ Node.js 可把第一个参数替换成 `readFileSync(new URL('./web.wasm', impor
 
 `pixi run wasm-check` 在 Wasmtime 中执行 WASI 示例，用 LLVM 校验 IR，在 Node.js 中测试四档优化、同步回调、整数边界、内存扩容和复用，最后用 TypeScript 严格检查绑定。
 
+## 可选组件
+
+Linux x86-64 发行包只附带原生后端。编译 Wasm 时，驱动先查找安装目录下同版本的组件，找不到时使用 Zig。安装 Zig 后无需再构建组件。显式指定 `--zig` 或 `DEOX_ZIG` 会优先使用指定的 Zig。目标检查、JS 和 TS 绑定生成不依赖 Wasm 后端。
+
+要为解压后的发行包安装直接 LLVM/LLD 后端，在对应版本的 Deox 源码目录执行以下命令。将 `prefix` 改为实际安装目录。
+
+```sh
+prefix=/path/to/deox
+version=$(cat "$prefix/VERSION")
+pixi run --locked package-wasm
+mkdir -p "$prefix/libexec/deox/wasm"
+cp -a "target/components/wasm/$version" "$prefix/libexec/deox/wasm/"
+"$prefix/bin/deox" build examples/wasm/web.dx --emit wasm --timings -o target/web.wasm
+```
+
+组件只保存在本地，不进入发布附件。删除对应版本的组件目录即可恢复 Zig 回退路径。直接在 Pixi 开发环境下使用源码构建的编译器无需额外安装。
+
 ## 编译速度和回退
 
-构建 Deox 时，宿主机 C++17 编译器将 LLVM 和 LLD 静态链接到独立的 `deox-wasm` 工具中。本机该工具约 141 MiB。Clang 预编译 Web 分配器，Zig 准备 WASI 启动文件和运行库。首次构建编译器可能需要额外数秒。常规构建的代码生成和链接在同一次工具调用中完成，`--timings` 显示 `LLVM wasm + LLD`。
+构建开发版 Deox 时，宿主机 C++17 编译器将 LLVM 和 LLD 静态链接到独立的 `deox-wasm` 工具中。本机该工具约 141 MiB。Clang 预编译 Web 分配器，Zig 准备 WASI 启动文件和运行库。首次构建编译器可能需要额外数秒。常规构建的代码生成和链接在同一次工具调用中完成，`--timings` 显示 `LLVM wasm + LLD`。
 
 ```sh
 pixi run target/release/deox build examples/wasm/web.dx --emit wasm --cache-dir target/web-cache --timings -o target/web.wasm

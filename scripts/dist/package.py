@@ -21,7 +21,7 @@ ARCHIVE = f"deox-{VERSION}-{HOST}.tar.gz"
 RUNTIME = ("wasm-runtime.o", "crt1-command.o", "libc.a", "libzigc.a", "libcompiler_rt.a")
 
 
-def notices(crates, out):
+def notices(crates, out, *, wasm=False):
     seen = set()
 
     def add(label, path):
@@ -30,11 +30,8 @@ def notices(crates, out):
             out.write(f"\n--- {label} / {path.name} ---\n{data}\n")
             seen.add(data)
 
-    # lib/collections.dx is part of the embedded standard library. Its
-    # third-party notices are not discoverable through the Cargo build.
-    add("hashbrown 0.17.2 (adapted in std::collections)", ROOT / "lib/LICENSE-hashbrown")
     conda = Path(os.environ["CONDA_PREFIX"]) / "conda-meta"
-    for name in ("llvmdev", "lld", "zig"):
+    for name in (("llvmdev", "lld", "zig") if wasm else ("llvmdev",)):
         record, = conda.glob(f"{name}-[0-9]*.json")
         meta = json.loads(record.read_text())
         folder = Path(meta["link"]["source"]) / "info/licenses"
@@ -44,6 +41,11 @@ def notices(crates, out):
         out.write(f"{name} {meta['version']} {meta['license']}\n")
         for file in files:
             add(name, file)
+    if wasm:
+        return
+    # lib/collections.dx is part of the embedded standard library. Its
+    # third-party notices are not discoverable through the Cargo build.
+    add("hashbrown 0.17.2 (adapted in std::collections)", ROOT / "lib/LICENSE-hashbrown")
     # The usage crates ship NOTICE.md and refer to the workspace's MIT file.
     # From jdx/usage at 2e743664aec23f6a2032d266a1d4fcc861e9b818.
     add("usage", HERE / "usage-LICENSE")
@@ -117,16 +119,11 @@ def prepare(stage):
                 crates.add(Path(msg["manifest_path"]))
         if msg["reason"] == "build-script-executed":
             env = dict(msg["env"])
-            if (env.get("DEOX_DEBUG_WORKER") == "deox-llc" and
-                    env.get("DEOX_WASM_WORKER") == "deox-wasm" and
-                    env.get("DEOX_WASI_RUNTIME") == "1"):
+            if env.get("DEOX_DEBUG_WORKER") == "deox-llc":
                 workers = Path(msg["out_dir"])
     if workers is None:
-        sys.exit("Missing distribution workers or WASI runtime. Run pixi run llvm-check.")
-    for name in ("deox-llc", "deox-wasm"):
-        shutil.copy(workers / name, stage / name)
-    for name in RUNTIME:
-        copy_runtime(workers / name, stage / name)
+        sys.exit("Missing native worker. Run pixi run llvm-check.")
+    shutil.copy(workers / "deox-llc", stage / "deox-llc")
     for name in ("BUILD.ts", "README.md"):
         shutil.copy(HERE / name, stage / name)
     for name in ("LICENSE", "CHANGELOG.md"):
@@ -171,7 +168,8 @@ def smoke(archive, tmp):
             if text.strip() != f"{binary.name} {VERSION}":
                 sys.exit(f"Unexpected {binary.name} {flag} output: {text!r}")
 
-    # No development PATH, Cargo, Pixi, Clang or Zig for either worker.
+    if {p.name for p in (prefix / "libexec/deox").iterdir()} != {"deox-llc"}:
+        sys.exit("The native package must only bundle the native worker")
     def run(*args, path="/missing"):
         sp.run([dx, *args], check=True, cwd=tmp, env={"PATH": path})
 
@@ -189,10 +187,13 @@ def smoke(archive, tmp):
     run("build", ROOT / "examples/pick.dx", "--emit", "obj", "-o", "pick.o")
     run("build", ROOT / "examples/ffi/math.dx", "--emit", "staticlib", "--function-cache",
         "--cache-dir", "cache", "-o", "libmath.a")
-    run("build", ROOT / "examples/wasm/web.dx", "--emit", "wasm", "-o", "web.wasm")
-    run("build", ROOT / "examples/wasm/wasi.dx", "--target", "wasm32-wasi", "-O2", "-o", "wasi.wasm")
-    run("build", ROOT / "tests/wasm/output.dx", "--target", "wasm32-wasi", "-O2", "-o", "output.wasm")
-    sp.run([sys.executable, ROOT / "tests/wasm/wasi.py", tmp / "wasi.wasm", tmp / "output.wasm"], check=True)
+    web = ROOT / "examples/wasm/web.dx"
+    run("check", web, "--target", "wasm32-freestanding")
+    missing = sp.run([dx, "build", web, "--emit", "wasm", "-o", "missing.wasm"],
+                     cwd=tmp, env={"PATH": "/missing"}, capture_output=True, text=True)
+    if not missing.returncode or "optional Deox Wasm component" not in missing.stderr:
+        sys.exit(f"Expected missing Wasm toolchain diagnostic: {missing.stderr}")
+    smoke_wasm(dx, tmp, path=os.environ["PATH"])
     run("build", ROOT / "examples/pick.dx", "--emit", "obj", "--function-cache",
         "--cache-dir", "cache", "-o", "cached.o", path="/usr/bin:/bin")
     run("build", ROOT / "examples/pick.dx", "-o", "pick", path="/usr/bin:/bin")
@@ -263,7 +264,47 @@ def smoke(archive, tmp):
     print(f"Verified {archive} ({archive.stat().st_size / 2**20:.1f} MiB)")
 
 
+def smoke_wasm(dx, tmp, *, path):
+    for src, target, name in (
+        ("examples/wasm/web.dx", "wasm32-freestanding", "web.wasm"),
+        ("examples/wasm/wasi.dx", "wasm32-wasi", "wasi.wasm"),
+        ("tests/wasm/output.dx", "wasm32-wasi", "output.wasm"),
+    ):
+        sp.run([dx, "build", ROOT / src, "--target", target, "-O2", "--no-cache", "-o", name],
+               cwd=tmp, env={"PATH": path, "ZIG_GLOBAL_CACHE_DIR": str(tmp / "zig-cache")}, check=True)
+    sp.run([sys.executable, ROOT / "tests/wasm/wasi.py", tmp / "wasi.wasm", tmp / "output.wasm"], check=True)
+
+
+def package_wasm():
+    # Reuse the development build's LLVM worker. Never put optional components
+    # in target/dist, which is reserved for public release assets.
+    build = sp.check_output(
+        ["cargo", "build", "--locked", "-p", "deox", "--message-format=json-render-diagnostics"],
+        cwd=ROOT, text=True)
+    for msg in map(json.loads, build.splitlines()):
+        if msg["reason"] == "build-script-executed":
+            env = dict(msg["env"])
+            worker = Path(env.get("DEOX_WASM_WORKER", ""))
+            if worker.is_absolute() and worker.is_file() and env.get("DEOX_WASI_RUNTIME"):
+                break
+    else:
+        sys.exit("Missing development Wasm worker. Run pixi run llvm-check.")
+    dest = TARGET / "components/wasm" / VERSION
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "LICENSE", dest / "LICENSE")
+    shutil.copy(worker, dest / "deox-wasm")
+    for name in RUNTIME:
+        copy_runtime(worker.with_name(name), dest / name)
+    with (dest / "THIRD_PARTY.txt").open("w") as out:
+        notices([], out, wasm=True)
+    print(dest)
+
+
 def main():
+    if sys.argv[1:] == ["--wasm"]:
+        return package_wasm()
+    if sys.argv[1:]:
+        sys.exit("usage: package.py [--wasm]")
     if not shutil.which("anvix"):
         sys.exit("Install Anvix to package Deox. Building and testing use Cargo only.")
     OUT.mkdir(parents=True, exist_ok=True)

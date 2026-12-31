@@ -97,7 +97,16 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/wasm_llvm.cpp");
     println!("cargo:rerun-if-changed=../../lib/wasm.c");
-    if args.is_some()
+    if dist {
+        // Discover a matching optional component after relocation. The native
+        // distribution never needs to build or link the Wasm backend.
+        println!(
+            "cargo:rustc-env=DEOX_WASM_WORKER=wasm/{}/deox-wasm",
+            env!("CARGO_PKG_VERSION")
+        );
+        // Installed components include WASI. The driver checks each file at runtime.
+        println!("cargo:rustc-env=DEOX_WASI_RUNTIME=1");
+    } else if args.is_some()
         && let Some(worker) = wasm_worker()
     {
         register("DEOX_WASM_WORKER", worker);

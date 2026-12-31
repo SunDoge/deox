@@ -9,7 +9,6 @@ bin/deox check examples/hello.dx --borrow --strict
 bin/deox test examples/hello.dx
 bin/deox build examples/hello.dx -o hello
 ./hello
-bin/deox build examples/hello.dx --target wasm32-wasi -o hello.wasm
 ```
 
 The native program should print `Hello, Deox! 42`. Pass `--timings` to inspect
@@ -58,13 +57,29 @@ Generation requires Clang with the target headers. Generated packages record
 the target ABI and compile as ordinary Deox source. Link the corresponding
 library with `-L /path/to/lib -lsqlite3` or generate with `--pkg-config sqlite3`.
 
-The standard library is embedded. The bundled LLVM workers handle native
--O0 object generation and WebAssembly, including the WASI command runtime.
+The standard library is embedded. The bundled LLVM worker handles native
+-O0 object generation.
 Linux needs compatible glibc, libstdc++, libgcc, zlib and zstd.
 For optimized native builds and sanitizers use Clang 23. The combination of
-`--function-cache` and `--emit obj` uses ld.lld. Other cross targets
-and external Wasm link inputs require Zig. No Conda or Rust installation is
+`--function-cache` and `--emit obj` uses ld.lld. Cross compilation uses Zig
+by default. No Conda or Rust installation is
 needed to compile ordinary Deox programs.
+
+## Optional WebAssembly support
+
+This archive excludes the direct Wasm backend and WASI libraries. For
+WebAssembly builds install Zig (tested with 0.17.1) or set `DEOX_ZIG` to
+its executable. Target checks and JS/TS bindings work without Zig.
+
+```sh
+bin/deox build examples/hello.dx --target wasm32-wasi -o hello.wasm
+```
+
+For direct LLVM/LLD builds, run `pixi run package-wasm` in the matching
+Deox source checkout. Copy `target/components/wasm/<version>` into
+`libexec/deox/wasm/<version>` beside this installation. Versions are
+unprefixed, as in `VERSION`. External WASI link inputs still require Zig.
+No component is downloaded automatically.
 
 Deox is licensed under Apache-2.0. See `LICENSE` for the full terms and
 `THIRD_PARTY.txt` for third-party notices.

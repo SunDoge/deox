@@ -26,10 +26,12 @@ impl Cross<'_> {
     }
     fn run(&self, cmd: &mut Command) -> Result<(), String> {
         let status = cmd.status().map_err(|e| {
-            format!(
-                "cannot run {}: {e}. Install Zig or set --zig / DEOX_ZIG",
-                self.zig.display()
-            )
+            let hint = if self.wasm_worker && self.worker().is_none() {
+                "Install Zig or the matching optional Deox Wasm component"
+            } else {
+                "Install Zig or set --zig / DEOX_ZIG"
+            };
+            format!("cannot run {}: {e}. {hint}", self.zig.display())
         })?;
         if !status.success() {
             return Err(format!(

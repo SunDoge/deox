@@ -86,6 +86,8 @@ pixi run cross-check
 
 ## WebAssembly
 
+Linux 发行包默认通过 Zig 编译 WebAssembly。直接使用 LLVM/LLD 的 Wasm 后端和 WASI 运行库可[从源码构建并安装](spec/wasm.md#可选组件)，暂不单独发布。使用 Pixi 开发环境时会自动构建该后端。
+
 ```sh
 pixi run target/debug/deox build examples/wasm/wasi.dx --target wasm32-wasi -Os -o target/wasi.wasm
 pixi run target/debug/deox build examples/wasm/web.dx --emit wasm -Oz -o target/web.wasm
@@ -274,7 +276,7 @@ fn main() -> i32 {
 
 开发环境使用 conda-forge 的 `llvmdev` 和 `lld` 静态库。运行 `pixi run llvm-check` 检查当前 Linux x86-64 构建所需的归档及两个后端的动态依赖。用 `pixi run llvm-config --libdir` 查看目录。静态链接仅覆盖 LLVM 和 LLD，后端仍需系统运行库。普通开发构建会校验本地工具路径。
 
-**打包**　安装 Anvix（本机验证版本 0.5.0），确保系统路径有 Clang 和 ld.lld。运行 `pixi run package` 会在 `target/dist/` 下生成 Linux x86-64 压缩包和 SHA-256 文件。[打包脚本](scripts/dist/package.py) 从 Cargo 构建报告收集两套 LLVM 后端和 Wasm 运行库，读取 Pixi 包缓存的第三方声明，再用 [Anvix](scripts/dist/BUILD.ts) 归档。发布版按可执行文件位置寻找 `libexec/deox`。脚本会解包到临时目录，验证校验和、原生程序、函数缓存、Rust SDK 绑定生成与链接、WebAssembly 和 WASI。目标机仍需要[相应的系统工具](scripts/dist/README.md)。日常开发和 CI 的 `verify` 不依赖 Anvix。
+**打包**　安装 Anvix（本机验证版本 0.5.0），确保系统路径有 Clang 和 ld.lld。运行 `pixi run package` 会在 `target/dist/` 下生成 Linux x86-64 压缩包和 SHA-256 文件。[打包脚本](scripts/dist/package.py) 从 Cargo 构建报告收集原生 LLVM 后端，读取 Pixi 包缓存的第三方声明，再用 [Anvix](scripts/dist/BUILD.ts) 归档。发布版按可执行文件位置寻找 `libexec/deox`。脚本会解包到临时目录，验证校验和、原生程序、函数缓存、Rust SDK 绑定生成与链接、通过 Zig 编译 WebAssembly 和 WASI。目标机仍需要[相应的系统工具](scripts/dist/README.md)。日常开发和 CI 的 `verify` 不依赖 Anvix。
 
 **准备本地发布包**　从 Git 仓库运行 `pixi run --locked release-check`。脚本要求已跟踪的文件与 HEAD 一致，只用该提交生成源码包，在独立目录中解包、构建、跑工作区测试和标准库测试，再从这份源码打包并验证二进制。产物位于 `target/dist/v<版本>/`，进入该目录后运行 `sha256sum -c SHA256SUMS`。清单 `release.json` 记录提交、主机、工具版本和归档摘要。该命令不创建标签、不上传文件。
 
