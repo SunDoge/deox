@@ -133,3 +133,9 @@ async fn download(client:&async_http::Client,url:&[u8])->core::Result<http::Resp
 参考 [Cargo 配置](../examples/async-http/Cargo.toml)、[构建脚本](../examples/async-http/build.rs) 和 [Rust 入口](../examples/async-http/host.rs)。在同一个 Rust 可执行文件中依赖 `deox-async` 和启用 `async-client` 的 `deox-network`，写 `use deox_network as _;` 保留适配器。Tokio 运行时启用 I/O 与时间驱动，在同一线程上轮询和销毁 Deox 任务。两个库需要共享同一份 `deox-async` 任务注册表。同步网络库默认不启用此特性。
 
 运行 `pixi run network-check`，用本机 Python 服务端验证 [Deox 示例](../examples/async-http/app.dx) 的 Debug 和 Release 构建，包括连接复用、并发、证书校验、握手超时、响应截断、大小限制及中途取消。当前仅在 Linux x86_64 验证了异步客户端。
+
+### 客户端连接池参数
+
+`async_http::Client::configured(root, options)` 接受可选根证书字节和 `async_http::Options(max_idle_per_host, idle_timeout, connect_timeout)`。空字节串使用内置根证书。空闲上限为 0 时关闭连接复用。两个时长都必须大于零，连接超时包含 TLS 握手，请求自己的总时限仍覆盖响应体读取。原有 `Client::new()` 保持每个主机最多 8 条空闲连接和 60 秒空闲超时。
+
+本地网络测试用同一条连接验证三次连续请求，再用禁用连接池的客户端验证两次独立连接。另一个测试让服务器接受 TCP 后停在 TLS 握手，确认连接超时早于总超时。

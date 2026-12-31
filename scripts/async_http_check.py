@@ -73,6 +73,23 @@ def check(exe, tls, ca):
             headers, data = request(f, b"PATCH")
             assert headers[b"x-name"] == b"deox" and data == b"hi"
             c.sendall(chunked + b"3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n")
+        # Disabling the idle pool must force a second TCP connection.
+        with run(exe, listener, 12, 400, ca) as c:
+            request(c.makefile("rb"))
+            c.sendall(ok)
+            assert c.recv(1) == b""
+            other, _ = listener.accept()
+            with other:
+                other.settimeout(4)
+                request(other.makefile("rb"))
+                other.sendall(ok)
+        # The connect timeout covers the TLS handshake and expires
+        # independently of the much longer overall request deadline.
+        with run(exe, listener, 13, -2, ca) as c:
+            c.settimeout(2)
+            assert c.recv(1)
+            while c.recv(4096):
+                pass
         for mode in (1, 2, 3):
             with run(exe, listener, mode, 200 if mode == 1 else -4, ca) as c:
                 try:

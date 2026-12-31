@@ -32,6 +32,10 @@ async fn round_trip(client:&async_http::Client,url:&[u8])->core::Result<i64,asyn
 }
 
 fn pool(mode:u8)->core::Result<async_http::Client,async_http::Error> {
+    if mode==12 || mode==13 {
+        let opts=async_http::Options(0,time::Duration::from_secs(5),time::Duration::from_millis(250));
+        return async_http::Client::configured("",opts);
+    }
     if mode==1 || mode==2 {
         let mut cert=[0u8;4096];
         let n=demo_root(&mut cert[0..4096]);
@@ -49,7 +53,7 @@ async fn simple(client:&async_http::Client,url:&[u8],timeout:time::Duration)->co
 #[export]
 async fn fetch(port:u16,mode:u8)->i64 {
     let core::Result::Ok(client)=pool(mode) else {return -10i64;};
-    let scheme=if (mode>=1 && mode<=3) || mode==9 {"https"} else {"http"};
+    let scheme=if (mode>=1 && mode<=3) || mode==9 || mode==13 {"https"} else {"http"};
     let host=if mode==2 {"127.0.0.1"} else {"localhost"};
     let url=fmt::format("{}://{}:{}/test",scheme,host,port);
     if mode==0 {
@@ -57,6 +61,11 @@ async fn fetch(port:u16,mode:u8)->i64 {
         return code;
     }
     let timeout=if mode==4 || mode==9 {time::Duration::from_millis(200)} else {time::Duration::from_secs(3)};
+    if mode==12 {
+        let core::Result::Ok(a)=simple(&client,url.as_bytes(),timeout).await else {return -14i64;};
+        let core::Result::Ok(b)=simple(&client,url.as_bytes(),timeout).await else {return -15i64;};
+        return a+b;
+    }
     if mode==11 {
         let backup=fmt::format("http://localhost:{}/backup",port);
         let first=select {

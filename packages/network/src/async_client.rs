@@ -42,21 +42,49 @@ fn classify(e: reqwest::Error) -> i64 {
     if e.is_connect() { CONNECT } else { TRANSPORT }
 }
 
-fn build(root: &[u8]) -> Option<Client> {
-    Client::builder()
+fn build(
+    root: &[u8],
+    max_idle: usize,
+    idle: Duration,
+    connect: Option<Duration>,
+) -> Option<Client> {
+    let mut builder = Client::builder()
         .tls_backend_preconfigured(tls_config(root)?)
         .http1_only()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
-        .pool_idle_timeout(Duration::from_secs(60))
-        .pool_max_idle_per_host(8)
-        .build()
-        .ok()
+        .pool_idle_timeout(idle)
+        .pool_max_idle_per_host(max_idle);
+    if let Some(timeout) = connect {
+        builder = builder.connect_timeout(timeout);
+    }
+    builder.build().ok()
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dx_http_client(p: *const u8, n: usize) -> *mut Client {
-    handle(build(unsafe { bytes(p, n) }))
+    handle(build(
+        unsafe { bytes(p, n) },
+        8,
+        Duration::from_secs(60),
+        None,
+    ))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn dx_http_client_config(
+    p: *const u8,
+    n: usize,
+    max_idle: usize,
+    idle_ns: u64,
+    connect_ns: u64,
+) -> *mut Client {
+    handle(build(
+        unsafe { bytes(p, n) },
+        max_idle,
+        Duration::from_nanos(idle_ns),
+        Some(Duration::from_nanos(connect_ns)),
+    ))
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn dx_http_client_drop(p: *mut Client) {

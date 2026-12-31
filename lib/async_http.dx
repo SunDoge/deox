@@ -14,6 +14,7 @@ extern "C" {
     type Pool;
     type Slot;
     fn dx_http_client(root:&[u8])->core::Option<*mut Pool>;
+    fn dx_http_client_config(root:&[u8],max_idle:usize,idle_ns:u64,connect_ns:u64)->core::Option<*mut Pool>;
     fn dx_http_client_drop(pool:*mut Pool);
     fn dx_http_exchange()->*mut Slot;
     fn dx_http_exchange_drop(slot:*mut Slot);
@@ -70,7 +71,25 @@ fn open(root:&[u8])->core::Result<Client,Error> {
     let core::Option::Some(p)=dx_http_client(root) else {return core::Result::Err(Error::Tls());};
     core::Result::Ok(Client(p))
 }
+pub struct Options {
+    pub max_idle_per_host: usize,
+    pub idle_timeout: time::Duration,
+    pub connect_timeout: time::Duration
+}
+impl Copy for Options {}
+
 impl Client {
+    // Empty root selects the bundled trust store. Set max_idle_per_host
+    // to zero for callers that do not want to keep sockets open.
+    pub fn configured(root:&[u8],options:Options)->core::Result<Client,Error> {
+        if options.idle_timeout.is_zero() || options.connect_timeout.is_zero() {
+            return core::Result::Err(Error::InvalidInput());
+        }
+        let core::Option::Some(pool)=dx_http_client_config(root,options.max_idle_per_host,options.idle_timeout.as_nanos(),options.connect_timeout.as_nanos()) else {
+            return core::Result::Err(Error::Tls());
+        };
+        core::Result::Ok(Client(pool))
+    }
     pub fn new()->core::Result<Client,Error> {open("")}
     pub fn with_root(root:&[u8])->core::Result<Client,Error> {
         if root.len()==0 {return core::Result::Err(Error::InvalidInput());}
