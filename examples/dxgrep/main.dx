@@ -1,0 +1,285 @@
+import std::core;
+import std::encoding::json;
+import std::env;
+import std::error;
+import std::fs;
+import std::io;
+import std::memory as mem;
+import std::path;
+import std::regex;
+import std::str;
+import std::sync;
+import std::thread;
+import std::utf8;
+
+struct Flags {
+    insensitive: bool,
+    extended: bool,
+    json: bool,
+    color: bool
+}
+
+impl Copy for Flags {}
+
+struct Hit {
+    pub path: &[u8],
+    pub line: usize,
+    pub text: &[u8]
+}
+
+impl Copy for Hit {}
+
+struct Search {
+    flags: Flags,
+    pattern: mem::String,
+    re: core::Option<regex::Regex>
+}
+
+fn failure(status: &sync::Mutex<i32>, name: &[u8], cause: io::Error) {
+    let mut report = error::report(cause);
+    report.context(name);
+    report.context("dxgrep");
+    let detail = error::describe(cause);
+    let msg = report.message(detail.as_bytes());
+    status.with() [&msg] |code| {
+        *code = 2;
+        io::eprintln("{}", msg);
+    }
+}
+
+fn emit(status: &sync::Mutex<i32>, flags: Flags, hit: Hit) {
+    status.with() [flags, hit] |code| {
+        if *code == 1 {
+            *code = 0;
+        }
+        if flags.json {
+            if let core::Result::Ok(text) = json::encode(&hit) {
+                io::println("{}", text);
+            } else {
+                *code = 2;
+                io::eprintln("dxgrep: JSON encoding failed");
+            }
+        } else {
+            if flags.color {
+                let esc = [27u8; 1];
+                let e = &esc[0..1];
+                io::println(
+                    "{}[35m{}{}[0m:{}[32m{}{}[0m:{}",
+                    e,
+                    hit.path,
+                    e,
+                    e,
+                    hit.line,
+                    e,
+                    hit.text
+                );
+            } else {
+                io::println("{}:{}:{}", hit.path, hit.line, hit.text);
+            }
+        }
+    }
+}
+
+fn scan(search: &Search, status: &sync::Mutex<i32>, name: &[u8]) -> core::Result<(), io::Error> {
+    let data = fs::read(name)?;
+    let bytes = data.as_slice();
+    if !utf8::is_valid(bytes) {
+        return core::Result::Ok(());
+    }
+    for i in 0usize..bytes.len() {
+        if bytes[i] == 0 {
+            return core::Result::Ok(());
+        }
+    }
+    let mut lines = str::lines(bytes);
+    let mut number = 0usize;
+    while true {
+        let core::Option::Some(line) = lines.next() else {
+            break;
+        };
+        number += 1;
+        let mut found = false;
+        if let core::Option::Some(ref re) = &search.re {
+            let core::Result::Ok(ok) = re.is_match(line) else {
+                return core::Result::Err(io::Error::InvalidInput());
+            };
+            found = ok;
+        } else {
+            if search.flags.insensitive {
+                found = str::contains_ignore_ascii_case(line, search.pattern.as_bytes());
+            } else {
+                found = str::contains(line, search.pattern.as_bytes());
+            }
+        }
+        if found {
+            emit(status, search.flags, Hit(name, number, line));
+        }
+    }
+    core::Result::Ok(())
+}
+
+fn consume(q: &sync::Channel<mem::String>, status: &sync::Mutex<i32>, search: &Search) {
+    while true {
+        let core::Option::Some(name) = q.recv() else {
+            break;
+        };
+        if let core::Result::Err(e) = scan(search, status, name.as_bytes()) {
+            failure(status, name.as_bytes(), e);
+        }
+    }
+}
+
+fn walk(q: &sync::Channel<mem::String>, status: &sync::Mutex<i32>, root: &[u8]) {
+    let mut stack = mem::vec::<mem::String>();
+    stack.push(mem::string(root));
+    while true {
+        let core::Option::Some(name) = stack.pop() else {
+            break;
+        };
+        let result = fs::file_type(name.as_bytes());
+        if let core::Result::Err(e) = result {
+            failure(status, name.as_bytes(), e);
+            continue;
+        }
+        let core::Result::Ok(kind) = result else {
+            continue;
+        };
+        if kind is fs::FileType::File {
+            assert(q.send(name) is core::Result::Ok);
+            continue;
+        }
+        if !(kind is fs::FileType::Dir) {
+            continue;
+        }
+        let dirs = fs::read_dir(name.as_bytes());
+        if let core::Result::Err(ref e) = &dirs {
+            failure(status, name.as_bytes(), *e);
+            continue;
+        }
+        let core::Result::Ok(entries) = dirs else {
+            continue;
+        };
+        let mut it = entries;
+        while true {
+            let next = it.next();
+            if let core::Result::Err(ref e) = &next {
+                failure(status, name.as_bytes(), *e);
+                break;
+            }
+            let core::Result::Ok(item) = next else {
+                break;
+            };
+            let core::Option::Some(entry) = item else {
+                break;
+            };
+            let child = path::join(name.as_bytes(), entry.name.as_bytes());
+            if entry.kind is fs::FileType::File {
+                assert(q.send(child) is core::Result::Ok);
+            } else {
+                if entry.kind is (fs::FileType::Dir | fs::FileType::Unknown) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+}
+
+fn search(flags: Flags, jobs: usize, pattern: &[u8], root: &[u8]) -> i32 {
+    let q = sync::channel::<mem::String>();
+    let status = sync::Mutex::<i32>::new(1);
+    let mut workers = mem::vec::<thread::Thread<()>>();
+    for i in 0usize..jobs {
+        let input = q.share();
+        let output = status.share();
+        let mut re = core::Option::<regex::Regex>::None();
+        if flags.extended {
+            let core::Result::Ok(compiled) = regex::Regex::new(pattern, flags.insensitive) else {
+                q.close();
+                io::eprintln("dxgrep: invalid regular expression");
+                return 2;
+            };
+            re = core::Option::Some(compiled);
+        }
+        let config = Search(flags, mem::string(pattern), re);
+        let core::Result::Ok(h) = thread::spawn() [move input, move output, move config] || {
+            consume(&input, &output, &config);
+        } else {
+            q.close();
+            io::eprintln("dxgrep: could not start worker");
+            return 2;
+        };
+        workers.push(h);
+    }
+    walk(&q, &status, root);
+    q.close();
+    for i in 0usize..workers.len() {
+        let done = workers.get_mut(i).join();
+    }
+    let mut code = 1;
+    status.with() [&mut code] |value| {
+        code = *value;
+    }
+    code
+}
+
+fn usage() -> i32 {
+    io::eprintln("usage: dxgrep [-i] [-E] [-j 1..64] [--json] [--color] [--] PATTERN [PATH]");
+    2
+}
+
+fn main(argc: i32, argv: *const *const u8) -> i32 {
+    let args = env::args(argc, argv);
+    let mut index = 1usize;
+    let mut flags = Flags(false, false, false, false);
+    let mut jobs = 4usize;
+    let mut options = true;
+    while true {
+        let core::Option::Some(word) = args.get(index) else {
+            return usage();
+        };
+        index += 1;
+        if options && str::starts_with(word, "-") {
+            if str::eq(word, "--") {
+                options = false;
+                continue;
+            }
+            if str::eq(word, "-i") {
+                flags.insensitive = true;
+                continue;
+            }
+            if str::eq(word, "-E") {
+                flags.extended = true;
+                continue;
+            }
+            if str::eq(word, "--json") {
+                flags.json = true;
+                continue;
+            }
+            if str::eq(word, "--color") {
+                flags.color = true;
+                continue;
+            }
+            if str::eq(word, "-j") {
+                let core::Option::Some(n) = args.get(index) else {
+                    return usage();
+                };
+                index += 1;
+                let core::Option::Some(count) = str::parse_usize(n) else {
+                    return usage();
+                };
+                if count == 0 || count > 64 {
+                    return usage();
+                }
+                jobs = count;
+                continue;
+            }
+            return usage();
+        }
+        let root = core::unwrap_or(args.get(index), ".");
+        if args.len() > index + 1 || !utf8::is_valid(word) || !utf8::is_valid(root) {
+            return usage();
+        }
+        return search(flags, jobs, word, root);
+    }
+    usage()
+}

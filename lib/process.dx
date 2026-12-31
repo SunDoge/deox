@@ -1,0 +1,78 @@
+import std::core;
+import std::ffi;
+import std::memory as mem;
+
+extern "C" {
+    fn fork() -> i32;
+    fn execvp(program: *const u8, args: *const core::Option<*const u8>) -> i32;
+    fn _exit(status: i32);
+    fn waitpid(child: i32, status: &mut i32, flags: i32) -> i32;
+    fn __errno_location() -> *mut i32;
+}
+
+pub enum Error {
+    InvalidArgument,
+    Start(i32),
+    Wait(i32),
+    Signal(i32)
+}
+
+impl Copy for Error {}
+
+pub struct Command {
+    words: mem::Vec<ffi::CString>
+}
+
+impl Command {
+    pub fn new(program: &[u8]) -> core::Result<Command, Error> {
+        if program.len() == 0 {
+            return core::Result::Err(Error::InvalidArgument());
+        }
+        let mut command = Command(mem::vec::<ffi::CString>());
+        command.arg(program)?;
+        core::Result::Ok(command)
+    }
+    pub fn arg(&mut self, word: &[u8]) -> core::Result<(), Error> {
+        let core::Result::Ok(text) = ffi::CString::new(word) else {
+            return core::Result::Err(Error::InvalidArgument());
+        };
+        self.words.push(text);
+        core::Result::Ok(())
+    }
+    // Prepare all storage in the parent. No shell, allocation or unwinding
+    // in the child. As with sh, exit 127 indicates an exec failure.
+    pub fn status(&self) -> core::Result<i32, Error> {
+        comptime {
+            assert(build::linux);
+        }
+        let mut args = mem::vec::<core::Option<*const u8>>();
+        for i in 0usize..self.words.len() {
+            args.push(core::Option::Some(self.words.get(i).as_ptr()));
+        }
+        args.push(core::Option::None());
+        let program = self.words.get(0).as_ptr();
+        let argv = ffi::as_ptr(args.as_slice());
+        let pid = fork();
+        if pid < 0 {
+            return core::Result::Err(Error::Start(*__errno_location()));
+        }
+        if pid == 0 {
+            let status = execvp(program, argv);
+            _exit(127);
+        }
+        let mut status = 0;
+        while waitpid(pid, &mut status, 0) < 0 {
+            let code = *__errno_location();
+            if code != 4 {
+                return core::Result::Err(Error::Wait(code));
+            }
+        }
+        if (status & 127) != 0 {
+            return core::Result::Err(Error::Signal(status & 127));
+        }
+        core::Result::Ok((status >> 8) & 255)
+    }
+}
+
+extern "C" fn getpid() -> i32;
+pub fn id() -> i32 { getpid() }

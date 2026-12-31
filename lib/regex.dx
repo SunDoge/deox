@@ -1,0 +1,61 @@
+import std::core;
+import std::ffi;
+import std::memory as mem;
+
+// POSIX extended regex. The compiled pattern owns libc allocations and
+// must stay at a stable address until regfree.
+extern "C" {
+    fn regcomp(re: *mut (), pattern: *const u8, flags: i32) -> i32;
+    fn regexec(
+        re: *const (),
+        text: *const u8,
+        count: usize,
+        matches: core::Option<*mut ()>,
+        flags: i32
+    ) -> i32;
+    fn regfree(re: *mut ());
+}
+
+pub struct Regex {
+    raw: *mut ()
+}
+
+impl Regex {
+    pub fn new(pattern: &[u8], insensitive: bool) -> core::Result<Regex, i32> {
+        comptime {
+            assert(build::linux);
+        }
+        let core::Result::Ok(p) = ffi::CString::new(pattern) else {
+            return core::Result::Err(-1);
+        };
+        let raw = ffi::into_context(mem::boxed([0u64; 16]));
+        let flags = if insensitive {
+            11
+        } else {
+            9
+        };
+        let code = regcomp(raw, p.as_ptr(), flags);
+        if code != 0 {
+            let unused = ffi::take_context::<[u64; 16]>(raw);
+            return core::Result::Err(code);
+        }
+        core::Result::Ok(Regex(raw))
+    }
+    pub fn is_match(&self, text: &[u8]) -> core::Result<bool, i32> {
+        let core::Result::Ok(s) = ffi::CString::new(text) else {
+            return core::Result::Err(-1);
+        };
+        let code = regexec(ffi::as_ptr(self.raw), s.as_ptr(), 0, core::Option::None(), 0);
+        if code > 1 {
+            return core::Result::Err(code);
+        }
+        core::Result::Ok(code == 0)
+    }
+}
+
+impl Drop for Regex {
+    fn drop(self) {
+        regfree(self.raw);
+        let storage = ffi::take_context::<[u64; 16]>(self.raw);
+    }
+}

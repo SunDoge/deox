@@ -64,3 +64,74 @@ fn utf8_matches_rust_and_the_string_primitive() {
     sent.unwrap();
     assert_eq!(result.code(), Some(42));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_search_matches_single_worker_and_handles_errors() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(format!("dx-search-{}", std::process::id()));
+    let root = dir.join("input");
+    fs::create_dir_all(root.join("sub dir")).unwrap();
+    for i in 0..32 {
+        fs::write(
+            root.join(format!("sub dir/{i}.txt")),
+            "none\r\nAb42 \"λ\"\r\n",
+        )
+        .unwrap();
+    }
+    fs::write(root.join("binary"), b"Ab42\0").unwrap();
+    fs::write(root.join("bad"), b"Ab42\xff").unwrap();
+    symlink(&root, root.join("cycle")).unwrap();
+    let exe = dir.join("dxgrep");
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/dxgrep/main.dx");
+    for opt in ["-O0", "-O2"] {
+        assert!(
+            Command::new(env!("CARGO_BIN_EXE_deox"))
+                .args(["build", source, opt, "-o"])
+                .arg(&exe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let run = |args: &[&str]| {
+            Command::new("timeout")
+                .arg("10")
+                .arg(&exe)
+                .args(args)
+                .arg(&root)
+                .output()
+                .unwrap()
+        };
+        let mut lines = vec![];
+        for jobs in ["1", "4"] {
+            let out = run(&["--json", "-i", "-E", "-j", jobs, "^ab[0-9]+"]);
+            assert!(out.status.success(), "{out:?}");
+            let text = String::from_utf8(out.stdout).unwrap();
+            let mut found: Vec<_> = text.lines().map(str::to_owned).collect();
+            found.sort();
+            assert_eq!(found.len(), 32);
+            assert!(
+                found
+                    .iter()
+                    .all(|s| s.ends_with(r#""line":2,"text":"Ab42 \"λ\""}"#))
+            );
+            if jobs == "1" {
+                lines = found;
+            } else {
+                assert_eq!(found, lines);
+            }
+        }
+        assert_eq!(run(&["no-hit"]).status.code(), Some(1));
+        assert_eq!(run(&["-E", "["]).status.code(), Some(2));
+        assert_eq!(run(&["-j", "0", "x"]).status.code(), Some(2));
+        assert!(run(&["--color", "Ab42"]).stdout.starts_with(b"\x1b[35m"));
+        let missing = Command::new(&exe)
+            .arg("x")
+            .arg(dir.join("missing"))
+            .output()
+            .unwrap();
+        assert_eq!(missing.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("missing"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

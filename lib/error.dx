@@ -1,0 +1,62 @@
+import std::io;
+import std::memory as mem;
+import std::fmt;
+
+// Keep the original error for programmatic recovery. Only format the
+// contextual frames when an operation has actually failed.
+pub struct Report<E: Move> {
+    cause: E,
+    frames: mem::Vec<mem::String>
+}
+
+pub fn report<E: Move>(cause: E) -> Report<E> {
+    Report(cause, mem::vec::<mem::String>())
+}
+
+impl<E: Move> Report<E> {
+    pub fn context(&mut self, text: &[u8]) {
+        self.frames.push(mem::string(text));
+    }
+    pub fn cause(&self) -> &E {
+        &self.cause
+    }
+    pub fn depth(&self) -> usize {
+        self.frames.len()
+    }
+    pub fn message(&self, detail: &[u8]) -> mem::String {
+        let mut out = mem::String::new();
+        let mut i = self.frames.len();
+        while i > 0 {
+            i -= 1;
+            out.push_str(self.frames.get(i).as_bytes());
+            out.push_str(": ");
+        }
+        out.push_str(detail);
+        out
+    }
+}
+
+pub fn describe(e: io::Error) -> mem::String {
+    if let io::Error::Open(n) = e {
+        return fmt::format("open failed (errno {})", n);
+    }
+    if let io::Error::Read(n) = e {
+        return fmt::format("read failed (errno {})", n);
+    }
+    if let io::Error::Write(n) = e {
+        return fmt::format("write failed (errno {})", n);
+    }
+    if let io::Error::Close(n) = e {
+        return fmt::format("close failed (errno {})", n);
+    }
+    if e is io::Error::InvalidInput {
+        return mem::string("invalid input");
+    }
+    if e is io::Error::TooLarge {
+        return mem::string("file exceeds size limit");
+    }
+    if e is io::Error::InvalidUtf8(_) {
+        return mem::string("invalid UTF-8");
+    }
+    mem::string("I/O error")
+}

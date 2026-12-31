@@ -1,0 +1,93 @@
+import std::fmt;
+import std::str;
+import std::path;
+import std::time;
+import std::error;
+import std::process;
+import std::env;
+import std::regex;
+import std::core;
+import std::fs;
+
+#[test]
+fn command_args() {
+    let core::Result::Ok(command) = process::Command::new("test") else {
+        assert(false);
+        return;
+    };
+    let mut cmd = command;
+    assert(cmd.arg("one two") is core::Result::Ok);
+    assert(cmd.arg("=") is core::Result::Ok);
+    assert(cmd.arg("one two") is core::Result::Ok);
+    let core::Result::Ok(code) = cmd.status() else {
+        assert(false);
+        return;
+    };
+    assert(code == 0);
+    assert(env::var("PATH") is core::Option::Some(_));
+}
+
+#[test]
+fn pattern() {
+    let core::Result::Ok(re) = regex::Regex::new("^a[0-9]+$", true) else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(found) = re.is_match("A123") else {
+        assert(false);
+        return;
+    };
+    assert(found);
+    assert(regex::Regex::new("[", false) is core::Result::Err(_));
+}
+
+#[test]
+fn filesystem_and_context() {
+    let name = fmt::format("/tmp/deox-system-{}", process::id());
+    let dir = name.as_bytes();
+    let first = path::join(dir, "a.txt");
+    let second = path::join(dir, "b.txt");
+    let a = first.as_bytes();
+    let b = second.as_bytes();
+    assert(fs::create_dir(dir) is core::Result::Ok);
+    assert(fs::write(a, "ok") is core::Result::Ok);
+    assert(fs::rename_file(a, b) is core::Result::Ok);
+    let core::Result::Ok(entries) = fs::read_dir(dir) else {
+        assert(false);
+        return;
+    };
+    let mut it = entries;
+    let core::Result::Ok(item) = it.next() else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(entry) = item else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(entry.name.as_bytes(), "b.txt"));
+    let core::Result::Ok(kind) = fs::file_type(b) else {
+        assert(false);
+        return;
+    };
+    assert(kind is fs::FileType::File);
+    assert(fs::remove_file(b) is core::Result::Ok);
+    assert(fs::remove_dir(dir) is core::Result::Ok);
+    let core::Result::Err(e) = fs::read(b) else {
+        assert(false);
+        return;
+    };
+    let mut report = error::report(e);
+    report.context(b);
+    report.context("search");
+    let detail = error::describe(*report.cause());
+    let text = report.message(detail.as_bytes());
+    assert(str::starts_with(text.as_bytes(), "search: /tmp/"));
+    assert(report.depth() == 2);
+    assert(time::unix_seconds() > 0);
+    assert(str::contains_ignore_ascii_case("xyz", "YZ"));
+    let changed = str::replace("aabb", "a", "c");
+    assert(str::eq(changed.as_bytes(), "ccbb"));
+    let changed_path = path::with_extension("a/b.c", "dx");
+    assert(str::eq(changed_path.as_bytes(), "a/b.dx"));
+}

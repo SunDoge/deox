@@ -504,3 +504,9 @@ Vec 和 String 会保留显式传入的分配策略，用于后续扩容。alloc
 [对象模型与 API](spec/memory.md) · [原地构造和显式分配器示例](examples/owners.dx) · [协程队列](tests/memory/task.dx)
 
 `pixi run memory-check` 运行 AddressSanitizer 和泄漏检查。
+
+### 并发文件搜索
+
+[dxgrep](examples/dxgrep/README.md) 在 Linux 上用 Deox 实现目录遍历、线程池、正则和 JSON 行输出。原生入口可选用 `fn main(argc: i32, argv: *const *const u8) -> i32`，再调用 `env::args(argc, argv)` 获取参数。
+
+`std::process::Command` 在 Linux 上通过参数数组执行程序，继承当前环境与标准流，执行失败返回 127。`std::error::Report<E>` 保留原始错误，允许逐层添加上下文。`time::unix_seconds()` 用于墙上时钟，耗时统计使用 Instant。

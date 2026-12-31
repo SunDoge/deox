@@ -9,6 +9,8 @@ import std::str;
 pub fn serialize<S, T, E: Copy>(out: &mut S, v: &T) -> core::Result<(), E> {
     comptime if #same_type::<T, bool>() {
         out.boolean(*v)
+    } else comptime if #same_type::<T, &[u8]>() {
+        out.string(*v)
     } else comptime if #same_type::<T, mem::String>() {
         out.string(v.as_bytes())
     } else comptime if #is_number::<T>() {

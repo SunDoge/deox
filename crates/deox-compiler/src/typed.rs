@@ -199,10 +199,13 @@ pub fn check(
         {
             return Err(f.name.1.error("E0107 duplicate function"));
         }
-        if f.name.0 == "main"
-            && (!f.generics.is_empty() || !f.params.is_empty() || f.ret != Ty::I32)
-        {
-            return Err(f.name.1.error("E0108 expected fn main() -> i32"));
+        if f.name.0 == "main" {
+            let argv = !types.target.is_some_and(|t| t.wasm())
+                && matches!(f.params.as_slice(), [(_, Ty::I32), (_, Ty::Ptr(i, false))]
+                    if matches!(types.elem(*i), Ty::Ptr(j, false) if types.elem(j) == Ty::U8));
+            if !f.generics.is_empty() || !(f.params.is_empty() || argv) || f.ret != Ty::I32 {
+                return Err(f.name.1.error("E0108 expected fn main() -> i32 or native fn main(argc: i32, argv: *const *const u8) -> i32"));
+            }
         }
     }
     if types.facts.is_none()

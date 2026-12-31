@@ -73,3 +73,25 @@ pub fn join_in(a: mem::Allocator, base: &[u8], child: &[u8]) -> mem::String {
 pub fn join(base: &[u8], child: &[u8]) -> mem::String {
     join_in(mem::allocator(), base, child)
 }
+
+pub fn stem(path: &[u8]) -> core::Option<&[u8]> {
+    let name = file_name(path)?;
+    let core::Option::Some(ext) = extension(path) else {
+        return core::Option::Some(name);
+    };
+    core::Option::Some(&name[0..name.len() - ext.len() - 1])
+}
+
+pub fn with_extension(path: &[u8], ext: &[u8]) -> mem::String {
+    if file_name(path) is core::Option::None { return mem::string(path); }
+    let mut end = trimmed(path);
+    if let core::Option::Some(old) = extension(path) {
+        end -= old.len() + 1;
+    }
+    let mut result = mem::string(&path[0..end]);
+    if ext.len() != 0 {
+        result.push_str(".");
+        result.push_str(ext);
+    }
+    result
+}

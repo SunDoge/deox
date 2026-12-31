@@ -1,5 +1,6 @@
 // Monotonic intervals only. An Instant has no calendar or Unix epoch.
 import std::math;
+import std::core;
 
 pub struct Instant { ticks:u64 }
 pub struct Duration { nanos:u64 }
@@ -88,3 +89,7 @@ fn conversions() {
     assert(Duration::from_secs(42).as_secs_f64()==42);
     assert(Duration::from_nanos(0).is_zero());
 }
+
+// Wall time may move backwards. Use Instant for elapsed durations.
+extern "C" fn time(out: core::Option<*mut i64>) -> i64;
+pub fn unix_seconds() -> i64 { time(core::Option::None()) }
