@@ -1,0 +1,96 @@
+// Driven by scripts/network-check.py. All binary inputs use a two-byte length.
+import std::core;
+import std::io;
+import std::net;
+import std::http;
+import std::tls;
+import std::websocket as ws;
+import std::str;
+import std::fmt;
+
+extern "C" fn getchar()->i32;
+fn number()->usize {
+    let high=getchar();
+    let low=getchar();
+    assert(high>=0 && low>=0);
+    usize(high*256+low)
+}
+fn blob(buf:&mut [u8])->usize {
+    let n=number();
+    for i in 0usize..n {buf[i]=u8(getchar());}
+    n
+}
+fn serve(mode:i32)->core::Result<(),io::Error> {
+    let listener=net::TcpListener::bind(net::SocketAddr::localhost(0))?;
+    let address=listener.local_addr()?;
+    io::println("{}",address.port());
+    let socket=listener.accept()?;
+    if mode==1 || mode==7 {
+        let mut cert=[0u8;4096];
+        let mut key=[0u8;4096];
+        let n=blob(&mut cert[0..4096]);
+        let k=blob(&mut key[0..4096]);
+        if mode==7 {return echo(ws::accept_tls(socket,&cert[0..n],&key[0..k])?);}
+        let mut stream=tls::server(socket,&cert[0..n],&key[0..k])?;
+        let request=http::read_request(&mut stream,16)?;
+        return http::write_response(&mut stream,200,"text/plain",request.target.as_bytes());
+    }
+    echo(ws::accept(socket)?)
+}
+fn echo(channel:ws::Socket)->core::Result<(),io::Error> {
+    let mut stream=channel;
+    let mut buf=[0u8;64];
+    let core::Option::Some(msg)=stream.receive(&mut buf[0..64])? else {return core::Result::Err(io::Error::WebSocket());};
+    assert(msg.text && str::eq(&buf[0..msg.len],"hello"));
+    stream.send_binary("a\0b")?;
+    assert(stream.receive(&mut buf[0..64])? is core::Option::None);
+    core::Result::Ok(())
+}
+fn run()->core::Result<(),io::Error> {
+    let mode=getchar();
+    if mode<=2 || mode==7 {return serve(mode);}
+    let port=u16(number());
+    if mode==9 {
+        let response=http::get("127.0.0.1",port,"/plain",16)?;
+        assert(response.status==200 && str::eq(response.body.as_slice(),"ok"));
+        return core::Result::Ok(());
+    }
+    let socket=net::TcpStream::connect(net::SocketAddr::localhost(port))?;
+    if mode==3 {
+        let url=fmt::format("ws://localhost:{}/",port);
+        return chat(ws::client(socket,url.as_bytes())?);
+    }
+    let mut cert=[0u8;4096];
+    let n=blob(&mut cert[0..4096]);
+    if mode==8 {
+        let url=fmt::format("wss://localhost:{}/",port);
+        return chat(ws::client_with_root(socket,url.as_bytes(),&cert[0..n])?);
+    }
+    if mode==5 {
+        assert(tls::client_with_root(socket,"wrong.test",&cert[0..n]) is core::Result::Err(_));
+        return core::Result::Ok(());
+    }
+    if mode==6 {
+        assert(tls::client(socket,"localhost") is core::Result::Err(_));
+        return core::Result::Ok(());
+    }
+    let mut stream=tls::client_with_root(socket,"localhost",&cert[0..n])?;
+    http::write_request(&mut stream,"GET","localhost","/ok","")?;
+    let res=http::read_response(&mut stream,16)?;
+    assert(res.status==200 && str::eq(res.body.as_slice(),"/ok"));
+    core::Result::Ok(())
+}
+fn chat(channel:ws::Socket)->core::Result<(),io::Error> {
+    let mut stream=channel;
+    stream.send_text("hello")?;
+    let mut buf=[0u8;64];
+    let core::Option::Some(msg)=stream.receive(&mut buf[0..64])? else {return core::Result::Err(io::Error::WebSocket());};
+    assert(!msg.text && str::eq(&buf[0..msg.len],"a\0b"));
+    stream.close()?;
+    assert(stream.receive(&mut buf[0..64])? is core::Option::None);
+    core::Result::Ok(())
+}
+fn main()->i32 {
+    if let core::Result::Err(e)=run() {return 1;}
+    0
+}

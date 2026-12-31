@@ -1,0 +1,201 @@
+// One HTTP/1.1 exchange per connection. No read-ahead across message boundaries.
+import std::io;
+import std::core;
+import std::str;
+import std::memory as mem;
+import std::fmt;
+import std::net;
+
+pub struct Request {
+    pub method:mem::String, pub target:mem::String,
+    pub headers:mem::Vec<u8>, pub body:mem::Vec<u8>,
+}
+pub struct Response { pub status:u32, pub headers:mem::Vec<u8>, pub body:mem::Vec<u8> }
+
+fn visible(s:&[u8])->bool {
+    if s.len()==0 {return false;}
+    for i in 0usize..s.len() {if s[i]<33 || s[i]>126 {return false;}}
+    true
+}
+fn token(s:&[u8])->bool {
+    if !visible(s) {return false;}
+    for i in 0usize..s.len() {
+        let c=s[i];
+        if (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) {continue;}
+        if !str::contains("!#$%&'*+-.^_`|~",&s[i..i+1]) {return false;}
+    }
+    true
+}
+fn authority(host:&[u8])->bool {
+    visible(host) && !str::contains(host,"/") && !str::contains(host,"@")
+        && !str::contains(host,"?") && !str::contains(host,"#") && !str::contains(host,",")
+}
+fn path(s:&[u8])->bool {visible(s) && s[0]==47 && !str::contains(s,"#")}
+
+pub fn header(headers:&[u8],name:&[u8])->core::Option<&[u8]> {
+    let mut at=0usize;
+    while true {
+        let core::Option::Some(n)=str::find(&headers[at..headers.len()],"\r\n") else {break;};
+        let line=&headers[at..at+n];
+        at+=n+2;
+        let core::Option::Some(pair)=str::split_once(line,":") else {continue;};
+        if str::eq_ignore_ascii_case(pair.left,name) {return core::Option::Some(str::trim(pair.right));}
+    }
+    core::Option::None()
+}
+
+// Bound metadata independently of the caller's body budget.
+fn line<R:io::Read>(r:&mut R,remaining:&mut usize)->core::Result<mem::Vec<u8>,io::Error> {
+    let mut out=mem::vec::<u8>();
+    let mut byte=[0u8;1];
+    while *remaining>0 {
+        io::read_exact(&mut *r,&mut byte[0..1])?;
+        *remaining=*remaining-1;
+        if byte[0]==13 && *remaining>0 {
+            io::read_exact(&mut *r,&mut byte[0..1])?;
+            *remaining=*remaining-1;
+            if byte[0]!=10 {return core::Result::Err(io::Error::InvalidHttp());}
+            return core::Result::Ok(out);
+        }
+        if (byte[0]<32 && byte[0]!=9) || byte[0]==127 {return core::Result::Err(io::Error::InvalidHttp());}
+        if !out.try_push(byte[0]) {return core::Result::Err(io::Error::Allocation());}
+    }
+    core::Result::Err(io::Error::TooLarge())
+}
+
+fn amount(s:&[u8],base:usize)->core::Result<usize,io::Error> {
+    if s.len()==0 {return core::Result::Err(io::Error::InvalidHttp());}
+    let mut n=0usize;
+    for i in 0usize..s.len() {
+        let b=s[i];
+        let mut digit=16usize;
+        if b>=48 && b<=57 {digit=usize(b-48);}
+        if b>=65 && b<=70 {digit=usize(b-55);}
+        if b>=97 && b<=102 {digit=usize(b-87);}
+        if digit>=base || n>(~0usize-digit)/base {return core::Result::Err(io::Error::InvalidHttp());}
+        n=n*base+digit;
+    }
+    core::Result::Ok(n)
+}
+
+fn take<R:io::Read>(r:&mut R,out:&mut mem::Vec<u8>,n:usize,limit:usize)->core::Result<(),io::Error> {
+    if n>limit-out.len() {return core::Result::Err(io::Error::TooLarge());}
+    let mut buf=[0u8;4096];
+    let mut left=n;
+    while left>0 {
+        let count=if left>4096 {4096usize} else {left};
+        io::read_exact(&mut *r,&mut buf[0..count])?;
+        if !out.try_extend_from_slice(&buf[0..count]) {return core::Result::Err(io::Error::Allocation());}
+        left-=count;
+    }
+    core::Result::Ok(())
+}
+
+fn payload<R:io::Read>(r:&mut R,headers:&mut mem::Vec<u8>,limit:usize,status:u32,remaining:&mut usize)->core::Result<mem::Vec<u8>,io::Error> {
+    let mut length=0usize;
+    let mut fixed=false;
+    let mut chunked=false;
+    let mut host=false;
+    while true {
+        let row=line(&mut *r,&mut *remaining)?;
+        if row.len()==0 {break;}
+        let core::Option::Some(pair)=str::split_once(row.as_slice(),":") else {return core::Result::Err(io::Error::InvalidHttp());};
+        if !token(pair.left) {return core::Result::Err(io::Error::InvalidHttp());}
+        let value=str::trim(pair.right);
+        if str::eq_ignore_ascii_case(pair.left,"Content-Length") {
+            if fixed || chunked {return core::Result::Err(io::Error::InvalidHttp());}
+            length=amount(value,10)?;
+            fixed=true;
+        }
+        if str::eq_ignore_ascii_case(pair.left,"Transfer-Encoding") {
+            if fixed || chunked || !str::eq_ignore_ascii_case(value,"chunked") {return core::Result::Err(io::Error::InvalidHttp());}
+            chunked=true;
+        }
+        if status==0 && str::eq_ignore_ascii_case(pair.left,"Host") {
+            if host || !authority(value) {return core::Result::Err(io::Error::InvalidHttp());}
+            host=true;
+        }
+        if status==0 && str::eq_ignore_ascii_case(pair.left,"Expect") {return core::Result::Err(io::Error::InvalidHttp());}
+        if !headers.try_extend_from_slice(row.as_slice()) || !headers.try_extend_from_slice("\r\n") {
+            return core::Result::Err(io::Error::Allocation());
+        }
+    }
+    if status==0 && !host {return core::Result::Err(io::Error::InvalidHttp());}
+    let mut out=mem::vec::<u8>();
+    if status==204 && (fixed || chunked) {return core::Result::Err(io::Error::InvalidHttp());}
+    if status==204 || status==304 {return core::Result::Ok(out);}
+    if fixed {take(&mut *r,&mut out,length,limit)?;}
+    else {
+        if chunked {
+            while true {
+                let size=line(&mut *r,&mut *remaining)?;
+                let n=amount(size.as_slice(),16)?;
+                take(&mut *r,&mut out,n,limit)?;
+                let end=line(&mut *r,&mut *remaining)?;
+                if end.len()!=0 {return core::Result::Err(io::Error::InvalidHttp());}
+                if n==0 {break;}
+            }
+        } else {
+            if status!=0 {io::read_to_end_limited(&mut *r,&mut out,limit)?;}
+        }
+    }
+    core::Result::Ok(out)
+}
+
+pub fn read_request<R:io::Read>(r:&mut R,limit:usize)->core::Result<Request,io::Error> {
+    let mut budget=16384usize;
+    let first=line(&mut *r,&mut budget)?;
+    let core::Option::Some(a)=str::split_once(first.as_slice()," ") else {return core::Result::Err(io::Error::InvalidHttp());};
+    let core::Option::Some(b)=str::split_once(a.right," ") else {return core::Result::Err(io::Error::InvalidHttp());};
+    if !token(a.left) || str::eq(a.left,"HEAD") || str::eq(a.left,"CONNECT") || !path(b.left) || !str::eq(b.right,"HTTP/1.1") {return core::Result::Err(io::Error::InvalidHttp());}
+    let mut headers=mem::vec::<u8>();
+    let body=payload(r,&mut headers,limit,0,&mut budget)?;
+    core::Result::Ok(Request(mem::string(a.left),mem::string(b.left),headers,body))
+}
+
+pub fn read_response<R:io::Read>(r:&mut R,limit:usize)->core::Result<Response,io::Error> {
+    let mut budget=16384usize;
+    let first=line(&mut *r,&mut budget)?;
+    let s=first.as_slice();
+    if s.len()<13 || !str::starts_with(s,"HTTP/1.1 ") || s[12]!=32 {return core::Result::Err(io::Error::InvalidHttp());}
+    let code=amount(&s[9..12],10)?;
+    if code<200 || code>599 {return core::Result::Err(io::Error::InvalidHttp());}
+    let mut headers=mem::vec::<u8>();
+    let body=payload(r,&mut headers,limit,u32(code),&mut budget)?;
+    core::Result::Ok(Response(u32(code),headers,body))
+}
+
+fn write<W:io::Write>(w:&mut W,head:&[u8],body:&[u8])->core::Result<(),io::Error> {
+    if head.len()>16384 {return core::Result::Err(io::Error::TooLarge());}
+    io::write_all(&mut *w,head)?;
+    io::write_all(&mut *w,body)?;
+    io::Write::flush(w)
+}
+pub fn write_request<W:io::Write>(w:&mut W,method:&[u8],host:&[u8],target:&[u8],body:&[u8])->core::Result<(),io::Error> {
+    if !authority(host) || !path(target) || !token(method) || str::eq(method,"HEAD") || str::eq(method,"CONNECT") {
+        return core::Result::Err(io::Error::InvalidInput());
+    }
+    let head=fmt::format("{} {} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",method,target,host,body.len());
+    write(w,head.as_bytes(),body)
+}
+pub fn write_response<W:io::Write>(w:&mut W,code:u32,content_type:&[u8],body:&[u8])->core::Result<(),io::Error> {
+    if code<200 || code>599 || content_type.len()==0 {return core::Result::Err(io::Error::InvalidInput());}
+    for i in 0usize..content_type.len() {
+        if content_type[i]<32 || content_type[i]>126 {return core::Result::Err(io::Error::InvalidInput());}
+    }
+    if code==204 || code==304 {
+        if body.len()!=0 {return core::Result::Err(io::Error::InvalidInput());}
+        let head=fmt::format("HTTP/1.1 {} \r\nConnection: close\r\n\r\n",code);
+        return write(w,head.as_bytes(),body);
+    }
+    let head=fmt::format("HTTP/1.1 {} \r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",code,content_type,body.len());
+    write(w,head.as_bytes(),body)
+}
+pub fn get(host:&[u8],port:u16,target:&[u8],limit:usize)->core::Result<Response,io::Error> {
+    if !authority(host) || !path(target) {return core::Result::Err(io::Error::InvalidInput());}
+    let mut stream=net::TcpStream::connect_host(host,port)?;
+    let name=if str::contains(host,":") {fmt::format("[{}]:{}",host,port)} else {fmt::format("{}:{}",host,port)};
+    write_request(&mut stream,"GET",name.as_bytes(),target,"")?;
+    let mut reader=io::buffered(&mut stream);
+    read_response(&mut reader,limit)
+}

@@ -5,7 +5,7 @@ import std::utf8;
 // Native errors carry the platform code when available, zero otherwise.
 pub enum Error {
     Read(i32), Write(i32), Flush(i32), Interrupted,
-    Socket(i32), Resolve(i32), InvalidInput, TimedOut,
+    Socket(i32), Resolve(i32), InvalidInput, TimedOut, InvalidHttp, Tls, WebSocket,
     UnexpectedEof, WriteZero, InvalidCount, TooLarge, Allocation, InvalidUtf8(utf8::Error),
 }
 impl Copy for Error {}
@@ -193,3 +193,25 @@ fn raw_write(fd:i32,data:&[u8])->usize {
 pub fn println(text:&[u8]) { print("{}\n", text) }
 #[format]
 pub fn eprintln(text:&[u8]) { eprint("{}\n", text) }
+
+// A borrowed reader. Keep the same adapter for consecutive messages:
+// dropping it discards any unread bytes in the buffer.
+pub struct BufReader<R> { inner:&mut R, bytes:[u8;4096], at:usize, end:usize }
+pub fn buffered<R:Read>(input:&mut R)->BufReader<R> {
+    BufReader(input,[0u8;4096],0,0)
+}
+impl<R:Read> Read for BufReader<R> {
+    fn read(&mut self,dst:&mut [u8])->core::Result<usize,Error> {
+        if dst.len()==0 {return core::Result::Ok(0);}
+        if self.at==self.end {
+            if dst.len()>=4096 {return read_some(&mut *self.inner,dst);}
+            self.end=read_some(&mut *self.inner,&mut self.bytes[0..4096])?;
+            self.at=0;
+        }
+        let left=self.end-self.at;
+        let n=if left<dst.len() {left} else {dst.len()};
+        for i in 0usize..n {dst[i]=self.bytes[self.at+i];}
+        self.at+=n;
+        core::Result::Ok(n)
+    }
+}

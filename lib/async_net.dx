@@ -1,0 +1,13 @@
+// Register synchronously so the host can duplicate the borrowed descriptor
+// before returning. Await task::join(request) and retry I/O on WouldBlock.
+import std::net;
+import std::task;
+
+extern "C" fn dx_net_ready(fd:isize,write:bool)->u64;
+
+pub fn readable(stream:&net::TcpStream)->task::Request {
+    task::from_host(dx_net_ready(isize(stream.as_raw_fd()),false))
+}
+pub fn writable(stream:&net::TcpStream)->task::Request {
+    task::from_host(dx_net_ready(isize(stream.as_raw_fd()),true))
+}

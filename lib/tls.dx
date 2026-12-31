@@ -1,0 +1,54 @@
+// Optional blocking adapter. Link deox-network when using this module.
+import std::core;
+import std::io;
+import std::net;
+
+extern "C" {
+    type Session;
+    fn dx_tls_new(fd:isize,accept:bool,host:&[u8],cert:&[u8],key:&[u8])->core::Option<*mut Session>;
+    fn dx_tls_drop(p:*mut Session);
+    fn dx_tls_read(p:*mut Session,dst:&mut [u8])->isize;
+    fn dx_tls_write(p:*mut Session,src:&[u8])->isize;
+    fn dx_tls_flush(p:*mut Session)->bool;
+}
+
+pub struct Stream { handle:*mut Session }
+impl Drop for Stream {
+    fn drop(self) {dx_tls_drop(self.handle);}
+}
+
+fn open(socket:net::TcpStream,accept:bool,host:&[u8],cert:&[u8],key:&[u8])->core::Result<Stream,io::Error> {
+    let core::Option::Some(p)=dx_tls_new(isize(socket.as_raw_fd()),accept,host,cert,key) else {
+        return core::Result::Err(io::Error::Tls());
+    };
+    core::Result::Ok(Stream(p))
+}
+pub fn client(socket:net::TcpStream,host:&[u8])->core::Result<Stream,io::Error> {
+    open(socket,false,host,"","")
+}
+pub fn client_with_root(socket:net::TcpStream,host:&[u8],root:&[u8])->core::Result<Stream,io::Error> {
+    if root.len()==0 {return core::Result::Err(io::Error::InvalidInput());}
+    open(socket,false,host,root,"")
+}
+pub fn server(socket:net::TcpStream,cert:&[u8],key:&[u8])->core::Result<Stream,io::Error> {
+    open(socket,true,"",cert,key)
+}
+
+impl io::Read for Stream {
+    fn read(&mut self,dst:&mut [u8])->core::Result<usize,io::Error> {
+        let n=dx_tls_read(self.handle,dst);
+        if n<0 {return core::Result::Err(io::Error::Tls());}
+        core::Result::Ok(usize(n))
+    }
+}
+impl io::Write for Stream {
+    fn write(&mut self,src:&[u8])->core::Result<usize,io::Error> {
+        let n=dx_tls_write(self.handle,src);
+        if n<0 {return core::Result::Err(io::Error::Tls());}
+        core::Result::Ok(usize(n))
+    }
+    fn flush(&mut self)->core::Result<(),io::Error> {
+        if !dx_tls_flush(self.handle) {return core::Result::Err(io::Error::Tls());}
+        core::Result::Ok(())
+    }
+}

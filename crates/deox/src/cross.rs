@@ -243,6 +243,25 @@ impl Cross<'_> {
         if wasm_output.is_some() {
             return Ok(());
         }
+        let net = if (self.target.macos() || self.target.windows())
+            && self.emit != Emit::Obj
+            && sources.uses_std_net()
+        {
+            let source = output.with_file_name("net_port.c");
+            let object = source.with_extension("o");
+            fs::write(&source, include_bytes!("../../../lib/net_port.c"))
+                .map_err(|e| e.to_string())?;
+            self.run(
+                self.cc()
+                    .args(["-O2", "-c"])
+                    .arg(source)
+                    .arg("-o")
+                    .arg(&object),
+            )?;
+            Some(object)
+        } else {
+            None
+        };
         match self.emit {
             Emit::Obj => fs::rename(obj, output).map_err(|e| e.to_string())?,
             Emit::Staticlib => {
@@ -257,13 +276,17 @@ impl Cross<'_> {
                     Command::new(&self.zig)
                         .args(["ar", format, "rcs"])
                         .arg(output)
-                        .arg(obj),
+                        .arg(obj)
+                        .args(&net),
                 )?;
                 timer.mark("Zig archive");
             }
             Emit::Exe => {
                 let mut cc = self.cc();
-                cc.arg(self.opt).arg(obj);
+                cc.arg(self.opt).arg(obj).args(&net);
+                if net.is_some() && self.target.windows() {
+                    cc.arg("-lws2_32");
+                }
                 if self.target.web() {
                     let runtime = output.with_file_name("wasm.c");
                     fs::write(&runtime, include_str!("../../../lib/wasm.c"))

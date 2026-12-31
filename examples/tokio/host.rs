@@ -1,3 +1,4 @@
+mod network;
 use std::{
     future::{Future, poll_fn},
     pin::pin,
@@ -6,6 +7,7 @@ use std::{
 };
 use tokio::{task, time};
 
+#[allow(dead_code)]
 mod dx {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
@@ -38,6 +40,27 @@ extern "C" fn timer_after(ms: u64) -> u64 {
 }
 
 async fn exercise() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    for cancel in [false, true] {
+        let pending =
+            task::spawn_local(unsafe { dx::receive(listener.local_addr().unwrap().port()) });
+        let (mut stream, _) = listener.accept().await.unwrap();
+        assert!(!pending.is_finished());
+        if cancel {
+            pending.abort();
+            assert!(pending.await.unwrap_err().is_cancelled());
+        } else {
+            stream.write_all(&[42]).await.unwrap();
+            assert_eq!(pending.await.unwrap(), 42);
+            let mut reply = [0];
+            stream.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply, [42]);
+        }
+        assert_eq!(stream.read(&mut [0]).await.unwrap(), 0);
+    }
+    println!("TCP wake and cancellation passed");
+
     // The constructor is lazy. Cancelling before poll starts no timer.
     drop(unsafe { dx::update(60_000, 0) });
     assert_eq!(DROPS.load(Relaxed), 0);
@@ -70,6 +93,7 @@ async fn exercise() {
 fn main() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_time()
+        .enable_io()
         .build()
         .unwrap();
     task::LocalSet::new().block_on(&runtime, async {

@@ -1,0 +1,64 @@
+import std::core;
+import std::io;
+import std::net;
+
+extern "C" {
+    type Session;
+    fn dx_ws_new(fd:isize,accept:bool,url:&[u8],root:&[u8])->core::Option<*mut Session>;
+    fn dx_ws_server(fd:isize,cert:&[u8],key:&[u8])->core::Option<*mut Session>;
+    fn dx_ws_drop(p:*mut Session);
+    fn dx_ws_close(p:*mut Session)->bool;
+    fn dx_ws_send(p:*mut Session,text:bool,data:&[u8])->bool;
+    fn dx_ws_read(p:*mut Session,dst:&mut [u8],text:&mut bool)->isize;
+}
+pub struct Socket { handle:*mut Session }
+impl Drop for Socket {
+    fn drop(self) {dx_ws_drop(self.handle);}
+}
+fn open(socket:net::TcpStream,accept:bool,url:&[u8],root:&[u8])->core::Result<Socket,io::Error> {
+    let core::Option::Some(p)=dx_ws_new(isize(socket.as_raw_fd()),accept,url,root) else {
+        return core::Result::Err(io::Error::WebSocket());
+    };
+    core::Result::Ok(Socket(p))
+}
+pub fn client(socket:net::TcpStream,url:&[u8])->core::Result<Socket,io::Error> {
+    open(socket,false,url,"")
+}
+pub fn client_with_root(socket:net::TcpStream,url:&[u8],root:&[u8])->core::Result<Socket,io::Error> {
+    if root.len()==0 {return core::Result::Err(io::Error::InvalidInput());}
+    open(socket,false,url,root)
+}
+pub fn accept(socket:net::TcpStream)->core::Result<Socket,io::Error> {
+    open(socket,true,"","")
+}
+
+pub fn accept_tls(socket:net::TcpStream,cert:&[u8],key:&[u8])->core::Result<Socket,io::Error> {
+    let core::Option::Some(p)=dx_ws_server(isize(socket.as_raw_fd()),cert,key) else {
+        return core::Result::Err(io::Error::WebSocket());
+    };
+    core::Result::Ok(Socket(p))
+}
+
+pub struct Message { pub len:usize, pub text:bool }
+impl Copy for Message {}
+fn check(ok:bool)->core::Result<(),io::Error> {
+    if !ok {return core::Result::Err(io::Error::WebSocket());}
+    core::Result::Ok(())
+}
+impl Socket {
+    pub fn send_text(&mut self,data:&[u8])->core::Result<(),io::Error> {
+        check(dx_ws_send(self.handle,true,data))
+    }
+    pub fn send_binary(&mut self,data:&[u8])->core::Result<(),io::Error> {
+        check(dx_ws_send(self.handle,false,data))
+    }
+    pub fn close(&mut self)->core::Result<(),io::Error> {check(dx_ws_close(self.handle))}
+    pub fn receive(&mut self,dst:&mut [u8])->core::Result<core::Option<Message>,io::Error> {
+        let mut text=false;
+        let n=dx_ws_read(self.handle,dst,&mut text);
+        if n == -2 {return core::Result::Ok(core::Option::None());}
+        if n == -3 {return core::Result::Err(io::Error::TooLarge());}
+        if n<0 {return core::Result::Err(io::Error::WebSocket());}
+        core::Result::Ok(core::Option::Some(Message(usize(n),text)))
+    }
+}

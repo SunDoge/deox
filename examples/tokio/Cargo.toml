@@ -13,4 +13,4 @@ path = "host.rs"
 
 [dependencies]
 deox-async = { path = "../../crates/deox-async" }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "time", "net", "io-util"] }

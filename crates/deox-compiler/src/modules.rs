@@ -65,6 +65,12 @@ pub struct Sources {
     pending: BTreeMap<(usize, String), PendingHeader>,
 }
 impl Sources {
+    pub fn uses_std_net(&self) -> bool {
+        self.scopes
+            .iter()
+            .any(|scope| scope.standard && scope.module == "std.net")
+    }
+
     pub fn with_target(mut self, target: crate::target::Target) -> Self {
         self.target = Some(target);
         self

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run separately from verify: Zig builds libc/CRT archives on first use.
 set -euo pipefail
-compiler=target/debug/deox
+compiler=${DEOX:-target/debug/deox}
 dir=$(mktemp -d target/cross.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
 zig version
@@ -16,6 +16,19 @@ run_42() {
     "$@" || status=$?
     test "$status" = 42
 }
+# Force linking TCP, UDP, connect timeouts and DNS on every native target.
+sed '/^#\[test\]/d' tests/std/net.dx >"$dir/net.dx"
+cat >>"$dir/net.dx" <<'DX'
+fn main()->i32 {
+    tcp_ipv4();
+    tcp_ipv6();
+    udp_bound_and_connected();
+    resolve_and_validate();
+    drop_and_failed_connect();
+    localhost_connection();
+    0
+}
+DX
 cat >"$dir/add.c" <<'C'
 int add(int a, int b) { return a + b; }
 C
@@ -36,6 +49,8 @@ while read -r triple rust; do
     esac
     "$compiler" build examples/owners.dx --target "$triple" -o "$dir/app"
     verify_header "$dir/app"
+    "$compiler" build "$dir/net.dx" --target "$triple" -o "$dir/net"
+    verify_header "$dir/net"
     "$compiler" build examples/gui.dx --target "$triple" -o "$dir/gui"
     verify_header "$dir/gui"
     "$compiler" build examples/cffi/file.dx --target "$triple" -o "$dir/file"

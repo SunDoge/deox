@@ -1,3 +1,6 @@
+import std::async_net;
+import std::net;
+import std::core;
 import std::task;
 
 extern "C" fn timer_after(ms:u64)->u64;
@@ -14,4 +17,38 @@ async fn update(ms:u64, count:i64)->i64 {
     yield_now();
     let step=wait_input(ms).await;
     *view+step
+}
+
+// Loopback only. Establishing the initial connection here is synchronous.
+#[export]
+async fn receive(port:u16)->i64 {
+    let core::Result::Ok(socket)=net::TcpStream::connect(net::SocketAddr::localhost(port)) else {return -1i64;};
+    let mut stream=socket;
+    if stream.set_nonblocking(true) is core::Result::Err(_) {return -2i64;}
+    let mut buf=[0u8;1];
+    while true {
+        let result=stream.read(&mut buf[0..1]);
+        if let core::Result::Ok(n)=result {
+            if n==0 {return -3i64;}
+            while true {
+                let ready=async_net::writable(&stream);
+                if task::join(ready).await!=0 {return -7i64;}
+                let sent=stream.write(&buf[0..1]);
+                if let core::Result::Ok(size)=sent {
+                    if size==1 {return i64(buf[0]);}
+                    return -8i64;
+                }
+                if let core::Result::Err(e)=sent {
+                    if !net::would_block(e) {return -9i64;}
+                }
+            }
+        }
+        if let core::Result::Err(e)=result {
+            if !net::would_block(e) {return -4i64;}
+        }
+        let request=async_net::readable(&stream);
+        let rc=task::join(request).await;
+        if rc!=0 {return -5i64;}
+    }
+    -6i64
 }

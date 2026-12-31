@@ -37,6 +37,7 @@ target/debug/deox build examples/closures.dx --emit=llvm-ir | opt -passes=verify
 target/debug/deox test lib/str.dx
 target/debug/deox test lib/utf8.dx
 target/debug/deox test tests/std/streams.dx
+target/debug/deox test tests/std/http.dx
 target/debug/deox check examples/net.dx --all --strict --borrow
 target/debug/deox check examples/println.dx --strict --borrow
 target/debug/deox test lib/time.dx
