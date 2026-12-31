@@ -57,11 +57,15 @@ fn range(r: &dx::Range) -> lsp::Range {
 
 fn diagnostic(file: &Path, d: dx::Diagnostic) -> lsp::Diagnostic {
     let here = d.path.as_deref().is_none_or(|s| Path::new(s) == file);
-    let message = if here {
+    let mut message = if here {
         d.message
     } else {
         format!("{}: {}", d.path.unwrap(), d.message)
     };
+    if let Some(help) = d.help {
+        message.push_str("\nhelp: ");
+        message.push_str(help);
+    }
     lsp::Diagnostic {
         range: d
             .range

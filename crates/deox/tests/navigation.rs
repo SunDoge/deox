@@ -198,3 +198,44 @@ fn missing_import_still_allows_browsing_the_current_module() {
         json!({"line":1,"character":7})
     );
 }
+
+#[test]
+fn check_reports_independent_body_errors_in_source_order() {
+    let source = "fn a()->i32 { missing }\nfn b()->i32 { true }\nfn main()->i32 { a()+b()+oops }";
+    for json in [true, false] {
+        let mut command = driver();
+        command.args(["check", "main.dx", "--stdin"]);
+        if json {
+            command.arg("--json");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(source.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(!out.status.success());
+        if json {
+            let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let errors = data["diagnostics"].as_array().unwrap();
+            assert_eq!(errors.len(), 3);
+            for (i, e) in errors.iter().enumerate() {
+                assert_eq!(e["range"]["start"]["line"], i);
+            }
+            assert_eq!(errors[1]["code"], "E0109");
+            assert!(errors[0]["help"].as_str().unwrap().contains("let"));
+        } else {
+            let text = String::from_utf8(out.stderr).unwrap();
+            assert_eq!(text.matches("E0102").count(), 2);
+            assert!(text.contains("E0109"));
+            assert!(!text.contains('\x1b'));
+        }
+    }
+}

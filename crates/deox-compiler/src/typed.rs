@@ -140,6 +140,7 @@ pub fn check(
     solver: &Solver,
     scopes: &[crate::imports::Scope],
     dirty: Option<&std::collections::HashSet<usize>>,
+    mut additional: Option<&mut Vec<Error>>,
 ) -> Result<Vec<Typed>> {
     types.validate_impls(&items)?;
     let mut marks = vec![0; types.records.len()];
@@ -231,6 +232,10 @@ pub fn check(
         closures::order_factories(types, &mut items);
     }
     let mut templates = Vec::with_capacity(items.len());
+    // Signatures have already been resolved. On a check-only pass,
+    // independent bodies may still be checked after a failed body. Never
+    // send incomplete templates to specialization or MIR lowering.
+    let mut first_error = None;
     for mut f in items {
         if f.site.is_some() {
             // Hidden in the source signature. From here on this is an
@@ -265,76 +270,97 @@ pub fn check(
             });
             continue;
         }
-        let factory = types.callable_returns.get(&f.name.1.start);
-        *types.env.borrow_mut() = f.generics.clone();
-        let generic = !f.generics.is_empty();
-        if generic {
-            solver.bodies.set(solver.bodies.get() + 1)
-        }
-        let mut c = Checker::new(types, solver, &defs, &f.generics, f.ret);
-        if track {
-            c.calls.caller = crate::site::Identity::definition(&f, types, scopes);
-        }
-        let mut sig = Sig {
-            name: f.name.0,
-            params: f.params.iter().map(|p| p.1).collect(),
-            ret: f.ret,
-        };
-        let hook = sig.name.starts_with("drop.");
-        // Replaying a body may reuse checked signatures but cannot allocate
-        // new specialized definitions against the immutable MIR snapshot.
-        c.generated = dirty.is_none().then_some(&generated);
-        c.asynchronous = types.coroutines.contains_key(&sig.name);
-        c.hook = hook;
-        let mut attrs = vec![];
-        for attr in f.attrs {
-            let mark = c.locals.len();
-            let a = c.expr(attr)?;
-            c.locals.truncate(mark);
-            types.expect(a.info, Ty::Bool, a.span, "E0601 attribute")?;
-            attrs.push(a)
-        }
-        for (n, t) in f.params {
-            let mutable = matches!(t,Ty::Param(k) if types.callable_params.get(&f.generics[k].name.1.start).is_some_and(|s|s.mutable));
-            c.bind(n, mutable, t)?;
-        }
-        let (body, ty) = c.block_hint(f.body, factory.is_none().then_some(f.ret))?;
-        if let Some(spec) = factory {
-            c.check_callable(ty, spec, body.end)?;
-            if types.references(ty) {
-                return Err(body.end.error("E0803 return an owned closure"));
+        let checked = (|| -> Result<Typed> {
+            let factory = types.callable_returns.get(&f.name.1.start);
+            *types.env.borrow_mut() = f.generics.clone();
+            let generic = !f.generics.is_empty();
+            if generic {
+                solver.bodies.set(solver.bodies.get() + 1)
             }
-            c.locals[0] = ty;
-            sig.ret = ty;
-        }
-        if !types.externals.contains(&sig.name) && ty == Ty::Unit && f.ret != Ty::Unit {
-            return Err(body.end.error("E0106 missing result"));
-        }
-        if factory.is_none() && !types.externals.contains(&sig.name) {
-            types.expect(
-                ty,
-                f.ret,
-                body.tail.as_ref().map_or(body.end, |e| e.span),
-                "E0109 wrong return type",
-            )?;
-        }
-        let function = Typed {
-            attrs,
-            constant: f.constant,
+            let mut c = Checker::new(types, solver, &defs, &f.generics, f.ret);
+            if track {
+                c.calls.caller = crate::site::Identity::definition(&f, types, scopes);
+            }
+            let mut sig = Sig {
+                name: f.name.0,
+                params: f.params.iter().map(|p| p.1).collect(),
+                ret: f.ret,
+            };
+            let hook = sig.name.starts_with("drop.");
+            // Replaying a body may reuse checked signatures but cannot allocate
+            // new specialized definitions against the immutable MIR snapshot.
+            c.generated = dirty.is_none().then_some(&generated);
+            c.asynchronous = types.coroutines.contains_key(&sig.name);
+            c.hook = hook;
+            let mut attrs = vec![];
+            for attr in f.attrs {
+                let mark = c.locals.len();
+                let a = c.expr(attr)?;
+                c.locals.truncate(mark);
+                types.expect(a.info, Ty::Bool, a.span, "E0601 attribute")?;
+                attrs.push(a)
+            }
+            for (n, t) in f.params {
+                let mutable = matches!(t,Ty::Param(k) if types.callable_params.get(&f.generics[k].name.1.start).is_some_and(|s|s.mutable));
+                c.bind(n, mutable, t)?;
+            }
+            let (body, ty) = c.block_hint(f.body, factory.is_none().then_some(f.ret))?;
+            if let Some(spec) = factory {
+                c.check_callable(ty, spec, body.end)?;
+                if types.references(ty) {
+                    return Err(body.end.error("E0803 return an owned closure"));
+                }
+                c.locals[0] = ty;
+                sig.ret = ty;
+            }
+            if !types.externals.contains(&sig.name) && ty == Ty::Unit && f.ret != Ty::Unit {
+                return Err(body.end.error("E0106 missing result"));
+            }
+            if factory.is_none() && !types.externals.contains(&sig.name) {
+                types.expect(
+                    ty,
+                    f.ret,
+                    body.tail.as_ref().map_or(body.end, |e| e.span),
+                    "E0109 wrong return type",
+                )?;
+            }
+            let function = Typed {
+                attrs,
+                constant: f.constant,
 
-            env: f.generics.clone(),
-            generic,
-            sites: c.sites,
-            span: f.name.1,
-            hook,
-            sig,
-            locals: c.locals,
-            body,
-        };
-        if factory.is_some() {
-            defs.get_mut(&function.sig.name).unwrap().ret = ty;
+                env: f.generics.clone(),
+                generic,
+                sites: c.sites,
+                span: f.name.1,
+                hook,
+                sig,
+                locals: c.locals,
+                body,
+            };
+            if factory.is_some() {
+                defs.get_mut(&function.sig.name).unwrap().ret = ty;
+            }
+            Ok(function)
+        })();
+        match checked {
+            Ok(function) => templates.push(function),
+            Err(error) => {
+                let Some(errors) = additional.as_deref_mut() else {
+                    return Err(error);
+                };
+                if first_error.is_none() {
+                    first_error = Some(error);
+                } else {
+                    errors.push(error);
+                    if errors.len() >= 31 {
+                        break;
+                    }
+                }
+            }
         }
-        templates.push(function);
+    }
+    if let Some(error) = first_error {
+        return Err(error);
     }
     if !types.callable_returns.is_empty() {
         templates.sort_unstable_by_key(|t| defs[&t.sig.name].id.0);

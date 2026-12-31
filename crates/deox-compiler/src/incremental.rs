@@ -353,6 +353,7 @@ pub(crate) fn restore(
         &solver,
         &sources.scopes,
         Some(&dirty),
+        None,
     )
     .ok()?;
     // A generated closure definition has no source header to replay.

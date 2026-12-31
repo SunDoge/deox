@@ -18,7 +18,7 @@ use deox_compiler::Timer;
 use snafu::{ResultExt, Snafu};
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -513,7 +513,19 @@ fn main() -> ExitCode {
     match run(command, None) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            if io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
+                for line in e.to_string().lines() {
+                    if line.starts_with("help: ") {
+                        eprintln!("\x1b[36m{line}\x1b[0m");
+                    } else if line.contains(": E0") || line.trim() == "^" {
+                        eprintln!("\x1b[1;31m{line}\x1b[0m");
+                    } else {
+                        eprintln!("{line}");
+                    }
+                }
+            } else {
+                eprintln!("{e}");
+            }
             ExitCode::FAILURE
         }
     }

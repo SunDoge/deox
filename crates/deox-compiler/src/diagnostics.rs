@@ -12,6 +12,8 @@ pub struct Diagnostic {
     pub severity: Severity,
     pub code: Option<String>,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -67,6 +69,7 @@ impl Diagnostic {
             severity: Severity::Error,
             code,
             message: text.to_owned(),
+            help: help(message),
         }
     }
 }
@@ -93,5 +96,19 @@ impl Diagnostics {
         });
         item.severity = severity;
         self.0.lock().unwrap().push(item);
+    }
+}
+
+pub(crate) fn help(message: &str) -> Option<&'static str> {
+    if message.starts_with("E0002 expected ';'") {
+        Some("terminate the preceding declaration or statement with ';'")
+    } else if message.starts_with("E0402 ") && message.contains(": Owned (") {
+        Some("move owned data into the closure, for example [move text] with a String")
+    } else if message.starts_with("E0102 undefined local") {
+        Some("check the spelling and declare the binding with let before using it")
+    } else if message.starts_with("E0106 missing result") {
+        Some("return a value or remove the final semicolon from the result expression")
+    } else {
+        None
     }
 }

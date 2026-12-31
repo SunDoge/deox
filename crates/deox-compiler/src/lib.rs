@@ -261,8 +261,11 @@ fn diagnostic(path: &str, src: &str, offset: usize, message: &str) -> String {
     let line = before.bytes().filter(|b| *b == b'\n').count() + 1;
     let col = before.rsplit('\n').next().unwrap().chars().count() + 1;
     let code = src.split('\n').nth(line - 1).unwrap_or("");
+    let hint = diagnostics::help(message)
+        .map(|h| format!("\nhelp: {h}"))
+        .unwrap_or_default();
     format!(
-        "{path}:{line}:{col}: {message}\n{code}\n{}^",
+        "{path}:{line}:{col}: {message}\n{code}\n{}^{hint}",
         " ".repeat(col - 1)
     )
 }
@@ -341,13 +344,30 @@ fn compile_module(
     }
     let solver = traits::Solver::default();
     let mut pending = cache.and_then(|_| incremental::Pending::new(&types, &ast.functions));
-    let templates = typed::check(ast.functions, &types, &solver, &sources.scopes, None);
+    let mut errors = Vec::new();
+    let collect = matches!(output, Output::Check | Output::BorrowCheck);
+    let templates = typed::check(
+        ast.functions,
+        &types,
+        &solver,
+        &sources.scopes,
+        None,
+        collect.then_some(&mut errors),
+    );
     if let (Some(dest), Some(facts)) = (&sources.inspection, types.facts.take()) {
         let mut facts = facts.into_inner();
         facts.resolve_records(&types);
         let _ = dest.set(facts);
     }
-    let templates = templates.map_err(report)?;
+    let templates = templates.map_err(|first| {
+        errors.push(first);
+        errors.sort_by_key(|e| e.0.start);
+        errors
+            .into_iter()
+            .map(report)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
     for t in templates.iter().filter(|f| {
         f.generic
             && !types.specialized.contains(&f.span.start)
