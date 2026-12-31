@@ -1,0 +1,14 @@
+[workspace]
+
+[package]
+name = "wgpu-range-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "range"
+path = "main.rs"
+
+[dependencies]
+smallvec = "=1.16.4"

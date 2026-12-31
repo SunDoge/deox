@@ -270,6 +270,8 @@ fn main() -> i32 {
 
 用 `pixi run --locked scale-bench --graphics --dense --rust` 对比同构的 Deox 和 Rust 图形命令程序。加 `--release` 测量优化构建，加 `--runtime` 对比生成程序。见 [wgpu 规模的合成程序实测](spec/scale.md)，含工作负载定义、冷编译、编辑后重建、运行开销和原始样本。
 
+[四核 wgpu 区间跟踪基准](benchmarks/wgpu-range/README.md)在真实的 Rust wgpu 工程中修改纹理区间合并逻辑，并在两种规模的同构图形工程中比较该模块的 Rust 原版和 Deox 移植版。
+
 主机构建默认 O0 在匹配的 Pixi 环境中优先使用静态链接 LLVM 23 的批量代码生成工具，O2 或工具缺失时使用 Clang。显式 `--backend=llvm` 可强制使用 Clang 生成目标文件。可选的 TPDE 需要 Git、CMake 3.25 以上、Ninja、Python 3、主机 C/C++ 编译器。首次构建从 GitHub 克隆固定版本及子模块，使用 Pixi 的 LLVM 开发库。在本机使用 GCC 14 和 LLVM 23.1.7 验证。
 
 ```sh

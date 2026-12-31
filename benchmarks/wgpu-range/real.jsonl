@@ -1,0 +1,12 @@
+{"round": 0, "case": "first", "ms": 10822.619786020368, "artifacts": 79, "edited": []}
+{"round": 0, "case": "repeat", "ms": 66.46820902824402, "artifacts": 0, "edited": []}
+{"round": 0, "case": "edit", "ms": 1512.8365498967469, "artifacts": 3, "edited": ["wgpu_core", "wgpu", "real-wgpu"]}
+{"round": 0, "case": "release", "ms": 17096.752631943673, "artifacts": 80, "edited": []}
+{"round": 1, "case": "first", "ms": 11021.38295210898, "artifacts": 79, "edited": []}
+{"round": 1, "case": "repeat", "ms": 66.08761427924037, "artifacts": 0, "edited": []}
+{"round": 1, "case": "edit", "ms": 1581.9307789206505, "artifacts": 3, "edited": ["wgpu_core", "wgpu", "real-wgpu"]}
+{"round": 1, "case": "release", "ms": 17494.084526784718, "artifacts": 80, "edited": []}
+{"round": 2, "case": "first", "ms": 11164.041938725859, "artifacts": 79, "edited": []}
+{"round": 2, "case": "repeat", "ms": 63.24033625423908, "artifacts": 0, "edited": []}
+{"round": 2, "case": "edit", "ms": 1524.4206236675382, "artifacts": 3, "edited": ["wgpu_core", "wgpu", "real-wgpu"]}
+{"round": 2, "case": "release", "ms": 17249.479416757822, "artifacts": 80, "edited": []}

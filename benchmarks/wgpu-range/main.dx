@@ -1,0 +1,59 @@
+import app::range;
+import std::core;
+
+extern fn getchar() -> i32;
+extern fn putchar(c:i32) -> i32;
+
+fn next(x:u32) -> u32 { (x * 251 + 17) % 65521 }
+fn usage(x:u32) -> u32 { x % 7 + 1 }
+fn mix(h:u32, s:range::Span) -> u32 {
+    (h << 5) ^ (h >> 27) ^ (s.start << 16) ^ (s.end << 8) ^ s.state
+}
+fn emit(s:range::Span) {
+    putchar(i32(s.start));
+    putchar(i32(s.end));
+    putchar(i32(s.state));
+}
+
+fn main() -> i32 {
+    let mut x = u32(getchar());
+    let width = u32(getchar());
+    let blocks = u32(getchar());
+    assert(width > 0 && width <= 128);
+    let trace_all = blocks == 0;
+    let steps = if trace_all { 128u32 } else { blocks * 4096 };
+    let mut tracker = range::RangedStates::from_range(40, 56, 0);
+    let mut hash = 0u32;
+    for i in 0..steps {
+        x = next(x);
+        let start = x % 128;
+        x = next(x);
+        let limit = start + 1 + x % width;
+        let end = if limit < 128 { limit } else { 128u32 };
+        x = next(x);
+        let state = usage(x);
+        let selection = tracker.isolate(start, end, 0);
+        for j in 0..selection.len() {
+            let old = selection[j];
+            if trace_all { emit(old); }
+            hash = mix(hash, old);
+            selection[j].state = state;
+        }
+        if trace_all { putchar(255); }
+        tracker.coalesce();
+        let mut matches = tracker.iter_filter(start / 2, end);
+        while true {
+            let core::Option::Some(s) = matches.next() else { break; };
+            if trace_all { emit(s); }
+            hash = mix(hash, s);
+        }
+        if trace_all {
+            putchar(255);
+            let all = tracker.iter();
+            for k in 0..all.len() { emit(all[k]); }
+            putchar(255);
+        }
+    }
+    for shift in 0..4u32 { putchar(i32((hash >> (shift * 8)) & 255)); }
+    0
+}

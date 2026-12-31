@@ -1,0 +1,124 @@
+// Adapted from wgpu-core 31.0.1, src/track/range.rs (see LICENSE.wgpu).
+// One mip level, u32 layer indices and u32 TextureUses bits.
+import std::memory as mem;
+import std::core;
+
+pub struct Span { pub start:u32, pub end:u32, pub state:u32 }
+impl Copy for Span {}
+
+pub struct RangedStates { spans:mem::Vec<Span> }
+
+impl RangedStates {
+    pub fn from_range(start:u32, end:u32, state:u32) -> RangedStates {
+        assert(start < end);
+        let mut spans = mem::Vec::<Span>::new();
+        spans.push(Span(start, end, state));
+        RangedStates(spans)
+    }
+
+    pub fn iter(&self) -> &[Span] { self.spans.as_slice() }
+    pub fn iter_mut(&mut self) -> &mut [Span] { self.spans.as_mut_slice() }
+
+    // Compact in place. Equal values separated by a gap must stay distinct.
+    pub fn coalesce(&mut self) {
+        let data = self.spans.as_mut_slice();
+        let mut last = 0usize;
+        for i in 1..data.len() {
+            let next = data[i];
+            if data[last].end == next.start && data[last].state == next.state {
+                data[last].end = next.end;
+            } else {
+                last += 1;
+                if last != i { data[last] = next; }
+            }
+        }
+        self.spans.truncate(last + 1);
+    }
+
+    pub fn iter_filter(&self, start:u32, end:u32) -> Filter {
+        Filter(self.iter(), 0, start, end)
+    }
+
+    // Return the isolated partition before any writes, including default-filled gaps.
+    pub fn isolate(&mut self, start:u32, end:u32, default:u32) -> &mut [Span] {
+        assert(start < end);
+        let mut first = 0usize;
+        while first < self.spans.len() && self.spans[first].end <= start {
+            first += 1;
+        }
+        if first < self.spans.len() && self.spans[first].start < start {
+            let left = self.spans[first];
+            self.spans[first].start = start;
+            self.spans.insert(first, Span(left.start, start, left.state));
+            first += 1;
+        }
+        let mut pos = first;
+        let mut cursor = start;
+        while cursor < end {
+            if pos == self.spans.len() {
+                self.spans.push(Span(cursor, end, default));
+                pos += 1;
+                break;
+            }
+            let current = self.spans[pos];
+            if cursor < current.start {
+                let stop = if current.start < end { current.start } else { end };
+                self.spans.insert(pos, Span(cursor, stop, default));
+                cursor = stop;
+            } else {
+                if current.end > end {
+                    self.spans[pos].start = end;
+                    self.spans.insert(pos, Span(cursor, end, current.state));
+                }
+                cursor = current.end;
+            }
+            pos += 1;
+        }
+        &mut self.spans.as_mut_slice()[first..pos]
+    }
+}
+
+pub struct Filter { data:&[Span], pos:usize, start:u32, end:u32 }
+
+impl Filter {
+    pub fn next(&mut self) -> core::Option<Span> {
+        while self.pos < self.data.len() {
+            let mut s = self.data[self.pos];
+            self.pos += 1;
+            if s.start >= self.end { break; }
+            if s.end > self.start {
+                if s.start < self.start { s.start = self.start; }
+                if s.end > self.end { s.end = self.end; }
+                return core::Option::Some(s);
+            }
+        }
+        core::Option::None()
+    }
+}
+
+#[test]
+fn split_fill_and_merge() {
+    let mut map = RangedStates::from_range(1, 4, 9);
+    map.isolate(4, 5, 9);
+    map.isolate(5, 7, 1);
+    map.isolate(8, 9, 1);
+    map.coalesce();
+    let rows = map.iter();
+    assert(rows.len() == 3 && rows[0].end == 5 && rows[1].end == 7);
+    let part = map.isolate(6, 9, 0);
+    assert(part.len() == 3);
+    assert(part[0].start == 6 && part[0].end == 7 && part[0].state == 1);
+    assert(part[1].start == 7 && part[1].end == 8 && part[1].state == 0);
+    assert(part[2].start == 8 && part[2].end == 9 && part[2].state == 1);
+    part[1].state = 1;
+    map.coalesce();
+    assert(map.iter().len() == 2);
+    let data = map.iter_mut();
+    data[0].state = 3;
+    let mut query = map.iter_filter(2, 6);
+    let core::Option::Some(a) = query.next() else { assert(false); return; };
+    let core::Option::Some(b) = query.next() else { assert(false); return; };
+    assert(a.start == 2 && a.end == 5 && a.state == 3);
+    assert(b.start == 5 && b.end == 6 && b.state == 1);
+    assert(query.next() is core::Option::None);
+}
