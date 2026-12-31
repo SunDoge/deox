@@ -122,7 +122,7 @@ nullable-arg = ["sqlite3_prepare_v2:5"]
 
 用 `DEOX_BINDGEN_CLANG` 或 `PKG_CONFIG` 指定工具路径。交叉编译时需给 `pkg-config` 配置目标的 `PKG_CONFIG_LIBDIR`。使用 `pkg-config` 时每次都会查询当前 SDK，避免复用过期的链接参数。
 
-`--timings` 显示 `C header ... translated` 或 `C header ... cache hit`。翻译缓存位于 `--cache-dir`、`$XDG_CACHE_HOME/deox` 或 `~/.cache/deox`。编译器按目标、工具、选中的符号、包含路径、宏、契约和 Clang 报告的头文件依赖判断是否复用。常规修改业务函数体不需要重新解析头文件。更换 SDK 搜索布局时可设置新的 `DEOX_CACHE_EPOCH` 强制刷新。编译器库的默认加载器只访问本地包，嵌入式调用方可通过 `Sources::with_resolver` 自行提供 Git 快照和 C 声明。
+`--timings` 显示 `C header ... translated` 或 `C header ... cache hit`。翻译缓存位于 `--cache-dir`、`$XDG_CACHE_HOME/deox` 或 `~/.cache/deox`。编译器按目标、工具、选中的符号、包含路径、宏、契约和 Clang 报告的头文件依赖判断是否复用。常规修改业务函数体不需要重新解析头文件。`build`、`test` 和 `check` 加 `--no-cache` 可跳过翻译缓存读写。更换 SDK 搜索布局时可设置新的 `DEOX_CACHE_EPOCH` 强制刷新。编译器库的默认加载器只访问本地包，嵌入式调用方可通过 `Sources::with_resolver` 自行提供 Git 快照和 C 声明。
 
 ## 预生成可审阅的 Deox 包
 

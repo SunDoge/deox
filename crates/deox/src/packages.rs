@@ -138,9 +138,7 @@ fn project(input: Option<&Path>) -> Result<Package> {
         Package::load(path.parent().unwrap())
     } else {
         let cwd = env::current_dir().map_err(|e| e.to_string())?;
-        let dir = cwd
-            .ancestors()
-            .find(|dir| dir.join("deox.toml").is_file())
+        let dir = Package::manifest_dir(&cwd)
             .ok_or("cannot find deox.toml in this directory or its parents")?;
         Package::load(dir)
     }

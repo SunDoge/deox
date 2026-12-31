@@ -113,11 +113,12 @@ def project(root, case, rust, repeat=False):
     return lines + main.count("\n")
 
 
-def build(cmd, root, case, delta):
+def build(cmd, root, case, delta, *, cache_home=None, repeat=False):
     binary = root / "app"
     binary.unlink(missing_ok=True)
+    env = dict(os.environ, XDG_CACHE_HOME=str(cache_home)) if cache_home else None
     start = perf_counter_ns()
-    built = sp.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+    built = sp.run(cmd, cwd=root, env=env, capture_output=True, text=True, check=False)
     ms = (perf_counter_ns() - start) / 1e6
     if built.returncode:
         raise SystemExit(built.stderr)
@@ -130,7 +131,9 @@ def build(cmd, root, case, delta):
         k: float(v) for k, v in re.findall(r"^([^:\n]+): ([\d.]+) ms$", built.stderr, re.MULTILINE)
     }
     units = re.search(r"(?:debug|optimized) units: (\d+) reused, (\d+) compiled", built.stderr)
-    if delta == 0 and ("object cache hit" in built.stderr or (units and int(units[1]))):
+    if repeat and cache_home and "source + object cache hit" not in built.stderr:
+        raise SystemExit(f"missing repeat cache hit: {built.stderr}")
+    if delta == 0 and not repeat and ("object cache hit" in built.stderr or (units and int(units[1]))):
         raise SystemExit(f"unexpected warm cache: {built.stderr}")
     return {
         "ms": ms,
@@ -157,6 +160,17 @@ def command(args, rust):
     return [args.deox, "build", "main.dx", "--timings", "-o", "app", "-O2" if args.release else "-O0"]
 
 
+def cached_command(args, rust, cache):
+    cmd = command(args, rust)
+    if rust:
+        cmd.append(f"-Cincremental={cache}")
+    elif args.release or args.object_cache or args.function_cache:
+        cmd.extend(["--cache-dir", cache])
+        if args.function_cache:
+            cmd.append("--function-cache")
+    return cmd
+
+
 def cache_size(args, case):
     # One persistent cache per compiler. Count hard-linked files once and
     # keep the application binary and the generated sources outside it.
@@ -168,18 +182,12 @@ def cache_size(args, case):
             project(root, case, rust)
             cache = root / "cache"
             cache.mkdir()
-            cmd = command(args, rust)
-            if rust:
-                cmd.append(f"-Cincremental={cache}")
-            else:
-                cmd.extend(["--cache-dir", cache])
-                if not (args.release or args.object_cache):
-                    cmd.append("--function-cache")
+            cmd = cached_command(args, rust, cache)
             rows = results[lang] = []
             for i in range(args.cache_edits + 1):
                 if i:
                     case.edit(root, rust, i)
-                result = build(cmd, root, case, i)
+                result = build(cmd, root, case, i, cache_home=None if rust else cache)
                 files = {}
                 for path in cache.rglob("*"):
                     if path.is_file():
@@ -200,17 +208,18 @@ def trial(args, root, case, iteration, rust):
     with TemporaryDirectory(dir=root) as cache:
         case.edit(root, rust, 0)
         base = command(args, rust)
-        if rust:
-            cmd = [*base, f"-Cincremental={cache}"]
-        else:
-            cmd = [*base, "--function-cache", "--cache-dir", cache]
-        # A normal build starts no incremental database. Measure the first
-        # incremental build separately so there is no free cache priming.
+        if not rust:
+            base.append("--no-cache")
+        # Isolate automatic snapshots per trial. The cold invocation must
+        # neither read an earlier snapshot nor prime the timed first build.
         result = {"cold": build(base, root, case, 0)}
         if not (args.release or args.cold_only):
-            result["first_cached"] = build(cmd, root, case, 0)
+            cmd = cached_command(args, rust, cache)
+            home = None if rust else cache
+            result["first_cached"] = build(cmd, root, case, 0, cache_home=home)
+            result["repeat"] = build(cmd, root, case, 0, cache_home=home, repeat=True)
             case.edit(root, rust, iteration + 1)
-            result["edit"] = build(cmd, root, case, iteration + 1)
+            result["edit"] = build(cmd, root, case, iteration + 1, cache_home=home)
         return result
 
 
@@ -311,9 +320,9 @@ def main():
     p.add_argument(
         "--cache-edits", type=int, metavar="N", help="measure cache bytes across N edits"
     )
-    p.add_argument(
-        "--object-cache", action="store_true", help="omit --function-cache for Debug --cache-edits"
-    )
+    caches = p.add_mutually_exclusive_group()
+    caches.add_argument("--object-cache", action="store_true", help="use explicit object caching")
+    caches.add_argument("--function-cache", action="store_true", help="force per-function caching")
     p.add_argument("--out", type=Path, default=Path("target/scale-bench.json"))
     p.add_argument(
         "--runtime",
@@ -323,8 +332,8 @@ def main():
     args = p.parse_args()
     if args.cache_edits is not None and (args.cache_edits < 1 or args.runtime or args.cold_only):
         p.error("--cache-edits needs a positive count and cannot use --runtime or --cold-only")
-    if args.object_cache and (args.cache_edits is None or args.release):
-        p.error("--object-cache requires Debug --cache-edits")
+    if (args.object_cache or args.function_cache) and (args.release or args.runtime or args.cold_only):
+        p.error("explicit cache modes require a Debug incremental benchmark")
     if args.runtime:
         args.release = True
     args.deox = args.deox.resolve()
@@ -334,12 +343,19 @@ def main():
         p.error("--dense requires --graphics with linux or all")
     if args.rounds < 1 or any(n < PAGE or n % PAGE for n in args.sizes):
         p.error("positive rounds and sizes that are positive multiples of 100 required")
+    if args.cold_only or (args.release and not args.cache_edits):
+        cache_mode = "off"
+    elif args.release or args.object_cache:
+        cache_mode = "object"
+    else:
+        cache_mode = "function" if args.function_cache else "auto"
     report = {
         "machine": platform.platform(),
         "cpus": len(os.sched_getaffinity(0)),
         "compiler": sp.check_output([args.deox, "--version"], text=True).strip(),
         "release": args.release,
         "runtime": args.runtime,
+        "cache": cache_mode,
         "rounds": args.rounds,
         "cases": [],
     }
@@ -362,7 +378,7 @@ def main():
     else:
         print(
             "workload     lang    lines   total    live    cold ms"
-            + ("" if args.release or args.cold_only else "   first ms    edit ms  [reused, compiled]")
+            + ("" if args.release or args.cold_only else "   first ms  repeat ms    edit ms  [reused, compiled]")
         )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     if args.graphics is not None:

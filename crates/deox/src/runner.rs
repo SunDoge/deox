@@ -1,21 +1,22 @@
-use crate::{Scratch, backend, cli, debug};
+use crate::{Scratch, backend, cache, cli, debug};
 use deox_compiler::Timer;
 use std::{fs, process::Command};
 
 pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let mut timer = Timer::new(t.timings);
     let text = crate::read_source(&t.file)?;
-    let src = crate::packages::Resolver::new(&t.policy, None, t.cache_dir.as_deref(), t.timings)
-        .load(
-            &t.file,
-            &text,
-            deox_compiler::SourceOptions {
-                debug: t.profile.as_deref() != Some("release"),
-                testing: true,
-                std_dir: t.std_dir.as_deref(),
-                ..Default::default()
-            },
-        )?;
+    let debug = t.profile.as_deref() != Some("release");
+    let headers = t.cache.headers(t.function_cache)?;
+    let src = crate::packages::Resolver::new(&t.policy, None, headers.as_deref(), t.timings).load(
+        &t.file,
+        &text,
+        deox_compiler::SourceOptions {
+            debug,
+            testing: true,
+            std_dir: t.std_dir.as_deref(),
+            ..Default::default()
+        },
+    )?;
     let tests = src
         .tests()
         .iter()
@@ -43,11 +44,17 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
         entry: t.file.as_ref(),
         mode: "test",
     };
-    let cache = t.cache_dir.as_deref();
     let worker = t.sanitize.is_none().then(debug::worker).flatten();
-    if t.function_cache && (cache.is_none() || worker.is_none()) {
+    if t.function_cache && (t.cache.cache_dir.is_none() || worker.is_none()) {
         return Err("--function-cache requires --cache-dir and the native Pixi debug backend or bundled LLVM worker without --sanitize".into());
     }
+    let plan = t.cache.plan(
+        &src,
+        debug && t.sanitize.is_none(),
+        t.function_cache,
+        t.timings,
+    );
+    let cache = plan.dir.as_deref();
     if let Some(mode) = t.sanitize {
         let code = if mode.lifetime() {
             src.lifetime_ir(&mut timer, false)?
@@ -55,15 +62,15 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
             src.native_ir(&mut timer, false, false)?
         };
         backend::sanitized(mode, code, &ir, &exe, "-O0", link)?;
-    } else if let Some(worker) = worker.as_deref() {
+    } else if worker.is_some() || plan.strategy == cache::Strategy::Auto {
         let mut codegen = debug::Codegen {
-            worker,
+            worker: worker.as_deref(),
             dir: cache,
             emit: crate::cli::Emit::Exe,
             trace: false,
             bindings: None,
         };
-        let objects = codegen.compile(&src, &ir, t.function_cache, &mut timer)?;
+        let objects = codegen.compile(&src, &ir, plan.strategy, &mut timer)?;
         backend::link(&ir, &objects, &exe, link, cache, &mut timer)?;
     } else {
         fs::write(&ir, src.native_ir(&mut timer, false, false)?)?;

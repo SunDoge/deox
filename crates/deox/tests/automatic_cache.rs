@@ -1,0 +1,378 @@
+//! Run the public CLI in isolated projects, including the Clang fallback.
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+
+struct Project(PathBuf);
+impl Project {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("deox-auto-{name}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join("src")).unwrap();
+        Self(dir)
+    }
+    fn write(&self, path: &str, content: &str) {
+        fs::write(self.0.join(path), content).unwrap();
+    }
+    fn cmd(&self, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_deox"));
+        cmd.current_dir(&self.0)
+            .env_remove("LD_LIBRARY_PATH")
+            .env("XDG_CACHE_HOME", self.0.join("cache"))
+            .args(args);
+        cmd
+    }
+    fn run(&self, args: &[&str]) -> String {
+        success(self.cmd(args).output().unwrap())
+    }
+    fn build(&self, options: &[&str], status: i32) -> String {
+        let log = success(
+            self.cmd(&["build", "src/main.dx", "--timings", "-o", "app"])
+                .args(options)
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(
+            Command::new(self.0.join("app")).status().unwrap().code(),
+            Some(status),
+            "{log}"
+        );
+        log
+    }
+    fn cache(&self) -> PathBuf {
+        let paths = fs::read_dir(self.0.join("cache/deox/build"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect::<Vec<_>>();
+        assert_eq!(paths.len(), 1, "{paths:?}");
+        paths[0].clone()
+    }
+}
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn success(out: Output) -> String {
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "{log}");
+    log
+}
+
+const HIT: &str = "source + object cache hit";
+const PROGRAM: &str = "extern fn getpid()->i32;
+fn inc(x:i32)->i32{x+42}
+fn main()->i32{let n=getpid();inc(n)-n}
+#[test] fn arithmetic(){assert(inc(0)==42)}";
+
+#[test]
+fn project_debug_builds_and_tests_reuse_separate_latest_snapshots() {
+    let p = Project::new("reuse");
+    p.write("deox.toml", "");
+    p.write("src/main.dx", PROGRAM);
+    let first = p.build(&[], 42);
+    assert!(
+        first.contains("automatic cache:") && !first.contains(HIT),
+        "{first}"
+    );
+    let worker = first.contains("LLVM debug codegen");
+    if worker {
+        assert!(first.contains("debug cache: per function"), "{first}");
+    }
+    let test = ["test", "src/main.dx", "--timings"];
+    assert!(!p.run(&test).contains(HIT));
+    let hit = p.run(&test);
+    assert!(hit.contains(HIT) && hit.contains("1 passed"), "{hit}");
+    assert!(p.build(&["-O0"], 42).contains(HIT));
+    let count = || fs::read_dir(p.cache()).unwrap().count();
+    let files = count();
+    for n in 43..=47 {
+        p.write("src/main.dx", &PROGRAM.replace("+42", &format!("+{n}")));
+        let log = p.build(&[], n);
+        assert!(!log.contains(HIT), "{log}");
+        if worker {
+            assert!(log.contains("1 reused, 1 compiled"), "{log}");
+        }
+        assert_eq!(count(), files);
+    }
+    assert!(p.build(&[], 47).contains(HIT));
+    // An invalid edit must never be hidden by either cached build.
+    p.write("src/main.dx", "fn main()->i32{unknown}");
+    assert!(
+        !p.cmd(&["build", "src/main.dx", "-o", "app"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    p.write("src/main.dx", &PROGRAM.replace("+42", "+47"));
+    assert!(p.build(&[], 47).contains(HIT));
+}
+
+#[test]
+fn standalone_builds_skip_the_cache_but_tests_and_local_imports_opt_in() {
+    let p = Project::new("standalone");
+    p.write(
+        "src/main.dx",
+        "import std::core;
+        fn main()->i32{core::unwrap_or(core::Option::<i32>::Some(42), 0)}
+        #[test] fn example(){assert(true)}",
+    );
+    assert!(!p.build(&[], 42).contains("automatic cache:"));
+    p.run(&["test", "src/main.dx", "--list"]);
+    p.run(&["test", "src/main.dx", "--profile", "release"]);
+    assert!(!p.0.join("cache").exists());
+    let test = ["test", "src/main.dx", "--timings"];
+    p.run(&test);
+    assert!(p.run(&test).contains(HIT));
+    p.write(
+        "src/main.dx",
+        "import app::helper; fn main()->i32{helper::result()}",
+    );
+    p.write("src/helper.dx", "pub fn result()->i32{41}");
+    p.build(&[], 41);
+    assert!(p.build(&[], 41).contains(HIT));
+    p.write("src/helper.dx", "pub fn result()->i32{42}");
+    assert!(!p.build(&[], 42).contains(HIT));
+    let cache = p.cache();
+    p.run(&["clean", "src/main.dx"]);
+    assert!(!cache.exists());
+}
+
+#[test]
+fn opt_out_and_ineligible_builds_do_not_read_or_publish_snapshots() {
+    let p = Project::new("opt-out");
+    p.write("deox.toml", "");
+    p.write("src/main.dx", PROGRAM);
+    for flags in [
+        &["--no-cache"][..],
+        &["-O2"],
+        &["--profile=release"],
+        &["--backend=llvm"],
+    ] {
+        assert!(!p.build(flags, 42).contains("automatic cache:"));
+    }
+    p.run(&["build", "src/main.dx", "--emit", "llvm-ir", "-o", "code.ll"]);
+    p.run(&["test", "src/main.dx", "--no-cache"]);
+    p.run(&["test", "src/main.dx", "--profile=release"]);
+    assert!(!p.0.join("cache").exists());
+    for flag in ["--cache-dir=manual", "--function-cache"] {
+        let out = p
+            .cmd(&["build", "src/main.dx", "--no-cache", flag])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("--no-cache conflicts")
+        );
+    }
+    p.build(&[], 42);
+    assert!(!p.build(&["--no-cache"], 42).contains(HIT));
+    p.write("src/main.dx", &PROGRAM.replace("+42", "+43"));
+    p.build(&["--no-cache"], 43);
+    p.write("src/main.dx", PROGRAM);
+    assert!(p.build(&[], 42).contains(HIT));
+}
+
+#[test]
+fn automatic_partition_uses_live_definitions_and_recovers_across_the_cutoff() {
+    let p = Project::new("threshold");
+    p.write("deox.toml", "");
+    let program = |n: usize, extra: i32| {
+        let mut s = String::from("extern fn getpid()->i32;\n");
+        for i in 0..200 {
+            let value = if i == 42 { extra } else { 0 };
+            s += &format!("fn helper_{i}(x:i32)->i32{{x+{value}}}\n");
+        }
+        s += "fn main()->i32{let start=getpid();let mut x=start;\n";
+        for i in 0..n {
+            s += &format!("x=helper_{i}(x);\n");
+        }
+        s + "x-start}"
+    };
+    // One main plus 127 or 128 helpers. Unreferenced helpers do not count.
+    for (n, mode) in [
+        (127, "per function"),
+        (128, "grouped"),
+        (127, "per function"),
+    ] {
+        p.write("src/main.dx", &program(n, 41));
+        let cold = p.build(&[], 41);
+        assert!(p.build(&[], 41).contains(HIT));
+        p.write("src/main.dx", &program(n, 42));
+        let edit = p.build(&[], 42);
+        if cold.contains("LLVM debug codegen") {
+            assert!(cold.contains(&format!("debug cache: {mode}")), "{cold}");
+            let reused = if n == 127 { 127 } else { 3 };
+            assert!(
+                edit.contains(&format!("{reused} reused, 1 compiled")),
+                "{edit}"
+            );
+            if n == 128 {
+                let dir = p.cache();
+                let flags = ["--function-cache", "--cache-dir", dir.to_str().unwrap()];
+                assert!(p.build(&flags, 42).contains("debug cache: per function"));
+                assert!(p.build(&flags, 42).contains(HIT));
+                assert!(p.build(&[], 42).contains("debug cache: grouped"));
+            }
+        }
+    }
+}
+
+#[test]
+fn cleaning_is_scoped_and_preserves_outputs_explicit_caches_and_unrelated_files() {
+    let p = Project::new("clean");
+    p.write("deox.toml", "");
+    p.write("src/main.dx", PROGRAM);
+    p.build(&[], 42);
+    let cache = p.cache();
+    p.build(&["--cache-dir=manual"], 42);
+    fs::write(cache.join("keep.dxf"), "unrelated").unwrap();
+    fs::create_dir(p.0.join("other")).unwrap();
+    p.write("other/deox.toml", "");
+    p.write("other/main.dx", PROGRAM);
+    let other = ["build", "other/main.dx", "--timings", "-o", "other/app"];
+    p.run(&other);
+    // Cleaning should not need to parse a manifest or resolve dependencies.
+    p.write("deox.toml", "[broken");
+    success(
+        p.cmd(&["clean"])
+            .current_dir(p.0.join("src"))
+            .output()
+            .unwrap(),
+    );
+    assert!(p.run(&["clean"]).contains("Removed 0"));
+    assert_eq!(
+        fs::read_to_string(cache.join("keep.dxf")).unwrap(),
+        "unrelated"
+    );
+    assert_eq!(
+        Command::new(p.0.join("app")).status().unwrap().code(),
+        Some(42)
+    );
+    p.write("deox.toml", "");
+    assert!(p.run(&other).contains(HIT));
+    assert!(p.build(&["--cache-dir=manual"], 42).contains(HIT));
+    assert!(!p.build(&[], 42).contains(HIT));
+}
+
+#[test]
+fn single_object_and_static_library_keep_abi_bindings_and_avoid_history() {
+    let p = Project::new("libs");
+    p.write("deox.toml", "");
+    let build = |kind: &str| {
+        p.run(&[
+            "build",
+            "src/main.dx",
+            "--emit",
+            kind,
+            "--rust-bindings",
+            "bindings.rs",
+            "--timings",
+            "-o",
+            "out",
+        ])
+    };
+    for kind in ["obj", "staticlib"] {
+        p.write("src/main.dx", "#[export] fn answer(x:i32)->i32{x+1}");
+        assert!(!build(kind).contains(HIT));
+        let before = fs::read(p.0.join("out")).unwrap();
+        let bindings = fs::read(p.0.join("bindings.rs")).unwrap();
+        let hit = build(kind);
+        assert!(
+            hit.contains(HIT) && hit.contains("bindings cache hit"),
+            "{hit}"
+        );
+        assert_eq!(before, fs::read(p.0.join("out")).unwrap());
+        p.write("src/main.dx", "#[export] fn answer(x:i32)->i32{x+2}");
+        assert!(!build(kind).contains(HIT));
+        assert_ne!(before, fs::read(p.0.join("out")).unwrap());
+        assert_eq!(bindings, fs::read(p.0.join("bindings.rs")).unwrap());
+    }
+    assert_eq!(fs::read_dir(p.cache()).unwrap().count(), 3);
+    p.run(&["clean"]);
+    assert!(!build("obj").contains(HIT));
+}
+
+#[test]
+fn clang_fallback_and_missing_cache_storage_keep_working() {
+    let p = Project::new("fallback");
+    p.write("deox.toml", "");
+    p.write("src/main.dx", PROGRAM);
+    let run = || {
+        success(
+            p.cmd(&["build", "src/main.dx", "--timings", "-o", "app"])
+                .env("DEOX_USE_CLANG_LINK", "1")
+                .output()
+                .unwrap(),
+        )
+    };
+    assert!(!run().contains(HIT));
+    assert!(run().contains(HIT));
+    assert_eq!(fs::read_dir(p.cache()).unwrap().count(), 1);
+    // Point the XDG base at a regular file. The build must still succeed.
+    let out = p
+        .cmd(&["build", "src/main.dx", "--timings", "-o", "app"])
+        .env("XDG_CACHE_HOME", p.0.join("deox.toml"))
+        .output()
+        .unwrap();
+    assert!(!success(out).contains(HIT));
+    assert_eq!(
+        Command::new(p.0.join("app")).status().unwrap().code(),
+        Some(42)
+    );
+}
+
+#[test]
+fn no_cache_also_bypasses_default_c_header_translation() {
+    let p = Project::new("headers");
+    p.write("deox.toml", "[dependencies.capi]\nheader='api.h'");
+    p.write("api.h", "#define ANSWER 42\n");
+    p.write("src/main.dx", "import capi;fn main()->i32{capi::ANSWER()}");
+    let no_cache = ["check", "src/main.dx", "--timings", "--no-cache"];
+    assert!(p.run(&no_cache).contains("C header capi translated"));
+    assert!(!p.0.join("cache").exists());
+    assert!(p.build(&[], 42).contains("C header capi translated"));
+    assert!(p.build(&[], 42).contains("C header capi cache hit"));
+    assert!(
+        p.build(&["--no-cache"], 42)
+            .contains("C header capi translated")
+    );
+}
+
+#[test]
+fn home_fallback_skips_a_symlinked_cache_and_never_cleans_its_target() {
+    let p = Project::new("home");
+    p.write("deox.toml", "");
+    p.write("src/main.dx", PROGRAM);
+    let cmd = |args: &[&str]| {
+        p.cmd(args)
+            .env_remove("XDG_CACHE_HOME")
+            .env("HOME", &p.0)
+            .output()
+            .unwrap()
+    };
+    let build = ["build", "src/main.dx", "--timings"];
+    success(cmd(&build));
+    assert!(success(cmd(&build)).contains(HIT));
+    let dir = fs::read_dir(p.0.join(".cache/deox/build"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let saved = p.0.join("saved");
+    fs::rename(&dir, &saved).unwrap();
+    std::os::unix::fs::symlink(&saved, &dir).unwrap();
+    assert!(!success(cmd(&build)).contains(HIT));
+    assert!(!cmd(&["clean"]).status.success());
+    fs::remove_file(&dir).unwrap();
+    fs::rename(&saved, &dir).unwrap();
+    assert!(success(cmd(&build)).contains(HIT));
+}

@@ -87,12 +87,17 @@ pub struct Package {
     pub(crate) checkout: Option<Checkout>,
 }
 impl Package {
+    /// Find the nearest project without needing a valid manifest or its dependencies.
+    pub fn manifest_dir(dir: &Path) -> Option<&Path> {
+        dir.ancestors().find(|d| d.join("deox.toml").is_file())
+    }
+
     pub fn discover(entry: &Path) -> Result<Self, String> {
         let file = entry
             .canonicalize()
             .unwrap_or_else(|_| std::path::absolute(entry).unwrap_or_else(|_| entry.to_owned()));
         let dir = file.parent().unwrap_or(Path::new("."));
-        if let Some(root) = dir.ancestors().find(|d| d.join("deox.toml").is_file()) {
+        if let Some(root) = Self::manifest_dir(dir) {
             Self::load(root)
         } else {
             Ok(Self {

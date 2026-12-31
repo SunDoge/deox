@@ -14,11 +14,29 @@ pub enum Command {
     Build(Build),
     Check(Check),
     Test(Test),
+    Clean(Clean),
     Add(Add),
     Fetch(Fetch),
     Update(Update),
     /// List supported Zig and Rust targets
     Targets,
+}
+
+/// Remove automatic build and test snapshots for one project
+#[derive(Args)]
+pub struct Clean {
+    /// Project directory or source file (default current directory)
+    pub path: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct Cache {
+    /// Directory for explicit caches (disables automatic project snapshots)
+    #[usage(long)]
+    pub cache_dir: Option<PathBuf>,
+    /// Skip reading and writing on-disk compiler caches for this invocation
+    #[usage(long)]
+    pub no_cache: bool,
 }
 
 /// Add and pin a Git dependency under a local import name
@@ -79,9 +97,8 @@ pub struct Update {
 pub struct Check {
     #[usage(flatten)]
     pub policy: Policy,
-    /// Directory for reusable C header translations
-    #[usage(long)]
-    pub cache_dir: Option<PathBuf>,
+    #[usage(flatten)]
+    pub cache: Cache,
     /// Load std modules from this directory instead of the bundled snapshot
     #[usage(long)]
     pub std_dir: Option<PathBuf>,
@@ -107,7 +124,7 @@ pub struct Check {
     pub test_trace: bool,
 }
 
-/// Compile a program or emit a library, Rust bindings or IR
+/// Compile a program or library (native Debug projects build incrementally), emit bindings or IR
 #[derive(Args)]
 pub struct Build {
     #[usage(flatten)]
@@ -148,8 +165,8 @@ pub struct Build {
     /// Code generation backend
     #[usage(long, value_enum)]
     pub backend: Option<crate::backend::Backend>,
-    #[usage(long)]
-    pub cache_dir: Option<PathBuf>,
+    #[usage(flatten)]
+    pub cache: Cache,
     /// Cache native debug objects per function (requires --cache-dir)
     #[usage(long)]
     pub function_cache: bool,
@@ -194,7 +211,7 @@ impl Sanitize {
     }
 }
 
-/// Compile and run native unit tests from this file and its local imports
+/// Compile and run native unit tests from this file and its local imports (incremental in Debug)
 #[derive(Args)]
 pub struct Test {
     #[usage(flatten)]
@@ -212,9 +229,8 @@ pub struct Test {
     /// Select build::debug or build::release
     #[usage(long, choices("debug", "release"))]
     pub profile: Option<String>,
-    /// Reuse native objects and link results across test runs
-    #[usage(long)]
-    pub cache_dir: Option<PathBuf>,
+    #[usage(flatten)]
+    pub cache: Cache,
     /// Cache native debug objects per function (requires --cache-dir)
     #[usage(long)]
     pub function_cache: bool,

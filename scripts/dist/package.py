@@ -223,7 +223,18 @@ def smoke(archive, tmp):
     (app / "deox.toml").write_text('[dependencies]\nclock={path="../clock"}\n')
     shutil.copy(ROOT / "examples/cffi/clock.dx", app / "src/main.dx")
     run("check", app / "src/main.dx", "--all", "--borrow", "--strict")
-    run("build", app / "src/main.dx", "--emit", "obj", "-o", "clock.o")
+    # An automatic project cache must not add an ld.lld dependency to the
+    # bundled worker's single-object output. Exercise both the cold and hit paths.
+    cache_env = {"PATH": "/missing", "XDG_CACHE_HOME": str(tmp / "xdg")}
+    obj = [dx, "build", app / "src/main.dx", "--emit", "obj", "-o", "clock.o", "--timings"]
+    for hit in (False, True):
+        (tmp / "clock.o").unlink(missing_ok=True)
+        result = sp.run(obj, cwd=tmp, env=cache_env, check=True, text=True, stderr=sp.PIPE)
+        if ("source + object cache hit" in result.stderr) != hit or not (tmp / "clock.o").is_file():
+            sys.exit(f"Unexpected object cache result: {result.stderr}")
+    sp.run([dx, "clean"], cwd=app, env=cache_env, check=True)
+    if any((tmp / "xdg/deox/build").rglob("*.dxs")):
+        sys.exit("Project cache was not cleaned")
     run("build", app / "src/main.dx", "-o", "clock-client", path="/usr/bin:/bin")
     sp.run([tmp / "clock-client"], env={}, check=True)
     # Check the same source against a direct header, then install the

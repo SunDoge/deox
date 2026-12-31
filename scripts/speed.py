@@ -8,6 +8,7 @@ import platform
 import sys
 
 drivers = [Path(sys.argv[1]), Path("target/release/deox")]
+can_opt_out = ["--no-cache" in check_output([driver, "build", "--help"], text=True) for driver in drivers]
 print(platform.system(), platform.release(), platform.machine())
 print(next(s for s in Path("/proc/cpuinfo").read_text().splitlines()
            if s.startswith("model name")).split(":")[-1].strip())
@@ -44,6 +45,8 @@ def measure(root, size, mode, opt):
             args = [drivers[j], "build", src, opt, "--timings", "-o", dest]
             if mode != "full":
                 args.extend(["--cache-dir", root / f"cache{j}"])
+            elif can_opt_out[j]:
+                args.append("--no-cache")
             start = perf_counter_ns()
             p = run(args, capture_output=True, text=True, check=True)
             ms = (perf_counter_ns()-start)/1e6

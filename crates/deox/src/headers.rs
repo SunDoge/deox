@@ -18,7 +18,7 @@ fn cache_path(
     options: &Options,
     target: Target,
 ) -> Option<PathBuf> {
-    let base = directory.map(Path::to_owned).or_else(cache::default_dir)?;
+    let base = directory?;
     let mut h = blake3::Hasher::new();
     cache::file_identity(&mut h, &env::current_exe().ok()?)?;
     let config = serde_json::to_vec(&(
@@ -54,7 +54,7 @@ fn cache_path(
         .as_deref()
         .map_or(OsStr::new("clang"), Path::as_os_str);
     Some(
-        cache::entry(&base, "deox-headers-v1", clang, target.rust, &h.finalize())?
+        cache::entry(base, "deox-headers-v1", clang, target.rust, &h.finalize())?
             .with_extension("dxh"),
     )
 }

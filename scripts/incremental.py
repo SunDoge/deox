@@ -28,17 +28,16 @@ for src in sorted(Path("examples").glob("*.dx")) + sorted(Path("tests/run").glob
             medians = []
             reference = None
             for caching in [False,True]:
-                if caching:
-                    args += ["--cache-dir",str(Path(tmp)/"cache")]
+                cmd = args + (["--cache-dir",str(Path(tmp)/"cache")] if caching else ["--no-cache"])
                 samples = []
                 for i in range(6):
                     start = time.perf_counter_ns()
-                    build = subprocess.run(args, capture_output=True, text=True, check=True)
+                    build = subprocess.run(cmd, capture_output=True, text=True, check=True)
                     samples.append((time.perf_counter_ns()-start)/1e6)
                     if ("object cache hit" in build.stderr) != (caching and i>0):
                         raise RuntimeError(build.stderr)
                     run = subprocess.run([dest],capture_output=True)
-                    if run.returncode != (0 if src.stem == "println" else 42):
+                    if run.returncode != (0 if src.stem in ("hello", "println") else 42):
                         raise RuntimeError(src)
                     log = run.stderr
                     if src.stem == "gui" and level == "-O0":

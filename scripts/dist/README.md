@@ -17,6 +17,20 @@ the build. Native `-O2` executables use parallel Clang jobs for large inputs.
 Use `--codegen-units 1` with `-O2` to keep all functions in one module.
 See `VERSION` and `CHANGELOG.md` for this preview's version and scope.
 
+## Debug build cache
+
+Native Debug builds cache project snapshots automatically at `-O0`. A project
+has a `deox.toml` or loads another local module. Debug tests also cache
+standalone files. Small programs reuse individual functions. Larger programs
+reuse groups. Use `--timings` to see the cache directory and reuse counts.
+Release and standalone file builds leave automatic caching off.
+
+Use `--no-cache` to skip compiler cache reads and writes for one invocation.
+`deox clean [path]` removes automatic snapshots for the current or specified
+project. It preserves build outputs, downloaded Git packages, shared C header
+translations and explicit `--cache-dir` directories. Keep the user cache
+directory and any custom cache directories private to trusted users.
+
 `bin/deox-bindgen libdesk.so -o desk` generates a Deox package from a Rust
 SDK built with `deox-ffi`. Add `--check` to verify a package without rewriting
 files. Building the Rust SDK itself requires Cargo and the Deox Rust crates.

@@ -104,6 +104,14 @@ fn clang(cmd: &mut Command) -> Result<(), String> {
     }
     Ok(())
 }
+pub fn clang_object(ir: &Path, obj: &Path, opt: &str, pic: bool) -> Result<(), String> {
+    let mut cc = Command::new("clang");
+    cc.args(["-Wno-override-module", opt]);
+    if pic {
+        cc.arg("-fPIC");
+    }
+    clang(cc.args(["-x", "ir", "-c"]).arg(ir).arg("-o").arg(obj))
+}
 pub fn archive(objects: &[&[u8]]) -> Result<Vec<u8>, String> {
     let mut output = Cursor::new(Vec::new());
     let members = objects
@@ -150,13 +158,7 @@ pub fn library(
             obj: &obj,
         };
         objects.codegen(kind, "clang".as_ref(), &ir, timer, || {
-            clang(
-                Command::new("clang")
-                    .args(["-Wno-override-module", opt, "-fPIC", "-c"])
-                    .arg(&ir)
-                    .arg("-o")
-                    .arg(&obj),
-            )
+            clang_object(&ir, &obj, opt, true)
         })?;
         if let Some(index) = index {
             index.save(&code);
@@ -336,15 +338,7 @@ pub fn build(
             std::ffi::OsStr::new("clang"),
             ir,
             timer,
-            || {
-                clang(
-                    Command::new("clang")
-                        .args(["-Wno-override-module", opt, "-x", "ir", "-c"])
-                        .arg(ir)
-                        .arg("-o")
-                        .arg(&obj),
-                )
-            },
+            || clang_object(ir, &obj, opt, false),
         )?;
     }
     link(ir, &[obj], output, options, cache, timer)

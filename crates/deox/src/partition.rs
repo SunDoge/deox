@@ -1,6 +1,5 @@
 //! Split only Deox's canonical LLVM output. Internal functions referenced
 //! across units need hidden linkage. Keep the original C visibility of exports.
-use crate::cache;
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write,
@@ -78,7 +77,7 @@ fn layouts(unit: String, types: &HashMap<&str, &str>) -> Option<String> {
 #[derive(Clone, Copy)]
 pub enum Mode {
     Debug,
-    Function,
+    Function { limit: usize },
     Optimized(usize),
 }
 
@@ -223,10 +222,10 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
         )
     };
 
-    let separate = matches!(mode, Mode::Function) && count <= cache::MAX_UNITS;
+    let separate = matches!(mode, Mode::Function { limit } if count <= limit);
     let groups = match mode {
         Mode::Optimized(n) => n.min(count),
-        Mode::Function if separate => count,
+        Mode::Function { .. } if separate => count,
         _ => 1 + count.div_ceil(64).min(48),
     };
     let optimized =

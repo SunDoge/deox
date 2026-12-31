@@ -282,6 +282,22 @@ pixi run compare
 
 ## Debug 构建和增量缓存
 
+原生 Debug 项目直接运行 `deox build src/main.dx` 或 `deox test src/main.dx` 就能复用上次构建。编译器找入口文件上层最近的 `deox.toml`。没有清单时，实际加载了其他本地模块的构建、单文件和多文件测试也会启用缓存，以入口目录为项目目录。只依赖标准库的独立单文件构建默认不缓存。
+
+```sh
+deox build src/main.dx --timings
+deox build src/main.dx --no-cache
+deox test src/main.dx --timings
+deox clean
+deox clean path/to/other-project
+```
+
+默认 LLVM 后端在 `-O0` 下按实际生成的函数数目选择粒度。最多 128 个定义时逐函数缓存，超过后分成最多 49 组。源码未变时可跳过前端和代码生成，Pixi 直接链接还可跳过链接。源码变化后仍运行前端，只向 LLVM 提交发生变化的单元。`--emit obj` 和缺少批量 LLVM 后端的环境按整个目标文件缓存。Release、显式选择后端、交叉编译、运行时诊断和 IR 输出不自动缓存编译产物。
+
+自动快照保存在 `$XDG_CACHE_HOME/deox/build` 或 `~/.cache/deox/build` 下，每个项目有独立的目录。`--timings` 显示目录、选用的粒度或缓存命中情况。`--no-cache` 跳过本次编译和 C 头文件缓存的读写。`deox clean [路径]` 只删除所选项目的自动快照，保留构建输出、Git 包、共享的 C 头文件缓存和手动指定的目录。只使用可信的本地缓存目录。
+
+也可以手动选择缓存方式。
+
 ```sh
 pixi run target/debug/deox build examples/pick.dx --cache-dir target/objects --timings -o target/pick
 pixi run target/debug/deox build examples/gui.dx --cache-dir target/objects --function-cache --timings -o target/gui
@@ -289,11 +305,9 @@ pixi run target/debug/deox test lib/str.dx --cache-dir target/test-cache --funct
 pixi run incremental
 ```
 
-默认关闭缓存。请使用可信的本地目录。LLVM 构建会读取当前选中的依赖，源码快照命中时跳过前端和代码生成。直接链接时可复用已校验的可执行文件，省去链接。较大的 O0 模块按函数分组缓存，局部修改只重新生成受影响组的机器码。自定义工具配置或运行库变化时可更换目录或设置 DEOX_CACHE_EPOCH。损坏的条目会重新生成。
+`--cache-dir DIR` 沿用按内容保留历史版本的目标文件缓存。配合 `--function-cache` 可显式选择逐函数归档，超过 4096 个定义时分组。自动模式和显式函数缓存每个入口只保留最新一代代码快照，直接链接结果和 Rust 声明也分别覆盖更新。损坏的条目会重新生成。自定义工具配置变化时可设置 `DEOX_CACHE_EPOCH`。详见[缓存策略与计时](spec/incremental.md)和[缓存占用实测](spec/scale.md#增量缓存占用)。
 
-`--function-cache` 在 Pixi 和发行版原生 -O0 下按函数复用 ELF，支持可执行文件、静态库、目标文件和测试。每个入口保留最新的函数快照。Pixi 直接链接还会按入口和构建模式保留最新的可执行文件。`--rust-bindings` 按入口保留最新的声明快照。普通目标文件缓存按内容保存历史版本。详见[缓存占用实测](spec/scale.md#增量缓存占用)。
-
-源码修改后仍会运行前端。Plico 预览自动启用函数缓存，Rust 宿主可用 `pixi run plico-build --preview --host-only` 单独准备。文案和业务逻辑编辑可复用宿主与入口对象。运行 `pixi run native-bench scalar` 或 `pixi run native-bench preview` 复测。[LLVM 与 Plico 编译速度对比](spec/native-build.md) 包含测试条件和发布版结果。
+Plico 预览自动启用函数缓存，Rust 宿主可用 `pixi run plico-build --preview --host-only` 单独准备。文案和业务逻辑编辑可复用宿主与入口对象。运行 `pixi run native-bench scalar` 或 `pixi run native-bench preview` 复测。[LLVM 与 Plico 编译速度对比](spec/native-build.md) 包含测试条件和发布版结果。
 
 [后端比较](spec/backends.txt)和[增量基准](spec/incremental.txt)包含机器信息和原始样本。早期版本在本机 11 个小模块在 O0、O2 下共 22 组对照，缓存命中后重复构建耗时降幅的中位数为 43.00%。[M8 决策](spec/incremental.md)优先实施目标文件缓存。泛型代码共享、自举和跨平台 ABI 仍待后续评估。
 

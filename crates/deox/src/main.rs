@@ -124,6 +124,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = cli::Cli::parse().command;
     let (src, timings, trace) = match &command {
         cli::Command::Test(t) => return runner::run(t),
+        cli::Command::Clean(c) => return Ok(cache::clean(c)?),
         cli::Command::Add(a) => return Ok(packages::add(a)?),
         cli::Command::Fetch(f) => return Ok(packages::fetch(f)?),
         cli::Command::Update(u) => return Ok(packages::update(u)?),
@@ -196,8 +197,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             })
     };
     if let cli::Command::Check(c) = &command {
-        let warnings =
-            load(c.cache_dir.as_deref(), &c.policy)?.check(&mut timer, trace, c.borrow)?;
+        let warnings = load(c.cache.headers(false)?.as_deref(), &c.policy)?
+            .check(&mut timer, trace, c.borrow)?;
         if !warnings.is_empty() {
             if c.strict {
                 return Err(warnings.into());
@@ -219,7 +220,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("freestanding wasm has no --test-trace runtime".into());
     }
     let output = b.output.clone();
-    let cache = &b.cache_dir;
+    let headers = b.cache.headers(b.function_cache)?;
     let default_backend = b.backend.is_none();
     let backend = b.backend.unwrap_or(Backend::Llvm);
     let opt = match b.level.as_deref() {
@@ -246,14 +247,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
-    let worker = (default_backend
+    let native_debug = default_backend
         && target.is_none()
         && opt == "-O0"
         && b.sanitize.is_none()
-        && matches!(emit, Emit::Exe | Emit::Obj | Emit::Staticlib))
-    .then(debug::worker)
-    .flatten();
-    if b.function_cache && (cache.is_none() || worker.is_none()) {
+        && matches!(emit, Emit::Exe | Emit::Obj | Emit::Staticlib);
+    let worker = native_debug.then(debug::worker).flatten();
+    if b.function_cache && (b.cache.cache_dir.is_none() || worker.is_none()) {
         return Err(
             "--function-cache requires --cache-dir and the native Pixi debug backend or bundled LLVM worker at -O0".into(),
         );
@@ -274,7 +274,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if library && (trace || backend != Backend::Llvm) {
         return Err("library output requires LLVM without --test-trace".into());
     }
-    let sources = load(cache.as_deref(), &b.policy)?;
+    let sources = load(headers.as_deref(), &b.policy)?;
+    let plan = b
+        .cache
+        .plan(&sources, native_debug && debug, b.function_cache, timings);
+    let cache = &plan.dir;
+    let debug_codegen = worker.is_some() || plan.strategy == cache::Strategy::Auto;
     let inputs = b.libraries.resolve(target, &sources)?;
     let options = backend::Link {
         trace,
@@ -364,15 +369,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .build(&sources, &file, &mut timer)?;
     } else if library {
         let mut bindings = b.rust_bindings.as_ref().map(|_| String::new());
-        if let Some(worker) = worker.as_deref() {
+        if debug_codegen {
             let mut codegen = debug::Codegen {
-                worker,
+                worker: worker.as_deref(),
                 emit,
                 trace,
                 dir: cache.as_deref(),
                 bindings: bindings.as_mut(),
             };
-            codegen.library(&sources, &file, b.function_cache, &mut timer)?;
+            codegen.library(&sources, &file, plan.strategy, &mut timer)?;
         } else {
             backend::library(
                 &sources,
@@ -407,15 +412,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             backend::sanitized(mode, code, &ir, &file, opt, options)?;
             timer.mark("instrumentation + codegen + link");
-        } else if let Some(worker) = worker.as_deref() {
+        } else if debug_codegen {
             let mut codegen = debug::Codegen {
-                worker,
+                worker: worker.as_deref(),
                 emit,
                 trace,
                 dir: cache.as_deref(),
                 bindings: None,
             };
-            let objects = codegen.compile(&sources, &ir, b.function_cache, &mut timer)?;
+            let objects = codegen.compile(&sources, &ir, plan.strategy, &mut timer)?;
             backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
         } else if optimized {
             let objects = backend::optimized(

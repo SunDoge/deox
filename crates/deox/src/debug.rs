@@ -2,7 +2,10 @@
 //! every unit is checked by LLVM before it reaches the target machine.
 mod pack;
 use crate::partition::{Mode, partition};
-use crate::{cache, cli::Emit};
+use crate::{
+    cache::{self, Strategy},
+    cli::Emit,
+};
 use deox_compiler::{Sources, Timer};
 use std::{
     borrow::Cow,
@@ -61,7 +64,7 @@ fn batch(worker: &Path, path: &Path, missing: &[&str]) -> Result<Vec<Vec<u8>>, S
 }
 
 pub struct Codegen<'a> {
-    pub worker: &'a Path,
+    pub worker: Option<&'a Path>,
     pub dir: Option<&'a Path>,
     pub trace: bool,
     pub emit: Emit,
@@ -69,6 +72,10 @@ pub struct Codegen<'a> {
 }
 
 impl Codegen<'_> {
+    // Once there are hundreds of small objects, the time spent visiting
+    // archive members at link time dominates the saving on a one-body edit.
+    const AUTO_FUNCTION_LIMIT: usize = 128;
+
     fn kind(&self) -> &'static str {
         match self.emit {
             Emit::Exe => KIND,
@@ -97,15 +104,81 @@ impl Codegen<'_> {
             )
         }
     }
+    fn snapshot(&self, sources: &Sources, extension: &str) -> Option<cache::Snapshot> {
+        let kind = if sources.tests().is_empty() {
+            self.kind()
+        } else {
+            "LLVM debug tests"
+        };
+        let tool = self.worker.unwrap_or(Path::new("clang"));
+        let root = fs::canonicalize(sources.location(0).0).ok()?;
+        let slot = blake3::hash(root.as_os_str().as_encoded_bytes());
+        Some(cache::Snapshot {
+            path: cache::entry(self.dir?, kind, tool.as_os_str(), "-O0", &slot)?
+                .with_extension(extension),
+            inputs: cache::source_key(sources, self.trace, kind)?,
+        })
+    }
+
+    // A plain Clang installation has no batch worker. Also keep automatic
+    // --emit obj builds independent of ld.lld, even with the bundled worker.
+    fn single(
+        &mut self,
+        sources: &Sources,
+        ir: &Path,
+        timer: &mut Timer,
+    ) -> Result<PathBuf, String> {
+        let obj = ir.with_extension("o");
+        let key = self.snapshot(sources, "dxs");
+        if let Some(bytes) = key.as_ref().and_then(cache::Snapshot::read)
+            && bytes.starts_with(b"\x7fELF")
+        {
+            fs::write(&obj, bytes).map_err(|e| e.to_string())?;
+            timer.mark("source + object cache hit");
+            return Ok(obj);
+        }
+        let code = self.ir(sources, timer)?;
+        if timer.enabled {
+            eprintln!("debug cache: single object");
+        }
+        self.report(timer, 1, 1);
+        let write = if let Some(worker) = self.worker {
+            let objects = batch(worker, ir, &[&code])?;
+            fs::write(&obj, &objects[0]).map_err(|e| e.to_string())?;
+            timer.mark("LLVM debug codegen");
+            key.map(|k| k.save(&objects[0]))
+        } else {
+            fs::write(ir, code).map_err(|e| e.to_string())?;
+            crate::backend::clang_object(ir, &obj, "-O0", self.emit != Emit::Exe)?;
+            timer.mark("LLVM codegen");
+            key.map(|k| fs::read(&obj).and_then(|data| k.save(&data)))
+        };
+        if let Some(Err(e)) = write {
+            eprintln!("object cache write skipped: {e}");
+        }
+        Ok(obj)
+    }
+
     pub fn compile(
         &mut self,
         sources: &Sources,
         ir: &Path,
-        per_fn: bool,
+        strategy: Strategy,
         timer: &mut Timer,
     ) -> Result<Vec<PathBuf>, String> {
-        if per_fn {
-            return Ok(vec![self.packed(sources, ir, timer)?]);
+        let Some(worker) = self
+            .worker
+            .filter(|_| !(strategy == Strategy::Auto && self.emit == Emit::Obj))
+        else {
+            return Ok(vec![self.single(sources, ir, timer)?]);
+        };
+        if strategy != Strategy::Objects {
+            let limit = if strategy == Strategy::Auto {
+                Self::AUTO_FUNCTION_LIMIT
+            } else {
+                cache::MAX_UNITS
+            };
+            return Ok(vec![self.packed(worker, sources, ir, limit, timer)?]);
         }
         let kind = self.kind();
         let cache = cache::Units::new(
@@ -113,7 +186,7 @@ impl Codegen<'_> {
             sources,
             self.trace,
             kind,
-            self.worker.as_os_str(),
+            worker.as_os_str(),
             "-O0",
         );
         if let Some(paths) = cache.restore(ir, timer) {
@@ -133,7 +206,7 @@ impl Codegen<'_> {
             vec![Cow::Borrowed(&code)]
         };
         cache.compile(ir, &units, cache::Batch::Debug, timer, |missing| {
-            batch(self.worker, ir, missing)
+            batch(worker, ir, missing)
         })
     }
 
@@ -141,15 +214,15 @@ impl Codegen<'_> {
         &mut self,
         sources: &Sources,
         output: &Path,
-        per_fn: bool,
+        strategy: Strategy,
         timer: &mut Timer,
     ) -> Result<(), String> {
         let input = output.with_extension("ll");
-        let objects = self.compile(sources, &input, per_fn, timer)?;
+        let objects = self.compile(sources, &input, strategy, timer)?;
         let [obj] = objects.as_slice() else {
             unreachable!()
         };
-        match (self.emit, per_fn) {
+        match (self.emit, crate::link::packed(&objects)) {
             (Emit::Staticlib, false) => {
                 let data = fs::read(obj).map_err(|e| e.to_string())?;
                 fs::write(output, crate::backend::archive(&[&data])?).map_err(|e| e.to_string())?;

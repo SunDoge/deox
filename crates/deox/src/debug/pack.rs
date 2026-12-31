@@ -102,43 +102,46 @@ impl<'a> Snapshot<'a> {
 }
 
 impl Codegen<'_> {
-    fn snapshot_key(&self, sources: &Sources) -> Option<(PathBuf, Hash)> {
-        let kind = if sources.tests().is_empty() {
-            self.kind()
-        } else {
-            "LLVM debug tests"
-        };
-        let entries = cache::Entries::new(self.dir?, kind, self.worker.as_os_str(), "-O0")?;
-        // This key only selects a candidate, never authorizes a hit. Even
-        // concurrent builds can share a directory: compare either the full
-        // source/driver fingerprint or each complete, verified unit's IR.
-        let root = fs::canonicalize(sources.location(0).0).ok()?;
-        let file = entries
-            .entry(&blake3::hash(root.as_os_str().as_encoded_bytes()))
-            .with_extension("dxf");
-        Some((file, cache::source_key(sources, self.trace, kind)?))
-    }
-
     pub(super) fn packed(
         &mut self,
+        worker: &Path,
         sources: &Sources,
         ir: &Path,
+        limit: usize,
         timer: &mut Timer,
     ) -> Result<PathBuf, String> {
         let output = ir.with_extension("a");
-        let key = self.snapshot_key(sources);
-        let cached = key.as_ref().and_then(|(path, _)| cache::read_entry(path));
+        // A slot selects a candidate. Check either the complete source key
+        // or every individual unit's IR before borrowing the cached bytes.
+        let mut key = self.snapshot(sources, "dxf");
+        if let Some(k) = &mut key {
+            // An explicit --function-cache can point at the automatic
+            // directory. A full hit must respect the requested granularity.
+            k.inputs = blake3::Hasher::new()
+                .update(k.inputs.as_bytes())
+                .update(&limit.to_le_bytes())
+                .finalize();
+        }
+        let cached = key.as_ref().and_then(|k| cache::read_entry(&k.path));
         let previous = cached.as_deref().and_then(Snapshot::parse);
         if let Some(old) = &previous
-            && key.as_ref().is_some_and(|(_, id)| old.source == *id)
+            && key.as_ref().is_some_and(|k| old.source == k.inputs)
         {
             fs::write(&output, old.archive).map_err(|e| e.to_string())?;
             timer.mark("source + object cache hit");
             return Ok(output);
         }
         let code = self.ir(sources, timer)?;
-        let units =
-            partition(&code, Mode::Function).ok_or("unexpected generated function format")?;
+        let units = partition(&code, Mode::Function { limit })
+            .ok_or("unexpected generated function format")?;
+        if timer.enabled {
+            let grouped = code.matches("define ").nth(units.len()).is_some();
+            eprintln!(
+                "debug cache: {}",
+                if grouped { "grouped" } else { "per function" }
+            );
+        }
+        drop(code);
         let reused = previous
             .as_ref()
             .and_then(Snapshot::objects)
@@ -163,7 +166,7 @@ impl Codegen<'_> {
             Cow::Borrowed(old.archive)
         } else {
             timer.mark("function cache lookup");
-            let generated = batch(self.worker, ir, &missing)?;
+            let generated = batch(worker, ir, &missing)?;
             timer.mark("LLVM debug codegen");
             let mut fresh = generated.iter();
             let objects = objects
@@ -179,13 +182,13 @@ impl Codegen<'_> {
             })
         };
         fs::write(&output, &archive).map_err(|e| e.to_string())?;
-        if let Some((path, source)) = key {
+        if let Some(key) = key {
             Snapshot {
-                source,
+                source: key.inputs,
                 keys: &keys,
                 archive: &archive,
             }
-            .save(&path);
+            .save(&key.path);
         }
         timer.mark("function archive");
         Ok(output)

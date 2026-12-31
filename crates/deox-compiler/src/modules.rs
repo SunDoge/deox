@@ -114,6 +114,19 @@ impl Sources {
     pub fn tests(&self) -> &[crate::TestCase] {
         &self.tests
     }
+    /// Canonical project directory. Without a manifest only test suites and
+    /// programs using other local modules form a project. Importing std alone
+    /// leaves a standalone source file independent of its surrounding directory.
+    pub fn project_dir(&self) -> Option<&Path> {
+        let package = self.roots.first()?;
+        if !package.directory.as_os_str().is_empty() {
+            Some(&package.directory)
+        } else if self.testing || self.packages.iter().skip(1).any(|&p| p == 0) {
+            Some(&package.root)
+        } else {
+            None
+        }
+    }
     pub fn with_options(path: &str, src: &str, options: SourceOptions<'_>) -> Result<Self, String> {
         Self::with_resolver(path, src, options, &mut LocalOnly)
     }

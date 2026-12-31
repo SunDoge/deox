@@ -1,5 +1,8 @@
 //! Module object cache. Keys refer to the actual backend, never the requested
 //! fallback policy. Source indices store ordered object digests only.
+mod project;
+pub use project::{Strategy, clean};
+
 use deox_compiler::Timer;
 use std::{
     env,
