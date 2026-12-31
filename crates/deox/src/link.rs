@@ -76,7 +76,7 @@ fn system_plan() -> Option<String> {
         return None;
     }
     let probe = Command::new("clang")
-        .args(["-###", "/dev/null", "-lm", "-o", "DEOX_OUTPUT"])
+        .args(["-###", "/dev/null", "-lm", "-lpthread", "-o", "DEOX_OUTPUT"])
         .output()
         .ok()?;
     let log = String::from_utf8(probe.stderr).ok()?;

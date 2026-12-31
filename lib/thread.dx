@@ -1,0 +1,93 @@
+import std::core;
+import std::memory as mem;
+import std::ffi;
+import std::time;
+
+type Start = extern "C" fn(*mut ()) -> *mut ();
+extern "C" {
+    fn pthread_create(
+        id: &mut usize,
+        attr: core::Option<*const ()>,
+        start: Start,
+        arg: *mut ()
+    ) -> i32;
+    fn pthread_join(id: usize, result: core::Option<*mut *mut ()>) -> i32;
+    fn sched_yield() -> i32;
+    fn nanosleep(req: &[i64; 2], rem: &mut [i64; 2]) -> i32;
+}
+
+struct Job<F> {
+    work: F,
+    output: *mut ()
+}
+
+pub struct Thread<R: Move> {
+    id: usize,
+    output: mem::Box<mem::Vec<R>>,
+    active: bool
+}
+
+// Transfer the closure to the worker. Only the joining thread owns the
+// output allocation and it must not touch the contents before pthread_join.
+#[trailing]
+pub fn spawn<R: Move + Owned, F: FnMut() -> R>(work: F) -> core::Result<
+    Thread<R>,
+    i32
+> where F: Owned {
+    comptime {
+        assert(build::linux || build::macos);
+    }
+    let mut output = mem::boxed(mem::vec::<R>());
+    let ctx = ffi::into_context(mem::boxed(Job(work, ffi::context_ptr(output.get_mut()))));
+    let mut id = 0usize;
+    let status = pthread_create(
+        &mut id,
+        core::Option::None(),
+        [] |raw| {
+            let mut owner = ffi::take_context::<Job<F>>(raw);
+            let job = owner.get_mut();
+            let run = &mut job.work;
+            let result = run();
+            let values = ffi::context_mut::<mem::Vec<R>>(job.output);
+            values.push(result);
+            job.output
+        },
+        ctx
+    );
+    if status != 0 {
+        let unused = ffi::take_context::<Job<F>>(ctx);
+        return core::Result::Err(status);
+    }
+    core::Result::Ok(Thread(id, output, true))
+}
+
+impl<R: Move> Thread<R> {
+    pub fn join(&mut self) -> core::Option<R> {
+        if !self.active {
+            return core::Option::None();
+        }
+        assert(pthread_join(self.id, core::Option::None()) == 0);
+        self.active = false;
+        self.output.get_mut().pop()
+    }
+}
+
+impl<R: Move> Drop for Thread<R> {
+    fn drop(self) {
+        if self.active {
+            assert(pthread_join(self.id, core::Option::None()) == 0);
+        }
+    }
+}
+
+pub fn yield_now() {
+    assert(sched_yield() == 0);
+}
+
+pub fn sleep(duration: time::Duration) {
+    let mut request = [i64(duration.as_secs()), i64(duration.as_nanos() % 1000000000)];
+    let mut remaining = [0i64; 2];
+    while nanosleep(&request, &mut remaining) != 0 {
+        request = remaining;
+    }
+}

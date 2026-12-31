@@ -2,6 +2,7 @@
 // (literals, C inputs) never have bit 63 set on the supported x86-64 host.
 // Slots can be reused immediately. An old handle never names a new borrow.
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -40,7 +41,7 @@ static void retire(size_t i, unsigned reason) {
         abort();
 }
 
-void dx_expire(void *ptr, size_t bytes, unsigned reason) {
+static void expire_locked(void *ptr, size_t bytes, unsigned reason) {
     if (!ptr || !bytes)
         return;
     for (size_t i = 0; i < count; ++i) {
@@ -56,7 +57,7 @@ void dx_expire(void *ptr, size_t bytes, unsigned reason) {
     }
 }
 
-void *dx_borrow(void *ptr, size_t bytes, const char *site, unsigned kind) {
+static void *borrow_locked(void *ptr, size_t bytes, const char *site, unsigned kind) {
     if (!ptr || !bytes)
         return ptr;
     uintptr_t addr = (uintptr_t)ptr;
@@ -90,7 +91,7 @@ void *dx_borrow(void *ptr, size_t bytes, const char *site, unsigned kind) {
     return (void *)handle(slot);
 }
 
-void *dx_access(void *ptr, const char *use, size_t alignment, size_t length) {
+static void *access_locked(void *ptr, const char *use, size_t alignment, size_t length) {
     uint64_t h = (uintptr_t)ptr;
     if (!(h >> 63)) {
         if (length && (!ptr || h % alignment)) {
@@ -115,4 +116,32 @@ void *dx_access(void *ptr, const char *use, size_t alignment, size_t length) {
             "at %s\n",
             e.reason, reasons[e.reason], e.site, use);
     exit(86);
+}
+
+// The instrumentation table is process-wide because owners can move to
+// another thread. Never hold this lock while invoking application code.
+static atomic_flag registry = ATOMIC_FLAG_INIT;
+
+static void acquire(void) {
+    while (atomic_flag_test_and_set_explicit(&registry, memory_order_acquire)) {}
+}
+
+void dx_expire(void *ptr, size_t bytes, unsigned reason) {
+    acquire();
+    expire_locked(ptr, bytes, reason);
+    atomic_flag_clear_explicit(&registry, memory_order_release);
+}
+
+void *dx_borrow(void *ptr, size_t bytes, const char *site, unsigned kind) {
+    acquire();
+    void *result = borrow_locked(ptr, bytes, site, kind);
+    atomic_flag_clear_explicit(&registry, memory_order_release);
+    return result;
+}
+
+void *dx_access(void *ptr, const char *use, size_t alignment, size_t length) {
+    acquire();
+    void *result = access_locked(ptr, use, alignment, length);
+    atomic_flag_clear_explicit(&registry, memory_order_release);
+    return result;
 }

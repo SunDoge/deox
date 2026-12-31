@@ -1,0 +1,154 @@
+import std::collections;
+import std::core;
+import std::ffi;
+import std::memory as mem;
+
+// Native POSIX storage on 64-bit Linux and Darwin. Keep pthread objects
+// at stable addresses from init through destroy.
+type Attr = core::Option<*const ()>;
+extern "C" {
+    fn pthread_mutex_init(m: *mut (), attr: Attr) -> i32;
+    fn pthread_mutex_destroy(m: *mut ()) -> i32;
+    fn pthread_mutex_lock(m: *mut ()) -> i32;
+    fn pthread_mutex_unlock(m: *mut ()) -> i32;
+    fn pthread_cond_init(c: *mut (), attr: Attr) -> i32;
+    fn pthread_cond_destroy(c: *mut ()) -> i32;
+    fn pthread_cond_wait(c: *mut (), m: *mut ()) -> i32;
+    fn pthread_cond_signal(c: *mut ()) -> i32;
+    fn pthread_cond_broadcast(c: *mut ()) -> i32;
+}
+
+struct Inner<T: Move> {
+    refs: usize,
+    value: T
+}
+
+pub struct Mutex<T: Move> {
+    lock: *mut (),
+    data: *mut ()
+}
+
+fn make_mutex<T: Move>(value: T) -> Mutex<T> {
+    comptime {
+        assert(build::linux || build::macos);
+    }
+    let lock = ffi::into_context(mem::boxed([0u64; 8]));
+    assert(pthread_mutex_init(lock, core::Option::None()) == 0);
+    Mutex::<T>(lock, ffi::into_context(mem::boxed(Inner(1usize, value))))
+}
+
+impl<T: Move + Owned> Mutex<T> {
+    pub fn new(value: T) -> Mutex<T> {
+        make_mutex(value)
+    }
+}
+
+impl<T: Move> Mutex<T> {
+    pub fn share(&self) -> Mutex<T> {
+        assert(pthread_mutex_lock(self.lock) == 0);
+        let inner = ffi::context_mut::<Inner<T>>(self.data);
+        inner.refs += 1;
+        assert(pthread_mutex_unlock(self.lock) == 0);
+        Mutex::<T>(self.lock, self.data)
+    }
+
+    #[trailing]
+    pub fn with(&self, action: impl FnMut(&mut T)) {
+        assert(pthread_mutex_lock(self.lock) == 0);
+        let inner = ffi::context_mut::<Inner<T>>(self.data);
+        action(&mut inner.value);
+        assert(pthread_mutex_unlock(self.lock) == 0);
+    }
+}
+
+impl<T: Move> Drop for Mutex<T> {
+    fn drop(self) {
+        assert(pthread_mutex_lock(self.lock) == 0);
+        let inner = ffi::context_mut::<Inner<T>>(self.data);
+        inner.refs -= 1;
+        let last = inner.refs == 0;
+        assert(pthread_mutex_unlock(self.lock) == 0);
+        if last {
+            assert(pthread_mutex_destroy(self.lock) == 0);
+            let lock = ffi::take_context::<[u64; 8]>(self.lock);
+            let data = ffi::take_context::<Inner<T>>(self.data);
+        }
+    }
+}
+
+struct Queue<T: Move> {
+    ready: *mut (),
+    closed: bool,
+    items: collections::VecDeque<T>
+}
+
+impl<T: Move> Drop for Queue<T> {
+    fn drop(self) {
+        assert(pthread_cond_destroy(self.ready) == 0);
+        let cond = ffi::take_context::<[u64; 8]>(self.ready);
+    }
+}
+
+pub struct Channel<T: Move> {
+    shared: Mutex<Queue<T>>
+}
+
+pub fn channel<T: Move + Owned>() -> Channel<T> {
+    let cond = ffi::into_context(mem::boxed([0u64; 8]));
+    assert(pthread_cond_init(cond, core::Option::None()) == 0);
+    Channel(make_mutex(Queue(cond, false, collections::VecDeque::<T>::new())))
+}
+
+impl<T: Move> Channel<T> {
+    pub fn share(&self) -> Channel<T> {
+        Channel(self.shared.share())
+    }
+
+    pub fn send(&self, value: T) -> core::Result<(), T> {
+        let lock = self.shared.lock;
+        assert(pthread_mutex_lock(lock) == 0);
+        let inner = ffi::context_mut::<Inner<Queue<T>>>(self.shared.data);
+        if inner.value.closed {
+            assert(pthread_mutex_unlock(lock) == 0);
+            return core::Result::Err(value);
+        }
+        inner.value.items.push_back(value);
+        assert(pthread_cond_signal(inner.value.ready) == 0);
+        assert(pthread_mutex_unlock(lock) == 0);
+        core::Result::Ok(())
+    }
+
+    pub fn recv(&self) -> core::Option<T> {
+        let lock = self.shared.lock;
+        assert(pthread_mutex_lock(lock) == 0);
+        while true {
+            let inner = ffi::context_mut::<Inner<Queue<T>>>(self.shared.data);
+            if inner.value.closed || !inner.value.items.is_empty() {
+                break;
+            }
+            assert(pthread_cond_wait(inner.value.ready, lock) == 0);
+        }
+        let inner = ffi::context_mut::<Inner<Queue<T>>>(self.shared.data);
+        let value = inner.value.items.pop_front();
+        assert(pthread_mutex_unlock(lock) == 0);
+        value
+    }
+
+    pub fn try_recv(&self) -> core::Option<T> {
+        let lock = self.shared.lock;
+        assert(pthread_mutex_lock(lock) == 0);
+        let inner = ffi::context_mut::<Inner<Queue<T>>>(self.shared.data);
+        let value = inner.value.items.pop_front();
+        assert(pthread_mutex_unlock(lock) == 0);
+        value
+    }
+
+    pub fn close(&self) {
+        let lock = self.shared.lock;
+        assert(pthread_mutex_lock(lock) == 0);
+        let inner = ffi::context_mut::<Inner<Queue<T>>>(self.shared.data);
+        inner.value.closed = true;
+        assert(pthread_cond_broadcast(inner.value.ready) == 0);
+        assert(pthread_mutex_unlock(lock) == 0);
+    }
+}

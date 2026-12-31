@@ -421,6 +421,9 @@ fn link_inputs(cc: &mut Command, ir: &Path, options: Link) -> Result<(), String>
             return Ok(());
         }
     }
+    if cfg!(target_os = "linux") {
+        cc.arg("-lpthread");
+    }
     if !cfg!(windows) {
         cc.arg("-lm");
     }

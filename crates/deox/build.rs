@@ -26,6 +26,7 @@ fn plan() -> Option<String> {
             "/dev/null",
             "-Wl,--as-needed",
             "-lm",
+            "-lpthread",
             "-o",
             "DEOX_OUTPUT",
         ])

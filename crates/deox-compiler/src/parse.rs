@@ -252,7 +252,7 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
             p.foreign(&mut functions, standard)?;
         } else if p.eat("enum") {
             let name = p.name()?;
-            p.parameters(false)?;
+            p.parameters(false, false)?;
             p.need("{")?;
             let mut fields = vec![(Name("$tag".into(), name.1), Ty::I32)];
             while !p.eat("}") {
@@ -339,7 +339,7 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
             }
             if matches!(
                 name.0.as_str(),
-                "Copy" | "Drop" | "Move" | "Number" | "Float"
+                "Copy" | "Drop" | "Move" | "Owned" | "Number" | "Float"
             ) || p
                 .types
                 .traits
@@ -356,7 +356,7 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
             }
         } else if p.eat("struct") {
             let name = p.name()?;
-            p.parameters(true)?;
+            p.parameters(true, false)?;
             for (i, g) in p.generics.iter().enumerate() {
                 for b in &g.bounds {
                     if b.0 != "Move" {
@@ -402,7 +402,7 @@ pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
                 hook: None,
             })
         } else if p.eat("impl") {
-            p.parameters(true)?;
+            p.parameters(true, false)?;
             let tr = if p.tokens.get(p.pos + 1).is_some_and(|t| t.text == "for") {
                 let t = p.name()?;
                 p.need("for")?;
@@ -701,7 +701,7 @@ impl<'a> Parser<'a> {
         Ok(Name(t.text.into(), t.span))
     }
 
-    fn parameters(&mut self, bounds: bool) -> Result<()> {
+    fn parameters(&mut self, bounds: bool, function: bool) -> Result<()> {
         if self.eat("<") {
             loop {
                 let ct = self.eat("comptime");
@@ -721,7 +721,12 @@ impl<'a> Parser<'a> {
                     value = Some(scalar(self.cur())?);
                     self.pos += 1;
                 } else if bounds && self.eat(":") {
-                    constraints = self.bounds()?;
+                    if function && (self.at("Fn") || self.at("FnMut")) {
+                        let spec = self.callable()?;
+                        self.types.callable_params.insert(n.1.start, spec);
+                    } else {
+                        constraints = self.bounds()?;
+                    }
                 }
                 self.generics.push(Generic {
                     name: n,
@@ -1161,7 +1166,7 @@ impl<'a> Parser<'a> {
         self.need("fn")?;
         let name = self.name()?;
         if owner.is_none() {
-            self.parameters(true)?
+            self.parameters(true, true)?
         }
         let associated = inherent
             && self.at("(")
@@ -1201,8 +1206,8 @@ impl<'a> Parser<'a> {
                 .error("E0605 call site requires a function or inherent method"));
         }
         if trailing
-            && !params.last().is_some_and(|(n, _)| {
-                self.types.callable_params.contains_key(&n.1.start)
+            && !params.last().is_some_and(|(n, t)| {
+                matches!(t, Ty::Param(i) if self.types.callable_params.contains_key(&self.generics[*i].name.1.start))
                     && !self.generics.iter().any(|g| g.name.1.start > n.1.start)
             })
         {

@@ -456,7 +456,13 @@ impl<'a> Collector<'a> {
                 }
             }
             Kind::Builtin(op, args) => {
-                if let Builtin::Heap(_, t) | Builtin::Pointer(crate::ffi::Pointer::Cast(t)) = op {
+                if let Builtin::Heap(_, t)
+                | Builtin::Pointer(
+                    crate::ffi::Pointer::Cast(t)
+                    | crate::ffi::Pointer::ContextMut(t)
+                    | crate::ffi::Pointer::TakeContext(t),
+                ) = op
+                {
                     *t = self.concrete(*t, &inst.args)
                 }
                 for a in args.iter_mut() {

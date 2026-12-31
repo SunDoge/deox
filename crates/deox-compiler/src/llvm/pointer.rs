@@ -86,7 +86,19 @@ impl Writer<'_> {
             Pointer::AsPtr(_) if matches!(args[0].ty(m), Ty::Slice(..)) => {
                 self.instruction(format!("extractvalue {ty} {ptr}, 0"))
             }
-            Pointer::AsPtr(_) | Pointer::Cast(_) => ptr,
+            Pointer::AsPtr(_) | Pointer::Cast(_) | Pointer::ContextPtr => ptr,
+            Pointer::IntoContext => self.instruction(format!("extractvalue {ty} {ptr}, 0")),
+            Pointer::TakeContext(t) => {
+                self.check_address(&ptr, self.types.stored(t));
+                let storage = dst.ir(self.types);
+                self.instruction(format!(
+                    "insertvalue {storage} zeroinitializer, ptr {ptr}, 0"
+                ))
+            }
+            Pointer::ContextMut(t) => {
+                self.check_address(&ptr, t);
+                ptr
+            }
             Pointer::Offset | Pointer::Parts(_) => {
                 let Ty::Ptr(i, _) = args[0].ty(m) else {
                     unreachable!()

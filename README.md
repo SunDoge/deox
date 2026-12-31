@@ -298,6 +298,7 @@ fn main() -> i32 {
 标准库的 core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持复制、移动、ref 借用或 _ 忽略。可用 `core::map_err(value, [] |e| { ... })?` 显式转换错误。
 
 [惰性迭代示例](examples/iter.dx) 用 `std::iter` 组合 filter、map 和 take。返回 `core::Option<T>` 的零参数闭包可直接用于 for 循环。泛型约束支持 [where 和 Trait 默认方法](spec/generics.md)。
+[原生线程与同步](spec/thread.md) 提供闭包启动、自动等待、共享互斥锁和可关闭的 FIFO 通道。
 
 [网络标准库](spec/net.md) 提供 TCP、UDP、IPv4/IPv6、主机名解析与 HTTP/1.1。可选的 [std::async_http](lib/async_http.dx) 通过 Tokio 和 AWS-LC 提供异步 HTTP/HTTPS、连接池和流式响应。见[回显服务](examples/net.dx)和 [Tokio 读写与取消](examples/tokio/app.dx)。Linux 已运行回环测试，macOS 和 Windows 已通过套接字交叉编译与链接检查。
 

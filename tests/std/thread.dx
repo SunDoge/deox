@@ -1,0 +1,126 @@
+import std::time;
+import std::memory as mem;
+import std::sync;
+import std::thread;
+import std::core;
+#[test]
+fn join_worker() {
+    let n = 40;
+    let core::Result::Ok(handle) = thread::spawn([n] || { n + 2 }) else {
+        assert(false);
+        return;
+    };
+    let mut h = handle;
+    assert(core::unwrap_or(h.join(), 0) == 42);
+    assert(h.join() is core::Option::None);
+}
+
+#[test]
+fn shared_counter() {
+    let counter = sync::Mutex::<i32>::new(0);
+    let other = counter.share();
+    let core::Result::Ok(handle) = thread::spawn() [move other] || {
+        for i in 0..1000 {
+            other.with() [] |v| {
+                *v = *v + 1;
+            }
+        }
+        42
+    } else {
+        assert(false);
+        return;
+    };
+    for i in 0..1000 {
+        counter.with() [] |v| {
+            *v = *v + 1;
+        }
+    }
+    let mut h = handle;
+    assert(core::unwrap_or(h.join(), 0) == 42);
+    counter.with() [] |v| {
+        assert(*v == 2000);
+    }
+}
+
+#[test]
+fn channel_owns_messages() {
+    let q = sync::channel::<mem::String>();
+    assert(q.try_recv() is core::Option::None);
+    let producer = q.share();
+    let core::Result::Ok(worker) = thread::spawn() [move producer] || {
+        assert(producer.send(mem::string("A")) is core::Result::Ok);
+        assert(producer.send(mem::string("BB")) is core::Result::Ok);
+        producer.close();
+        mem::string("done")
+    } else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(a) = q.recv() else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(b) = q.recv() else {
+        assert(false);
+        return;
+    };
+    assert(a.len() == 1 && b.len() == 2);
+    assert(q.recv() is core::Option::None);
+    q.close();
+    let core::Result::Err(back) = q.send(mem::string("abc")) else {
+        assert(false);
+        return;
+    };
+    assert(back.len() == 3);
+    let mut handle = worker;
+    let core::Option::Some(result) = handle.join() else {
+        assert(false);
+        return;
+    };
+    assert(result.len() == 4);
+}
+
+fn start_and_return(q: sync::Channel<i32>) {
+    let core::Result::Ok(handle) = thread::spawn() [move q] || {
+        thread::sleep(time::Duration::from_millis(2));
+        assert(q.send(17) is core::Result::Ok);
+    } else {
+        assert(false);
+        return;
+    };
+}
+
+#[test]
+fn implicit_join_before_return() {
+    let q = sync::channel::<i32>();
+    start_and_return(q.share());
+    assert(core::unwrap_or(q.try_recv(), 0) == 17);
+}
+
+#[test]
+fn close_wakes_waiters() {
+    let q = sync::channel::<i32>();
+    let ready = sync::channel::<i32>();
+    let mut workers = mem::vec::<thread::Thread<i32>>();
+    for i in 0..4 {
+        let receiver = q.share();
+        let started = ready.share();
+        let core::Result::Ok(h) = thread::spawn() [move receiver, move started] || {
+            assert(started.send(1) is core::Result::Ok);
+            core::unwrap_or(receiver.recv(), 42)
+        } else {
+            q.close();
+            assert(false);
+            return;
+        };
+        workers.push(h);
+    }
+    for i in 0..4 {
+        assert(core::unwrap_or(ready.recv(), 0) == 1);
+    }
+    thread::yield_now();
+    q.close();
+    for i in 0usize..workers.len() {
+        assert(core::unwrap_or(workers.get_mut(i).join(), 0) == 42);
+    }
+}

@@ -175,8 +175,10 @@ impl Types {
         {
             for param in g {
                 for b in &param.bounds {
-                    if !matches!(b.0.as_str(), "Drop" | "Copy" | "Move" | "Number" | "Float")
-                        && !self.traits.contains_key(&b.0)
+                    if !matches!(
+                        b.0.as_str(),
+                        "Drop" | "Copy" | "Move" | "Owned" | "Number" | "Float"
+                    ) && !self.traits.contains_key(&b.0)
                     {
                         return Err(b.1.error("E0401 unknown bound"));
                     }
@@ -233,6 +235,14 @@ impl Solver {
                 Ok(())
             } else {
                 Err(format!("{}: {name} (missing bound)", env[i].name.0))
+            }
+        } else if name == "Owned" {
+            if types.references(t) || !concrete {
+                Err(format!(
+                    "{label} (contains a borrow or an unconstrained type)"
+                ))
+            } else {
+                Ok(())
             }
         } else if name == "Move" {
             if types.proves_move(t, env) {

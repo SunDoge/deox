@@ -1184,7 +1184,7 @@ impl<'a> Checker<'a> {
                 }
             }
             // An impl Fn(T) -> U argument also constrains T and U.
-            if implicit > 0 {
+            if !self.types.callable_params.is_empty() {
                 for (i, g) in signature.generics.iter().enumerate() {
                     if let Some(spec) = self.types.callable_params.get(&g.name.1.start)
                         && let Some(actual) = vars[i].and_then(|t| self.callable(t))
@@ -1854,7 +1854,8 @@ impl<'a> Checker<'a> {
                     }
                     return self.call(n, out, explicit, e.span, false, hint);
                 }
-                if let Some(op) = crate::ffi::Pointer::named(&n.0, &explicit.args, n.1)? {
+                if let Some(op) = crate::ffi::Pointer::named(self.types, &n.0, &explicit.args, n.1)?
+                {
                     return self.builtin(Builtin::Pointer(op), args, e.span);
                 }
                 if let Some(op) = crate::math::Math::named(&n.0) {

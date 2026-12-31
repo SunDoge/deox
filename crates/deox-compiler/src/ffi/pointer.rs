@@ -10,11 +10,19 @@ pub enum Pointer {
     Cast(Ty),
     Parts(bool),
     Offset,
+    ContextPtr,
+    ContextMut(Ty),
+    IntoContext,
+    TakeContext(Ty),
 }
 
 impl Pointer {
     pub const NAMES: &[(&str, Self)] = &[
         ("addr", Self::Address),
+        ("into_context", Self::IntoContext),
+        ("take_context", Self::TakeContext(Ty::Unit)),
+        ("context_ptr", Self::ContextPtr),
+        ("context_mut", Self::ContextMut(Ty::Unit)),
         ("as_ptr", Self::AsPtr(false)),
         ("as_mut_ptr", Self::AsPtr(true)),
         ("cast", Self::Cast(Ty::Unit)),
@@ -22,7 +30,7 @@ impl Pointer {
         ("from_raw_parts_mut", Self::Parts(true)),
         ("offset", Self::Offset),
     ];
-    pub fn named(name: &str, args: &[Ty], span: Span) -> Result<Option<Self>> {
+    pub fn named(types: &Types, name: &str, args: &[Ty], span: Span) -> Result<Option<Self>> {
         let Some(name) = name.strip_prefix("std$ffi$") else {
             return Ok(None);
         };
@@ -30,6 +38,21 @@ impl Pointer {
             return Ok(None);
         };
         Ok(Some(match (op, args) {
+            (Self::TakeContext(_), [to]) if !matches!(to, Ty::Const(_)) => {
+                let id = types
+                    .std_record("Box")
+                    .ok_or_else(|| span.error("E0504 import std::memory"))?;
+                Self::TakeContext(types.app(id, vec![*to]))
+            }
+            (Self::TakeContext(_), _) => {
+                return Err(span.error("E0504 expected ffi::take_context::<T>(ptr)"));
+            }
+            (Self::ContextMut(_), [to]) if !matches!(to, Ty::Const(_) | Ty::Unit) => {
+                Self::ContextMut(*to)
+            }
+            (Self::ContextMut(_), _) => {
+                return Err(span.error("E0504 expected ffi::context_mut::<T>(ptr)"));
+            }
             (Self::Cast(_), [to]) if !matches!(to, Ty::Const(_)) => Self::Cast(*to),
             (Self::Cast(_), _) => return Err(span.error("E0504 expected ffi::cast::<T>(ptr)")),
             (_, []) => op,
@@ -40,6 +63,20 @@ impl Pointer {
     pub fn result(self, args: &[Ty], types: &Types) -> std::result::Result<Ty, &'static str> {
         use Pointer::*;
         match (self, args) {
+            (IntoContext, [t]) if types.storage_of(*t) == Some(crate::syntax::Storage::Box) => {
+                Ok(Ty::Ptr(types.intern(Ty::Unit), true))
+            }
+            (TakeContext(t), [Ty::Ptr(i, true)]) if types.elem(*i) == Ty::Unit => {
+                let b = t;
+                if types.storage_of(b) != Some(crate::syntax::Storage::Box) {
+                    return Err("expected std::memory::Box");
+                }
+                Ok(b)
+            }
+            (ContextPtr, [Ty::Ref(_, true)]) => Ok(Ty::Ptr(types.intern(Ty::Unit), true)),
+            (ContextMut(t), [Ty::Ptr(i, true)]) if types.elem(*i) == Ty::Unit => {
+                Ok(Ty::Ref(types.intern(t), true))
+            }
             (Address, [Ty::Ptr(..)]) => Ok(Ty::Usize),
             (AsPtr(m), [Ty::Ref(i, writable) | Ty::Slice(i, writable)]) if !m || *writable => {
                 types.check_pointee(*i)?;

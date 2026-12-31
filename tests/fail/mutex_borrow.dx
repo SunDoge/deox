@@ -1,0 +1,6 @@
+import std::sync;
+fn main() -> i32 {
+    let n = 42;
+    let t = sync::Mutex::<&i32>::new(&n);
+    0
+}

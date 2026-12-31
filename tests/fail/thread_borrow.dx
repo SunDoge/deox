@@ -1,0 +1,6 @@
+import std::thread;
+fn main() -> i32 {
+    let n = 42;
+    let t = thread::spawn() [&n] || { n };
+    0
+}
