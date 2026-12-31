@@ -12,6 +12,8 @@ pub struct Cli {
 #[derive(Subcommands)]
 pub enum Command {
     Build(Build),
+    Init(Init),
+    Run(Run),
     Size(Size),
     Fmt(Fmt),
     Check(Check),
@@ -45,7 +47,7 @@ pub struct Clean {
     pub path: Option<PathBuf>,
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct Cache {
     /// Directory for explicit caches (disables automatic project snapshots)
     #[usage(long)]
@@ -147,7 +149,7 @@ pub struct Check {
 }
 
 /// Compile a program or library (native Debug projects build incrementally), emit bindings or IR
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct Build {
     #[usage(flatten)]
     pub policy: Policy,
@@ -341,4 +343,31 @@ pub struct Query {
     /// Use a local standard library tree for source navigation
     #[usage(long)]
     pub std_dir: Option<PathBuf>,
+}
+
+/// Create a Deox project without overwriting existing files
+#[derive(Args)]
+pub struct Init {
+    pub path: Option<PathBuf>,
+}
+
+/// Build and execute a native program, forwarding arguments after --
+#[derive(Args)]
+pub struct Run {
+    /// Source file (default src/main.dx)
+    pub file: Option<String>,
+    #[usage(double_dash = "required")]
+    pub args: Vec<std::ffi::OsString>,
+    #[usage(short = 'O', choices("0", "2", "s", "z"))]
+    pub level: Option<String>,
+    #[usage(long)]
+    pub timings: bool,
+    #[usage(long)]
+    pub std_dir: Option<PathBuf>,
+    #[usage(flatten)]
+    pub policy: Policy,
+    #[usage(flatten)]
+    pub libraries: Libraries,
+    #[usage(flatten)]
+    pub cache: Cache,
 }

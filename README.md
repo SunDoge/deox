@@ -510,3 +510,16 @@ Vec 和 String 会保留显式传入的分配策略，用于后续扩容。alloc
 [dxgrep](examples/dxgrep/README.md) 在 Linux 上用 Deox 实现目录遍历、线程池、正则和 JSON 行输出。原生入口可选用 `fn main(argc: i32, argv: *const *const u8) -> i32`，再调用 `env::args(argc, argv)` 获取参数。
 
 `std::process::Command` 在 Linux 上通过参数数组执行程序，继承当前环境与标准流，执行失败返回 127。`std::error::Report<E>` 保留原始错误，允许逐层添加上下文。`time::unix_seconds()` 用于墙上时钟，耗时统计使用 Instant。
+
+### 项目开发
+
+```sh
+deox init hello
+cd hello
+deox run
+deox run src/main.dx -O2 -- --help
+```
+
+`init` 创建 deox.toml 和 src/main.dx，遇到已有文件会停止。`run` 使用现有构建缓存，在临时目录生成可执行文件，保留当前工作目录并传递程序退出码。`--` 后面的参数直接交给程序。
+
+`deox check` 在不同函数之间继续类型检查，按源位置报告最多 32 个独立函数错误。解析失败仍会中止。终端颜色可用 NO_COLOR 关闭，`--json` 的诊断对象可含 help 字段。

@@ -9,6 +9,7 @@ mod link;
 mod navigation;
 mod packages;
 mod partition;
+mod project;
 mod runner;
 mod size;
 mod toolchain;
@@ -128,6 +129,8 @@ fn run(
     diagnostics: Option<deox_compiler::diagnostics::Diagnostics>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (src, timings, trace) = match &command {
+        cli::Command::Init(i) => return project::init(i),
+        cli::Command::Run(_) => unreachable!("run commands are handled by main"),
         cli::Command::Query(q) => return navigation::query(q),
         cli::Command::Lsp => return navigation::lsp::run(),
         cli::Command::Fmt(f) => return formatter::run(f),
@@ -510,8 +513,12 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
-    match run(command, None) {
-        Ok(()) => ExitCode::SUCCESS,
+    let result = match command {
+        cli::Command::Run(r) => project::execute(r),
+        other => run(other, None).map(|()| ExitCode::SUCCESS),
+    };
+    match result {
+        Ok(code) => code,
         Err(e) => {
             if io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
                 for line in e.to_string().lines() {
