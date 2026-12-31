@@ -220,7 +220,7 @@ pub fn check(
     }
     // Resolve opaque result types before checking their users, without
     // changing definition indices referenced by implementations and hooks.
-    if !types.callable_returns.is_empty() {
+    if dirty.is_none() && !types.callable_returns.is_empty() {
         closures::order_factories(types, &mut items);
     }
     let mut templates = Vec::with_capacity(items.len());
@@ -274,7 +274,9 @@ pub fn check(
             ret: f.ret,
         };
         let hook = sig.name.starts_with("drop.");
-        c.generated = Some(&generated);
+        // Replaying a body may reuse checked signatures but cannot allocate
+        // new specialized definitions against the immutable MIR snapshot.
+        c.generated = dirty.is_none().then_some(&generated);
         c.asynchronous = types.coroutines.contains_key(&sig.name);
         c.hook = hook;
         let mut attrs = vec![];

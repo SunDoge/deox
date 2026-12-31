@@ -84,7 +84,29 @@ impl Store {
 // A portable frontend index points to a verified project checkpoint. Never
 // publish another copy of source text in the global store. Replacing or
 // cleaning the originating project simply invalidates the reference.
-pub struct Frontend {
+#[derive(Default)]
+pub struct Groups {
+    pub previous: Vec<[u8; 32]>,
+    pub current: std::sync::OnceLock<Vec<[u8; 32]>>,
+}
+
+impl Groups {
+    pub fn mask(&self) -> u64 {
+        let Some(keys) = self.current.get() else {
+            return 0;
+        };
+        if keys.len() != self.previous.len() {
+            return 0;
+        }
+        keys.iter()
+            .zip(&self.previous)
+            .enumerate()
+            .fold(0, |bits, (i, (a, b))| bits | (u64::from(a == b) << i))
+    }
+}
+
+pub struct Frontend<'a> {
+    pub groups: Option<&'a Groups>,
     pub snapshot: super::Snapshot,
     pub index: Option<PathBuf>,
 }
@@ -95,7 +117,7 @@ impl Store {
     }
 }
 
-impl Frontend {
+impl Frontend<'_> {
     fn coordinates(&self) -> Option<(Hash, Hash)> {
         let path = &self.snapshot.path;
         Some((
@@ -131,7 +153,16 @@ impl Frontend {
     }
 }
 
-impl deox_compiler::FrontendCache for Frontend {
+impl deox_compiler::FrontendCache for Frontend<'_> {
+    fn grouped(&self) -> bool {
+        self.groups.is_some()
+    }
+    fn reuse_groups(&self, keys: &[[u8; 32]]) -> u64 {
+        let Some(groups) = self.groups else { return 0 };
+        groups.current.get_or_init(|| keys.to_vec());
+        groups.mask()
+    }
+
     fn load(&self) -> Option<Vec<u8>> {
         self.snapshot.read().or_else(|| self.relocate())
     }

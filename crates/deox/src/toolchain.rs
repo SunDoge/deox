@@ -46,3 +46,23 @@ pub fn identity(bin: &Path) -> Option<String> {
 }
 
 pub const WASI_RUNTIME: &[&str] = &["crt1-command.o", "libc.a", "libzigc.a", "libcompiler_rt.a"];
+
+/// Accept a single linker invocation with unambiguous input/output placeholders.
+/// These arguments always come from a live toolchain probe, never from disk cache.
+pub fn link_args<'a>(log: &'a str, ld: &Path) -> Option<Vec<&'a str>> {
+    let mut commands = log.lines().filter(|line| line.starts_with(" \""));
+    let line = commands.next()?.strip_prefix(" \"")?.strip_suffix('"')?;
+    if commands.next().is_some() || line.contains('\\') {
+        return None;
+    }
+    let args: Vec<_> = line.split("\" \"").collect();
+    if args[0] != ld.to_str()?
+        || args.iter().any(|arg| arg.contains('"'))
+        || ["/dev/null", "DEOX_OUTPUT"]
+            .iter()
+            .any(|v| args.iter().filter(|a| *a == v).count() != 1)
+    {
+        return None;
+    }
+    Some(args)
+}

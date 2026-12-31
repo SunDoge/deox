@@ -192,7 +192,7 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub types: Types,
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum Capture {
     Copy,
     Move,
@@ -207,14 +207,33 @@ pub struct Callable {
     pub ret: Ty,
 }
 
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Closure {
     pub span: Span,
     pub captures: Vec<(Name, Capture)>,
     pub params: Vec<Ty>,
     pub result: Option<Ty>,
     pub generics: usize,
+    #[serde(with = "once")]
     pub target: std::cell::OnceCell<(usize, Callable)>,
+}
+
+mod once {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::cell::OnceCell;
+    pub fn serialize<S: Serializer, T: Serialize>(
+        v: &OnceCell<T>,
+        s: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        v.get().serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> std::result::Result<OnceCell<T>, D::Error> {
+        Ok(Option::<T>::deserialize(d)?
+            .map(OnceCell::from)
+            .unwrap_or_default())
+    }
 }
 
 /// One specialization of a native import. Its callable parameters are
@@ -285,7 +304,6 @@ pub(crate) struct FieldAttribute {
 #[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 pub struct Types {
     // State needed to parse an edited function independently of its siblings.
-    #[serde(skip)]
     pub(crate) specialized: std::collections::HashSet<usize>,
     // Compile-time only. Materialize queried strings during monomorphization.
     #[serde(skip)]
@@ -297,7 +315,6 @@ pub struct Types {
     pub deferred: std::collections::HashSet<usize>,
     #[serde(skip)]
     pub target: Option<crate::target::Target>,
-    #[serde(skip)]
     pub closures: Vec<Closure>,
     pub closure_base: usize,
     pub callable_params: std::collections::HashMap<usize, Callable>,
@@ -443,6 +460,7 @@ pub struct Function {
     pub body: Block<Name, Name, Height>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct SiteAttr {
     pub component: bool,
     pub mapper: Option<Name>,

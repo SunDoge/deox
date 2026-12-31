@@ -186,6 +186,7 @@ pub fn library(
 
 #[derive(Clone, Copy)]
 pub struct Link<'a> {
+    pub previous: Option<&'a Path>,
     pub trace: bool,
     pub inputs: &'a crate::cli::Libraries,
     pub entry: &'a Path,
@@ -354,8 +355,14 @@ pub fn link(
 ) -> Result<(), String> {
     if !options.trace
         && options.inputs.is_empty()
-        && let Some(result) =
-            crate::link::direct(objects, output, cache, options.entry, options.mode)
+        && let Some(result) = crate::link::direct(
+            objects,
+            output,
+            cache,
+            options.entry,
+            options.mode,
+            options.previous,
+        )
     {
         if result? {
             timer.mark("executable cache hit")
@@ -501,6 +508,7 @@ mod tests {
             &output,
             "-O0",
             Link {
+                previous: None,
                 trace: false,
                 inputs: &Default::default(),
                 entry: &ir,

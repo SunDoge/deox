@@ -39,6 +39,7 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let exe = tmp.0.join("run");
     let inputs = t.libraries.resolve(None, &src)?;
     let link = backend::Link {
+        previous: None,
         trace: false,
         inputs: &inputs,
         entry: t.file.as_ref(),

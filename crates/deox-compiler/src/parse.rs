@@ -473,8 +473,7 @@ pub fn parse(
         return Err(f.name.1.error("E0107 duplicate function"));
     }
     let mut types = p.types;
-    types.parser_extensions =
-        !types.specialized.is_empty() || !p.type_fns.is_empty() || !p.aliases.is_empty();
+    types.parser_extensions = !p.type_fns.is_empty() || !p.aliases.is_empty();
     types.formats = p.formats;
     types.closure_base = types.records.len();
     for c in &types.closures {

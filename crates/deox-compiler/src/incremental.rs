@@ -12,10 +12,35 @@ use bincode::Options;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+/// The emitter and the object partitioner must agree on every placement.
+pub struct DebugGroups;
+impl DebugGroups {
+    pub const LIMIT: usize = 128;
+    pub fn count(definitions: usize) -> usize {
+        1 + definitions.div_ceil(64).min(48)
+    }
+    pub fn group(name: &str, index: usize, count: usize) -> usize {
+        if name == "main" || count <= 64 && name.starts_with("dx0$") {
+            0
+        } else {
+            1 + index % (Self::count(count) - 1)
+        }
+    }
+}
+
 /// Storage lives in the CLI so the library never opens project cache files.
 pub trait FrontendCache: Sync {
     fn load(&self) -> Option<Vec<u8>>;
     fn publish(&self, data: &[u8]);
+
+    /// Only the grouped Debug driver can substitute existing object members.
+    /// Other callers always get complete IR.
+    fn grouped(&self) -> bool {
+        false
+    }
+    fn reuse_groups(&self, _keys: &[[u8; 32]]) -> u64 {
+        0
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -24,6 +49,7 @@ struct Header {
     params: Vec<(Name, Ty)>,
     ret: Ty,
     trailing: bool,
+    site: Option<SiteAttr>,
     constant: bool,
     generics: Generics,
     end: Span,
@@ -39,7 +65,7 @@ impl Header {
             params: self.params,
             ret: self.ret,
             generics: self.generics,
-            site: None,
+            site: self.site,
             attrs: vec![],
             body: Block {
                 end: self.end,
@@ -58,16 +84,16 @@ pub(crate) struct Pending {
 
 impl Pending {
     pub fn new(types: &Types, functions: &[Function]) -> Option<Self> {
-        // These features produce additional definitions, parser state or
-        // call-site metadata. Until those inputs can be replayed, rebuild.
-        if types.parser_extensions
-            || !types.closures.is_empty()
-            || !types.coroutines.is_empty()
-            || !types.callable_returns.is_empty()
-            || functions.iter().any(|f| f.site.is_some())
-        {
+        // Type functions and aliases still require the original parser tables.
+        if types.parser_extensions {
             return None;
         }
+        let mut closures = types
+            .closures
+            .iter()
+            .map(|c| c.span.start)
+            .collect::<Vec<_>>();
+        closures.sort_unstable();
         let headers = functions
             .iter()
             .map(|f| Header {
@@ -75,11 +101,18 @@ impl Pending {
                 params: f.params.clone(),
                 ret: f.ret,
                 trailing: f.trailing,
+                site: f.site.clone(),
                 constant: f.constant,
                 generics: f.generics.clone(),
                 end: f.body.end,
                 editable: f.generics.is_empty()
                     && !f.constant
+                    && f.site.is_none()
+                    && !types.coroutines.contains_key(&f.name.0)
+                    && !types.callable_returns.contains_key(&f.name.1.start)
+                    && closures
+                        .get(closures.partition_point(|&x| x < f.name.1.start))
+                        .is_none_or(|&x| x >= f.body.end.start)
                     && f.attrs.is_empty()
                     && !types.deferred.contains(&f.name.1.start)
                     && !types.externals.contains(&f.name.0)
@@ -92,7 +125,21 @@ impl Pending {
             checked: vec![],
         })
     }
-    pub fn save(self, sources: &Sources, types: &Types, module: &[Mir], store: &dyn FrontendCache) {
+    pub fn checked_signatures(&mut self, templates: &[crate::typed::Typed]) {
+        // Factories have inferred concrete results. Their bodies stay frozen
+        // and replay indexes declarations in source order.
+        for (header, template) in self.headers.iter_mut().zip(templates) {
+            header.ret = template.sig.ret;
+        }
+    }
+
+    pub fn save(
+        self,
+        sources: &Sources,
+        types: &Types,
+        module: &[Mir],
+        store: &dyn FrontendCache,
+    ) -> Option<blake3::Hash> {
         // Keep the large MIR payload last. Incompatible declarations and
         // failed checks need not allocate any of its blocks.
         let mut data = vec![0; 40];
@@ -111,17 +158,14 @@ impl Pending {
             universe: self.universe,
             types,
         };
-        if bincode::options()
-            .serialize_into(&mut data, &index)
-            .is_err()
-        {
-            return;
-        }
+        bincode::options().serialize_into(&mut data, &index).ok()?;
         let split = data.len() as u64;
         data[..8].copy_from_slice(&split.to_le_bytes());
-        if bincode::options().serialize_into(&mut data, module).is_ok() {
-            store.publish(&data);
-        }
+        bincode::options().serialize_into(&mut data, module).ok()?;
+        store.publish(&data);
+        store
+            .grouped()
+            .then(|| blake3::hash(&data[..split as usize]))
     }
 }
 
@@ -295,7 +339,7 @@ pub(crate) fn restore(
             }
             types.literals[slots.clone()].clone_from_slice(&checked.literals[slots.clone()]);
             checked.literals.extend(tail.into_iter().skip(slots.len()));
-            if !checked.closures.is_empty() {
+            if checked.closures.len() != types.closures.len() {
                 return None;
             }
             dirty.insert(id);
@@ -311,6 +355,15 @@ pub(crate) fn restore(
         Some(&dirty),
     )
     .ok()?;
+    // A generated closure definition has no source header to replay.
+    if dirty.iter().any(|&i| {
+        templates[i]
+            .sites
+            .iter()
+            .any(|s| matches!(s, crate::typed::Site::Closure(_)))
+    }) {
+        return None;
+    }
     if !checked.same_interners(&types) {
         return None;
     }

@@ -664,3 +664,67 @@ fn concurrent_publishers_share_objects_and_daily_gc_removes_expired_entries() {
     p.build(&[], 42);
     assert!(p.run(&["cache", "stats"]).contains("Objects: 1"));
 }
+
+#[test]
+fn ordinary_edits_reuse_projects_with_generated_definitions() {
+    for (name, code) in [
+        (
+            "closure",
+            "fn make(x:i32)->impl Fn(i32)->i32{[x] |y:i32|{x+y}} fn main()->i32{let f=make(2);f(helper::value())}",
+        ),
+        (
+            "frame",
+            "async fn value()->i32{yield_now();helper::value()+2} fn main()->i32{let mut t=value();while !poll(&mut t){} result(&t)}",
+        ),
+        (
+            "site",
+            "#[caller_site] fn value()->i32{let site=caller_site();helper::value()+2} fn main()->i32{value()}",
+        ),
+        (
+            "specialized",
+            "#[specialize] fn two<T>()->i32{2} fn main()->i32{two::<i32>()+helper::value()}",
+        ),
+    ] {
+        let p = Project::new(name);
+        p.write("src/main.dx", &format!("import app::helper; {code}"));
+        p.write("src/helper.dx", "pub fn value()->i32{40}");
+        let first = p.build(&[], 42);
+        p.write("src/helper.dx", "pub fn value()->i32{41}");
+        let edit = p.build(&[], 43);
+        if first.contains("LLVM debug codegen") {
+            assert!(edit.contains("1 checked;"), "{name}: {edit}");
+        }
+        p.build(&["--no-cache"], 43);
+    }
+}
+
+#[test]
+fn grouped_ir_reuses_clean_members_and_rechecks_edits() {
+    let p = Project::new("group-ir");
+    p.write("src/helper.dx", "pub fn delta(x:i32)->i32{x+1}");
+    let mut src = String::from("import app::helper; extern fn getpid()->i32;\n");
+    for i in 0..140 {
+        src += &format!("fn f{i}(x:i32)->i32{{x+1}}\n");
+    }
+    src += "fn main()->i32{let p=getpid();let mut n=p;";
+    for i in 0..140 {
+        src += &format!("n=f{i}(n);");
+    }
+    src += "helper::delta(n)-p-99}";
+    p.write("src/main.dx", &src);
+    let first = p.build(&[], 42);
+    for n in [2, 3, 1] {
+        p.write(
+            "src/helper.dx",
+            &format!("pub fn delta(x:i32)->i32{{x+{n}}}"),
+        );
+        let log = p.build(&[], 41 + n);
+        if first.contains("LLVM debug codegen") {
+            assert!(log.contains("IR groups skipped: 3"), "{log}");
+        }
+    }
+    p.write("app", "corrupt");
+    assert!(!p.build(&[], 42).contains("executable cache hit"));
+    fs::remove_file(p.0.join("app")).unwrap();
+    assert!(!p.build(&[], 42).contains("executable cache hit"));
+}

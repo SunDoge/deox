@@ -9,7 +9,7 @@ use std::{
 };
 const PLAN: &str = include_str!(concat!(env!("OUT_DIR"), "/link.args"));
 
-fn plan() -> Option<(&'static Path, std::str::Lines<'static>)> {
+fn plan() -> Option<&'static str> {
     let mut args = PLAN.lines();
     let identity = args.next()?;
     let exe = Path::new(args.next()?);
@@ -29,7 +29,7 @@ fn plan() -> Option<(&'static Path, std::str::Lines<'static>)> {
     {
         return None;
     }
-    Some((exe, args))
+    Some(PLAN.split_once('\n')?.1)
 }
 pub fn pinned() -> bool {
     plan().is_some()
@@ -61,15 +61,60 @@ fn wild() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+// The binary distribution cannot embed the build host's sysroot. Ask the
+// current system driver for its plan and fingerprint search paths as for Pixi.
+fn system_plan() -> Option<String> {
+    if !cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) || !PLAN.is_empty()
+        || crate::toolchain::OVERRIDES
+            .iter()
+            .any(|k| env::var_os(k).is_some())
+    {
+        return None;
+    }
+    let probe = Command::new("clang")
+        .args(["-###", "/dev/null", "-lm", "-o", "DEOX_OUTPUT"])
+        .output()
+        .ok()?;
+    let log = String::from_utf8(probe.stderr).ok()?;
+    if !probe.status.success() || log.contains("Configuration file:") {
+        return None;
+    }
+    let args = crate::toolchain::link_args(&log, Path::new("/usr/bin/ld"))?;
+    Some(args.join("\n"))
+}
+
+// A CLI invocation has a single toolchain. Overlap the probe with codegen.
+static SYSTEM: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+pub fn prefetch() {
+    if PLAN.is_empty() && cfg!(target_os = "linux") {
+        let _ = std::thread::Builder::new().spawn(|| {
+            SYSTEM.get_or_init(system_plan);
+        });
+    }
+}
+
 pub fn direct(
     objects: &[PathBuf],
     output: &Path,
     dir: Option<&Path>,
     entry: &Path,
     mode: &str,
+    previous: Option<&Path>,
 ) -> Option<Result<bool, String>> {
-    let (bfd, args) = plan()?;
-    let mut cmd = if let Some(path) = wild() {
+    let recipe = if let Some(recipe) = plan() {
+        recipe
+    } else {
+        dir?;
+        SYSTEM.get_or_init(system_plan).as_deref()?
+    };
+    let mut args = recipe.lines();
+    let bfd = Path::new(args.next()?);
+    let mut cmd = if let Some(path) = wild().filter(|_| !PLAN.is_empty()) {
         let mut c = Command::new(path);
         c.args(["--no-threads", "--no-fork"]);
         c
@@ -87,8 +132,13 @@ pub fn direct(
             v => cmd.arg(v),
         };
     }
-    let key = dir.and_then(|d| link_key(d, &cmd, objects, entry, mode));
-    Some(run(cmd, key, objects, output))
+    let key = dir.and_then(|d| link_key(d, &cmd, objects, entry, mode, recipe));
+    let result = run(cmd, key, objects, output, previous);
+    // Older system linkers may not understand --dependency-file.
+    if result.is_err() && PLAN.is_empty() {
+        return None;
+    }
+    Some(result)
 }
 
 pub fn packed(objects: &[PathBuf]) -> bool {
@@ -102,17 +152,18 @@ fn link_key(
     objects: &[PathBuf],
     entry: &Path,
     mode: &str,
+    recipe: &str,
 ) -> Option<cache::Snapshot> {
     if env::vars_os().any(|(k, _)| k.as_encoded_bytes().starts_with(b"WILD_")) {
         return None;
     }
     let mut h = blake3::Hasher::new();
-    h.update(PLAN.as_bytes());
+    h.update(recipe.as_bytes());
     h.update(&[packed(objects) as u8]);
     // A new library in an earlier -L directory can change resolution even
     // when every previously selected library is still intact.
     let mut next = false;
-    for arg in PLAN.lines() {
+    for arg in recipe.lines() {
         if next || arg.starts_with("-L") && arg.len() > 2 {
             let path = if next { arg } else { &arg[2..] };
             cache::stamp(&mut h, Path::new(path))?;
@@ -137,12 +188,29 @@ fn fingerprint(deps: &[u8]) -> Option<blake3::Hash> {
     }
     Some(h.finalize())
 }
-fn restore(k: &cache::Snapshot, out: &Path) -> Option<()> {
+fn restore(k: &cache::Snapshot, out: &Path, previous: Option<&Path>) -> Option<()> {
     let data = k.read()?;
     let (digest, rest) = data.split_at_checked(32)?;
     let end = rest.iter().position(|b| *b == 0)?;
-    let elf = &rest[end + 1..];
-    if digest != fingerprint(&rest[..end])?.as_bytes() || !elf.starts_with(b"\x7fELF") {
+    if digest != fingerprint(&rest[..end])?.as_bytes() {
+        return None;
+    }
+    let saved = &rest[end + 1..];
+    let bytes;
+    let elf = if saved.len() == 32 {
+        let path = previous?;
+        if !path.symlink_metadata().ok()?.is_file() {
+            return None;
+        }
+        bytes = fs::read(path).ok()?;
+        if blake3::hash(&bytes).as_bytes() != saved {
+            return None;
+        }
+        bytes.as_slice()
+    } else {
+        saved
+    };
+    if !elf.starts_with(b"\x7fELF") {
         return None;
     }
     let mut options = fs::OpenOptions::new();
@@ -158,7 +226,13 @@ fn restore(k: &cache::Snapshot, out: &Path) -> Option<()> {
     }
     Some(())
 }
-fn save(k: &cache::Snapshot, depfile: &Path, objects: &[PathBuf], out: &Path) -> Option<()> {
+fn save(
+    k: &cache::Snapshot,
+    depfile: &Path,
+    objects: &[PathBuf],
+    out: &Path,
+    compact: bool,
+) -> Option<()> {
     let rules = fs::read_to_string(depfile).ok()?.replace("\\\n", " ");
     let line = rules
         .lines()
@@ -184,7 +258,15 @@ fn save(k: &cache::Snapshot, depfile: &Path, objects: &[PathBuf], out: &Path) ->
     let mut data = fingerprint(paths.as_bytes())?.as_bytes().to_vec();
     data.extend_from_slice(paths.as_bytes());
     data.push(0);
-    data.extend(fs::read(out).ok()?);
+    // Automatic projects already have a copy of the binary. Keep only a
+    // receipt and revalidate its contents before staging the next output.
+    if compact {
+        let mut h = blake3::Hasher::new();
+        h.update_reader(fs::File::open(out).ok()?).ok()?;
+        data.extend_from_slice(h.finalize().as_bytes());
+    } else {
+        data.extend(fs::read(out).ok()?);
+    }
     k.save(&data).ok()
 }
 fn run(
@@ -192,10 +274,11 @@ fn run(
     key: Option<cache::Snapshot>,
     objects: &[PathBuf],
     out: &Path,
+    previous: Option<&Path>,
 ) -> Result<bool, String> {
     let deps = out.with_extension("d");
     if let Some(k) = &key {
-        if restore(k, out).is_some() {
+        if restore(k, out, previous).is_some() {
             return Ok(true);
         }
         cmd.arg(format!("--dependency-file={}", deps.display()));
@@ -205,7 +288,7 @@ fn run(
         return Err(format!("linker failed ({status})"));
     }
     if let Some(k) = key {
-        save(&k, &deps, objects, out);
+        save(&k, &deps, objects, out, previous.is_some());
     }
     Ok(false)
 }

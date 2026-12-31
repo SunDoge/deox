@@ -182,6 +182,10 @@ fn optimized_groups(functions: &[Function<'_>], groups: usize) -> Vec<Placement>
 }
 
 pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
+    partition_dirty(ir, mode, 0)
+}
+
+pub fn partition_dirty(ir: &str, mode: Mode, skip: u64) -> Option<Vec<String>> {
     let mut header = String::new();
     let mut functions = vec![];
     let mut remaining = ir;
@@ -226,7 +230,7 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
     let groups = match mode {
         Mode::Optimized(n) => n.min(count),
         Mode::Function { .. } if separate => count,
-        _ => 1 + count.div_ceil(64).min(48),
+        _ => deox_compiler::DebugGroups::count(count),
     };
     let optimized =
         matches!(mode, Mode::Optimized(_)).then(|| optimized_groups(&functions, groups));
@@ -237,13 +241,11 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
             plan[i].group
         } else if separate {
             i
-        } else if f.name == "main" || count <= 64 && f.name.starts_with("dx0$") {
-            0
         } else {
             // MIR discovery interleaves runs of tiny destructors with runs
             // of much larger methods. Stripe instead of slicing contiguous
             // ranges. Editing one body still leaves other units unchanged.
-            1 + i % (groups - 1)
+            deox_compiler::DebugGroups::group(f.name, i, count)
         };
         members[group].push(f);
         let hidden = f.internal && optimized.as_ref().is_none_or(|plan| plan[i].shared);
@@ -291,6 +293,10 @@ pub fn partition(ir: &str, mode: Mode) -> Option<Vec<String>> {
     let mut used = 0;
     for (group, mut entries) in members.into_iter().enumerate() {
         if entries.is_empty() {
+            continue;
+        }
+        if skip != 0 && skip & (1 << group) != 0 {
+            units.push(String::new());
             continue;
         }
         let mut unit = common.clone();

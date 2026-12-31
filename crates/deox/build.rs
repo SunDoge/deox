@@ -40,20 +40,7 @@ fn plan() -> Option<String> {
     {
         return None;
     }
-    let mut commands = log.lines().filter(|line| line.starts_with(" \""));
-    let line = commands.next()?.strip_prefix(" \"")?.strip_suffix('"')?;
-    if commands.next().is_some() || line.contains('\\') {
-        return None;
-    }
-    let args: Vec<_> = line.split("\" \"").collect();
-    if args[0] != ld.to_str()?
-        || args.iter().any(|arg| arg.contains('"'))
-        || ["/dev/null", "DEOX_OUTPUT"]
-            .iter()
-            .any(|v| args.iter().filter(|a| *a == v).count() != 1)
-    {
-        return None;
-    }
+    let args = toolchain::link_args(&log, &ld)?;
     Some(format!(
         "{}\n{}",
         toolchain::identity(&bin)?,

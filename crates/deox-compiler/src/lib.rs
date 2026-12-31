@@ -10,7 +10,7 @@ mod format;
 mod imports;
 mod incremental;
 use deox_lexer as lex;
-pub use incremental::FrontendCache;
+pub use incremental::{DebugGroups, FrontendCache};
 mod llvm;
 mod lower;
 mod math;
@@ -274,10 +274,16 @@ fn compile_module(
     cache: Option<&dyn FrontendCache>,
 ) -> Result<String, String> {
     sources.validate_abi()?;
-    if let Some(data) = cache.and_then(FrontendCache::load)
+    if let Some(store) = cache
+        && let Some(data) = store.load()
         && let Some((types, module)) = incremental::restore(sources, &data, timer)
     {
-        return emit(sources, output, timer, types, module);
+        let groups = store.grouped().then(|| {
+            // restore already validated the index boundary.
+            let end = u64::from_le_bytes(*data.first_chunk().unwrap()) as usize;
+            (store, blake3::hash(&data[..end]))
+        });
+        return emit(sources, output, timer, types, module, groups);
     }
     let src = sources.text.as_str();
     let report = |syntax::Error(span, msg): syntax::Error| {
@@ -346,6 +352,7 @@ fn compile_module(
     timer.mark("resolve + type");
     if let Some(p) = &mut pending {
         use bincode::Options;
+        p.checked_signatures(&templates);
         if bincode::options()
             .serialize_into(&mut p.checked, &types)
             .is_err()
@@ -420,11 +427,12 @@ fn compile_module(
     if output == Output::Mir {
         return Ok(format!("{module:#?}\n"));
     }
-    if let (Some(p), Some(store)) = (pending, cache) {
-        p.save(sources, &types, &module, store);
+    let groups = pending.zip(cache).and_then(|(p, store)| {
+        let index = p.save(sources, &types, &module, store);
         timer.mark("frontend cache save");
-    }
-    emit(sources, output, timer, types, module)
+        index.map(|key| (store, key))
+    });
+    emit(sources, output, timer, types, module, groups)
 }
 
 fn emit(
@@ -433,6 +441,7 @@ fn emit(
     timer: &mut Timer,
     types: syntax::Types,
     mut module: Vec<mir::Mir>,
+    groups: Option<(&dyn FrontendCache, blake3::Hash)>,
 ) -> Result<String, String> {
     let live = if matches!(
         output,
@@ -451,6 +460,7 @@ fn emit(
         &types,
         live.as_ref(),
         (types.lifetime || !sources.tests.is_empty()).then_some(sources),
+        groups,
     );
     timer.mark("LLVM IR");
     if timer.enabled {

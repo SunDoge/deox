@@ -284,12 +284,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cache = &plan.dir;
     let debug_codegen = worker.is_some() || plan.strategy == cache::Strategy::Auto;
     let inputs = b.libraries.resolve(target, &sources)?;
-    let options = backend::Link {
-        trace,
-        inputs: &inputs,
-        entry: Path::new(src),
-        mode: opt,
-    };
     let emit_code = |timer: &mut Timer| {
         if emit == Emit::Rust {
             sources.rust_bindings(timer, trace)
@@ -318,6 +312,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             _ => "a.out",
         })
     });
+    let options = backend::Link {
+        previous: (plan.strategy == cache::Strategy::Auto).then_some(dest.as_path()),
+        trace,
+        inputs: &inputs,
+        entry: Path::new(src),
+        mode: opt,
+    };
     if dest.canonicalize().ok() == Some(fs::canonicalize(src)?) {
         return Err("output would overwrite source".into());
     }
@@ -423,6 +424,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 dir: cache.as_deref(),
                 bindings: None,
             };
+            if cache.is_some() && !trace && inputs.is_empty() {
+                link::prefetch();
+            }
             let objects = codegen.compile(&sources, &ir, plan.strategy, &mut timer)?;
             backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
         } else if optimized {

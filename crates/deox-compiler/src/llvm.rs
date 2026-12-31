@@ -479,7 +479,7 @@ impl Writer<'_> {
         }
         true
     }
-    fn function(&mut self, module: &[Mir], m: &Mir, optimize: bool, noinline: bool) {
+    fn function(&mut self, module: &[Mir], m: &Mir, optimize: bool, noinline: bool, skip: bool) {
         let word = self.types.layout().word;
         if self.types.lifetime {
             self.find_borrowed_slots(m);
@@ -508,7 +508,8 @@ impl Writer<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         let frame = self.types.coroutines.get(name).copied();
-        let direct = optimize && !self.types.lifetime && frame.is_none() && self.linear_slots(m);
+        let direct =
+            !skip && optimize && !self.types.lifetime && frame.is_none() && self.linear_slots(m);
         self.registers.clear();
         if let Some(id) = frame {
             self.coroutine(module, m, id, &params);
@@ -537,6 +538,11 @@ impl Writer<'_> {
                 "define {linkage}{ret} @{name}({params}){boundary}{wasm_export} {{\nentry:"
             )
             .unwrap();
+            if skip {
+                // The partitioner needs the signature for calls from dirty groups.
+                self.out.push_str("  unreachable\n}\n");
+                return;
+            }
             if direct {
                 self.projections.clear();
                 self.registers.resize(m.locals.len(), String::new());
@@ -851,11 +857,70 @@ fn drop_glue(types: &Types, optimize: bool) -> Vec<bool> {
     drops
 }
 
+// Fingerprint *after* simplification: changing a callee can fold a caller.
+// The immutable frontend index pins the layout and signature universe. The
+// current prelude covers literals, live layouts and drop/runtime definitions.
+fn reusable(
+    module: &[Mir],
+    types: &Types,
+    live: &crate::optimize::Live,
+    prelude: &str,
+    cache: &dyn crate::FrontendCache,
+    index: blake3::Hash,
+) -> Option<Vec<bool>> {
+    use crate::DebugGroups;
+    if module.len() <= DebugGroups::LIMIT
+        || !types.coroutines.is_empty()
+        || !types.c_trampolines.is_empty()
+        || !types.callback_imports.is_empty()
+    {
+        return None;
+    }
+    let first = prelude.matches("define ").count();
+    let definitions = module
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| live.functions[*i] && !types.externals.contains(&m.sig.name))
+        .collect::<Vec<_>>();
+    let count = first + definitions.len();
+    if count <= DebugGroups::LIMIT {
+        return None;
+    }
+    let groups = DebugGroups::count(count);
+    let mut base = blake3::Hasher::new();
+    base.update(index.as_bytes()).update(prelude.as_bytes());
+    for &used in &live.functions {
+        base.update(&[used as u8]);
+    }
+    let mut hashes = vec![base; groups];
+    let mut membership = vec![0; module.len()];
+    let mut buf = Vec::new();
+    for (n, (i, m)) in definitions.into_iter().enumerate() {
+        let group = DebugGroups::group(&m.sig.name, first + n, count);
+        membership[i] = group;
+        buf.clear();
+        bincode::serialize_into(&mut buf, m).ok()?;
+        hashes[group].update(&buf);
+    }
+    let keys = hashes
+        .iter()
+        .map(|h| *h.finalize().as_bytes())
+        .collect::<Vec<_>>();
+    let mask = cache.reuse_groups(&keys);
+    Some(
+        membership
+            .into_iter()
+            .map(|id| mask & (1 << id) != 0)
+            .collect(),
+    )
+}
+
 pub fn emit(
     module: &[Mir],
     types: &Types,
     live: Option<&crate::optimize::Live>,
     sources: Option<&crate::Sources>,
+    groups: Option<(&dyn crate::FrontendCache, blake3::Hash)>,
 ) -> String {
     let mut w = Writer {
         sources,
@@ -969,6 +1034,8 @@ pub fn emit(
         }
         w.out.push_str("  ret void\n}\n");
     }
+    let skip =
+        groups.and_then(|(cache, index)| reusable(module, types, live?, &w.out, cache, index));
     for (i, m) in module.iter().enumerate() {
         if live.is_some_and(|used| !used.functions[i]) {
             continue;
@@ -1003,7 +1070,13 @@ pub fn emit(
             // SSA identifiers are local to a function. Edits must not renumber later units.
             w.id = 0;
             let noinline = live.is_some_and(|l| l.noinline.get(i) == Some(&true));
-            w.function(module, m, live.is_some(), noinline)
+            w.function(
+                module,
+                m,
+                live.is_some(),
+                noinline,
+                skip.as_ref().is_some_and(|v| v[i]),
+            )
         }
     }
     if let Some(s) = sources

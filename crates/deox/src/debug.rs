@@ -74,7 +74,7 @@ pub struct Codegen<'a> {
 impl Codegen<'_> {
     // Once there are hundreds of small objects, the time spent visiting
     // archive members at link time dominates the saving on a one-body edit.
-    const AUTO_FUNCTION_LIMIT: usize = 128;
+    const AUTO_FUNCTION_LIMIT: usize = deox_compiler::DebugGroups::LIMIT;
 
     fn kind(&self) -> &'static str {
         match self.emit {
@@ -88,6 +88,7 @@ impl Codegen<'_> {
         &mut self,
         sources: &Sources,
         shared: Option<&cache::shared::Store>,
+        groups: Option<&cache::shared::Groups>,
         timer: &mut Timer,
     ) -> Result<String, String> {
         if self.emit == Emit::Exe {
@@ -96,7 +97,14 @@ impl Codegen<'_> {
                 && let Some(snapshot) = self.snapshot(sources, "dxm")
             {
                 let index = shared.map(|store| store.frontend(sources.frontend_fingerprint()));
-                return sources.incremental_ir(timer, &cache::shared::Frontend { snapshot, index });
+                return sources.incremental_ir(
+                    timer,
+                    &cache::shared::Frontend {
+                        snapshot,
+                        index,
+                        groups,
+                    },
+                );
             }
             sources.native_ir(timer, self.trace, false)
         } else {
@@ -156,7 +164,7 @@ impl Codegen<'_> {
             timer.mark("source + object cache hit");
             return Ok(obj);
         }
-        let code = self.ir(sources, None, timer)?;
+        let code = self.ir(sources, None, None, timer)?;
         if timer.enabled {
             eprintln!("debug cache: single object");
         }
@@ -233,7 +241,7 @@ impl Codegen<'_> {
         if let Some(paths) = cache.restore(ir, timer) {
             return Ok(paths);
         }
-        let code = self.ir(sources, None, timer)?;
+        let code = self.ir(sources, None, None, timer)?;
         let units: Vec<Cow<str>> = if self.emit == Emit::Exe
             && (code.matches("\ndefine ").take(65).count() >= 65
                 || code.len() >= 32 * 1024 && code.contains("@std$"))
