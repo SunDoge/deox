@@ -66,6 +66,8 @@ pub fn direct(
     objects: &[PathBuf],
     output: &Path,
     dir: Option<&Path>,
+    entry: &Path,
+    mode: &str,
 ) -> Option<Result<bool, String>> {
     let (bfd, args) = plan()?;
     let mut cmd = if let Some(path) = wild() {
@@ -86,7 +88,7 @@ pub fn direct(
             v => cmd.arg(v),
         };
     }
-    let key = dir.and_then(|d| link_key(d, &cmd, objects));
+    let key = dir.and_then(|d| link_key(d, &cmd, objects, entry, mode));
     Some(run(cmd, key, objects, output))
 }
 
@@ -94,12 +96,26 @@ pub fn packed(objects: &[PathBuf]) -> bool {
     matches!(objects, [one] if one.extension().is_some_and(|ext| ext == "a"))
 }
 
-fn link_key(dir: &Path, cmd: &Command, objects: &[PathBuf]) -> Option<PathBuf> {
+// Overwrite the last successful link for this entry point and build mode.
+// Only the checked input digest authorizes a hit, even for concurrent builds.
+struct LinkKey {
+    path: PathBuf,
+    inputs: blake3::Hash,
+}
+
+fn link_key(
+    dir: &Path,
+    cmd: &Command,
+    objects: &[PathBuf],
+    entry: &Path,
+    mode: &str,
+) -> Option<LinkKey> {
     if env::vars_os().any(|(k, _)| k.as_encoded_bytes().starts_with(b"WILD_")) {
         return None;
     }
     let mut h = blake3::Hasher::new();
     h.update(PLAN.as_bytes());
+    h.update(&[packed(objects) as u8]);
     // A new library in an earlier -L directory can change resolution even
     // when every previously selected library is still intact.
     let mut next = false;
@@ -113,10 +129,13 @@ fn link_key(dir: &Path, cmd: &Command, objects: &[PathBuf]) -> Option<PathBuf> {
     for obj in objects {
         h.update(blake3::hash(&fs::read(obj).ok()?).as_bytes());
     }
-    Some(
-        cache::entry(dir, "deox-link-v1", cmd.get_program(), "", &h.finalize())?
+    let source = entry.canonicalize().ok()?;
+    let slot = blake3::hash(source.as_os_str().as_encoded_bytes());
+    Some(LinkKey {
+        path: cache::entry(dir, "deox-link-v2", cmd.get_program(), mode, &slot)?
             .with_extension("dxe"),
-    )
+        inputs: h.finalize(),
+    })
 }
 fn stamp(h: &mut blake3::Hasher, p: &Path) -> Option<()> {
     let m = p.metadata().ok()?;
@@ -138,8 +157,8 @@ fn fingerprint(deps: &[u8]) -> Option<blake3::Hash> {
     }
     Some(h.finalize())
 }
-fn restore(k: &Path, out: &Path) -> Option<()> {
-    let data = cache::read_entry(k)?;
+fn restore(k: &LinkKey, out: &Path) -> Option<()> {
+    let data = cache::read_matching_entry(&k.path, &k.inputs)?;
     let (digest, rest) = data.split_at_checked(32)?;
     let end = rest.iter().position(|b| *b == 0)?;
     let elf = &rest[end + 1..];
@@ -158,7 +177,7 @@ fn restore(k: &Path, out: &Path) -> Option<()> {
     }
     Some(())
 }
-fn save(k: &Path, depfile: &Path, objects: &[PathBuf], out: &Path) -> Option<()> {
+fn save(k: &LinkKey, depfile: &Path, objects: &[PathBuf], out: &Path) -> Option<()> {
     let rules = fs::read_to_string(depfile).ok()?.replace("\\\n", " ");
     let line = rules
         .lines()
@@ -181,15 +200,16 @@ fn save(k: &Path, depfile: &Path, objects: &[PathBuf], out: &Path) -> Option<()>
         paths.push_str(p.to_str()?);
         paths.push('\n')
     }
-    let mut data = fingerprint(paths.as_bytes())?.as_bytes().to_vec();
+    let mut data = k.inputs.as_bytes().to_vec();
+    data.extend_from_slice(fingerprint(paths.as_bytes())?.as_bytes());
     data.extend_from_slice(paths.as_bytes());
     data.push(0);
     data.extend(fs::read(out).ok()?);
-    cache::publish(k, &data).ok()
+    cache::publish(&k.path, &data).ok()
 }
 fn run(
     mut cmd: Command,
-    key: Option<PathBuf>,
+    key: Option<LinkKey>,
     objects: &[PathBuf],
     out: &Path,
 ) -> Result<bool, String> {

@@ -186,6 +186,8 @@ pub fn library(
 pub struct Link<'a> {
     pub trace: bool,
     pub inputs: &'a crate::cli::Libraries,
+    pub entry: &'a Path,
+    pub mode: &'a str,
 }
 
 impl Link<'_> {
@@ -358,7 +360,8 @@ pub fn link(
 ) -> Result<(), String> {
     if !options.trace
         && options.inputs.is_empty()
-        && let Some(result) = crate::link::direct(objects, output, cache)
+        && let Some(result) =
+            crate::link::direct(objects, output, cache, options.entry, options.mode)
     {
         if result? {
             timer.mark("executable cache hit")
@@ -504,6 +507,8 @@ mod tests {
             Link {
                 trace: false,
                 inputs: &Default::default(),
+                entry: &ir,
+                mode: "-O0",
             },
             None,
             &mut Timer::new(false),

@@ -5,7 +5,7 @@ use std::{
     env,
     ffi::OsStr,
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
@@ -101,20 +101,33 @@ impl<'a> Entries<'a> {
         self.dir.join(format!("{}.dxo", hash.finalize().to_hex()))
     }
 }
-fn checksum(path: &Path, data: &[u8]) -> blake3::Hash {
+fn checksum(path: &Path, prefix: &[u8], data: &[u8]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(path.file_name().unwrap().as_encoded_bytes());
+    h.update(prefix);
     h.update(data);
     h.finalize()
 }
 pub fn read_entry(entry: &Path) -> Option<Vec<u8>> {
-    let mut bytes = fs::read(entry).ok()?;
-    let (digest, data) = bytes.split_at_checked(32)?;
-    if checksum(entry, data).as_bytes() != digest {
+    read_prefixed(entry, &[])
+}
+// Reject a stale link using just the fixed-size header. Read and verify the
+// remaining bytes from the same descriptor in case another build replaces it.
+pub fn read_matching_entry(entry: &Path, key: &blake3::Hash) -> Option<Vec<u8>> {
+    read_prefixed(entry, key.as_bytes())
+}
+fn read_prefixed(entry: &Path, prefix: &[u8]) -> Option<Vec<u8>> {
+    let mut file = fs::File::open(entry).ok()?;
+    let mut header = [0; 64];
+    let header = &mut header[..32 + prefix.len()];
+    file.read_exact(header).ok()?;
+    let (digest, key) = header.split_at(32);
+    if key != prefix {
         return None;
     }
-    bytes.drain(..32);
-    Some(bytes)
+    let mut data = Vec::new();
+    file.read_to_end(&mut data).ok()?;
+    (checksum(entry, prefix, &data).as_bytes() == digest).then_some(data)
 }
 pub fn restore(entry: &Path, obj: &Path) -> bool {
     read_entry(entry)
@@ -125,7 +138,7 @@ pub fn publish(entry: &Path, data: &[u8]) -> io::Result<()> {
     let tmp = entry.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&tmp)?;
     let result = (|| {
-        file.write_all(checksum(entry, data).as_bytes())?;
+        file.write_all(checksum(entry, &[], data).as_bytes())?;
         file.write_all(data)?;
         fs::rename(&tmp, entry)
     })();

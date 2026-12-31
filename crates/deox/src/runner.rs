@@ -40,6 +40,8 @@ pub fn run(t: &cli::Test) -> Result<(), Box<dyn std::error::Error>> {
     let link = backend::Link {
         trace: false,
         inputs: &inputs,
+        entry: t.file.as_ref(),
+        mode: "test",
     };
     let cache = t.cache_dir.as_deref();
     let worker = t.sanitize.is_none().then(debug::worker).flatten();

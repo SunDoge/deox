@@ -279,6 +279,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let options = backend::Link {
         trace,
         inputs: &inputs,
+        entry: Path::new(src),
+        mode: opt,
     };
     let emit_code = |timer: &mut Timer| {
         if emit == Emit::Rust {

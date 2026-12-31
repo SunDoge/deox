@@ -258,6 +258,49 @@ fn edited_unit_and_corrupt_executable() {
 }
 
 #[test]
+fn link_cache_keeps_only_the_latest_executable_per_entry_and_mode() {
+    let root = std::env::temp_dir().join(format!("deox-link-cache-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let input = root.join("app.dx");
+    let write = |n| fs::write(&input, format!("fn main()->i32{{{n}}}")).unwrap();
+    let count = || {
+        fs::read_dir(root.join("cache"))
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .path()
+                    .extension()
+                    .is_some_and(|s| s == "dxe")
+            })
+            .count()
+    };
+    write(40);
+    let first = build(&root, &[], 40);
+    if first.contains("LLVM debug codegen") {
+        let flags = ["--function-cache"];
+        for n in [41, 42, 43, 41] {
+            write(n);
+            assert!(!build(&root, &flags, n).contains("executable cache hit"));
+            assert!(build(&root, &flags, n).contains("executable cache hit"));
+            assert_eq!(count(), 1);
+        }
+        build(&root, &["-O2"], 41);
+        assert_eq!(count(), 2);
+        assert!(build(&root, &flags, 41).contains("executable cache hit"));
+        let other = root.join("other");
+        fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(root.join("cache"), other.join("cache")).unwrap();
+        fs::write(other.join("app.dx"), "fn main()->i32{44}").unwrap();
+        build(&other, &flags, 44);
+        assert_eq!(count(), 3);
+        assert!(build(&root, &flags, 41).contains("executable cache hit"));
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn function_cache_reuses_unmodified_callers() {
     let root = std::env::temp_dir().join(format!("deox-fn-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
