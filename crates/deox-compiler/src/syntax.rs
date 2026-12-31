@@ -303,6 +303,8 @@ pub(crate) struct FieldAttribute {
 
 #[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 pub struct Types {
+    #[serde(skip)]
+    pub(crate) facts: Option<Box<std::cell::RefCell<crate::inspect::Facts>>>,
     // State needed to parse an edited function independently of its siblings.
     pub(crate) specialized: std::collections::HashSet<usize>,
     // Compile-time only. Materialize queried strings during monomorphization.

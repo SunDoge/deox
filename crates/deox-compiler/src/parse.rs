@@ -37,18 +37,24 @@ enum ExprMode {
     Statement,
 }
 
-pub fn parse(
-    src: &str,
-    mut file: impl FnMut(usize) -> u32,
-    target: Option<crate::target::Target>,
-    debug: bool,
-    all: bool,
-    timings: bool,
-    scopes: &[crate::imports::Scope],
-) -> Result<Program> {
+pub fn parse(sources: &crate::Sources, timings: bool) -> Result<Program> {
+    let src = sources.text.as_str();
+    let target = sources.target;
+    let scopes = &sources.scopes;
+    let debug = sources.debug;
+    let all = sources.all;
+    // Lexer offsets are monotone, including the final EOF token.
+    let mut file = 0;
     let mut tokens = lex(src)?;
     for t in &mut tokens {
-        t.span.file = file(t.span.start)
+        while sources
+            .files
+            .get(file + 1)
+            .is_some_and(|(start, _)| *start <= t.span.start)
+        {
+            file += 1;
+        }
+        t.span.file = file as u32;
     }
     crate::config::select(&mut tokens, debug, |file| {
         scopes.get(file as usize).is_some_and(|s| s.testing)
@@ -140,6 +146,7 @@ pub fn parse(
         expanding: vec![],
         generics: vec![],
         types: Types {
+            facts: sources.inspection.as_ref().map(|_| Default::default()),
             visibility,
             opaque,
             target,
@@ -922,6 +929,11 @@ impl<'a> Parser<'a> {
         } else if !self.cur().text.is_empty()
             && let Some(i) = self.types.record(self.cur().text)
         {
+            if let Some(facts) = &self.types.facts
+                && tok.span.file == 0
+            {
+                facts.borrow_mut().records.push((tok.span, i));
+            }
             self.pos += 1;
             let args = if self.at("<") {
                 self.angle_list(|p, index| {

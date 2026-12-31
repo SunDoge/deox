@@ -6,6 +6,7 @@ mod debug;
 mod formatter;
 mod headers;
 mod link;
+mod navigation;
 mod packages;
 mod partition;
 mod runner;
@@ -127,6 +128,8 @@ fn run(
     diagnostics: Option<deox_compiler::diagnostics::Diagnostics>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (src, timings, trace) = match &command {
+        cli::Command::Query(q) => return navigation::query(q),
+        cli::Command::Lsp => return Ok(navigation::lsp::run()?),
         cli::Command::Fmt(f) => return formatter::run(f),
         cli::Command::Size(s) => return Ok(size::report(s)?),
         cli::Command::Test(t) => return runner::run(t),

@@ -205,7 +205,11 @@ pub fn check(
             return Err(f.name.1.error("E0108 expected fn main() -> i32"));
         }
     }
-    if !defs.contains_key("main") && types.exports.is_empty() && types.tests.is_empty() {
+    if types.facts.is_none()
+        && !defs.contains_key("main")
+        && types.exports.is_empty()
+        && types.tests.is_empty()
+    {
         return Err(Span {
             file: 0,
             start: 0,
@@ -485,6 +489,7 @@ struct Checker<'a> {
     env: &'a Generics,
     sites: Vec<Site>,
     locals: Vec<Ty>,
+    bindings: Option<HashMap<usize, Span>>,
     scopes: Vec<HashMap<String, (Local, bool)>>,
 }
 
@@ -543,6 +548,7 @@ impl<'a> Checker<'a> {
             loops: 0,
             defs,
             locals: vec![ret],
+            bindings: types.facts.as_ref().map(|_| HashMap::new()),
             scopes: vec![HashMap::new()],
         }
     }
@@ -558,6 +564,13 @@ impl<'a> Checker<'a> {
             return Err(n.1.error("E0604 shadowed field iterator"));
         }
         let id = Local(self.locals.len());
+        if let (Some(bindings), Some(facts)) = (&mut self.bindings, &self.types.facts)
+            && n.1.file == 0
+            && !n.0.starts_with('$')
+        {
+            bindings.insert(id.0, n.1);
+            facts.borrow_mut().local(&n, t, self.types, self.env);
+        }
         if self
             .scopes
             .last_mut()
@@ -592,6 +605,11 @@ impl<'a> Checker<'a> {
             .iter()
             .rev()
             .find_map(|s| s.get(&n.0).copied())
+            .inspect(|(id, _)| {
+                if let Some(span) = self.bindings.as_ref().and_then(|b| b.get(&id.0)) {
+                    self.types.reference(n.1, *span);
+                }
+            })
             .ok_or_else(|| {
                 if self.types.visibility.dotted_modules.contains(&n.1.start) {
                     n.1.error(format!("E0506 use '{}::' to access module members", n.0))
@@ -1115,6 +1133,7 @@ impl<'a> Checker<'a> {
             // Their source span may be in an imported async function.
             if !coroutine_op {
                 crate::imports::visible(&self.types.visibility, signature.span, n.1)?;
+                self.types.reference(n.1, signature.span);
             }
             if !coroutine_op
                 && signature.span.file != n.1.file
@@ -1883,6 +1902,7 @@ impl<'a> Checker<'a> {
                 }
                 let named = n.0.strip_prefix("record.");
                 if let Some(id) = self.types.record(named.unwrap_or(&n.0)) {
+                    self.types.reference(n.1, self.types.records[id].name.1);
                     if self.types.storage.contains_key(&id) {
                         return Err(n.1.error("E1001 opaque storage, use its constructor"));
                     }
@@ -2026,6 +2046,13 @@ impl<'a> Checker<'a> {
                     .find(|(_, f)| f.0.0 == name)
                     .ok_or_else(|| e.span.error("E0203 unknown field"))?;
                 crate::imports::visible(&self.types.visibility, field.0.1, e.span)?;
+                self.types.reference(
+                    Span {
+                        start: e.span.end.saturating_sub(name.len()),
+                        ..e.span
+                    },
+                    field.0.1,
+                );
                 let field_ty = self.types.subst(field.1, &self.types.args(root));
                 if !projection && !self.types.copy(field_ty) {
                     return Err(e.span.error("E0204 cannot move out of a field"));

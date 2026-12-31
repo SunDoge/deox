@@ -15,6 +15,9 @@ pub enum Command {
     Size(Size),
     Fmt(Fmt),
     Check(Check),
+    Query(Query),
+    /// Serve lightweight code navigation over LSP on stdin/stdout
+    Lsp,
     Test(Test),
     Clean(Clean),
     Cache(CacheCommand),
@@ -317,4 +320,25 @@ pub struct Size {
     /// Group numbered Deox instantiations by source symbol
     #[usage(long)]
     pub by_generic: bool,
+}
+
+/// List declarations, or inspect the symbol at a one-based LINE:COLUMN
+#[derive(Args)]
+pub struct Query {
+    pub file: String,
+    /// One-based line and Unicode character column in the entry file
+    #[usage(long)]
+    pub at: Option<String>,
+    /// Complete a name or module member at the cursor
+    #[usage(long)]
+    pub complete: bool,
+    /// Output a JSON array with zero-based UTF-16 ranges
+    #[usage(long)]
+    pub json: bool,
+    /// Read the entry buffer from standard input
+    #[usage(long)]
+    pub stdin: bool,
+    /// Use a local standard library tree for source navigation
+    #[usage(long)]
+    pub std_dir: Option<PathBuf>,
 }

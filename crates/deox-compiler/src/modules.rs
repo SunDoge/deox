@@ -49,6 +49,7 @@ pub struct SourceOptions<'a> {
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 pub struct Sources {
+    pub(crate) inspection: Option<std::sync::OnceLock<crate::inspect::Facts>>,
     pub(crate) diagnostics: Option<crate::diagnostics::Diagnostics>,
     std_dir: Option<PathBuf>,
     testing: bool,
@@ -165,6 +166,7 @@ impl Sources {
             })
             .transpose()?;
         let mut sources = Self {
+            inspection: None,
             diagnostics,
             std_dir,
             testing,

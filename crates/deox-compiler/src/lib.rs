@@ -10,6 +10,7 @@ mod flow;
 mod format;
 mod imports;
 mod incremental;
+pub mod inspect;
 use deox_lexer as lex;
 pub use incremental::{DebugGroups, FrontendCache};
 mod llvm;
@@ -302,27 +303,7 @@ fn compile_module(
         diagnostic(path, src, offset, &msg)
     };
     let report = |err| render(err, diagnostics::Severity::Error);
-    // Lexer offsets are monotone, including the final EOF token.
-    let mut file = 0;
-    let ast = parse::parse(
-        src,
-        |offset| {
-            while sources
-                .files
-                .get(file + 1)
-                .is_some_and(|(start, _)| *start <= offset)
-            {
-                file += 1;
-            }
-            file as u32
-        },
-        sources.target,
-        sources.debug,
-        sources.all,
-        timer.enabled,
-        &sources.scopes,
-    )
-    .map_err(report)?;
+    let ast = parse::parse(sources, timer.enabled).map_err(report)?;
     timer.mark("parse");
     let mut types = ast.types;
     for ((name, head), imp) in &types.implementations {
@@ -360,8 +341,13 @@ fn compile_module(
     }
     let solver = traits::Solver::default();
     let mut pending = cache.and_then(|_| incremental::Pending::new(&types, &ast.functions));
-    let templates =
-        typed::check(ast.functions, &types, &solver, &sources.scopes, None).map_err(report)?;
+    let templates = typed::check(ast.functions, &types, &solver, &sources.scopes, None);
+    if let (Some(dest), Some(facts)) = (&sources.inspection, types.facts.take()) {
+        let mut facts = facts.into_inner();
+        facts.resolve_records(&types);
+        let _ = dest.set(facts);
+    }
+    let templates = templates.map_err(report)?;
     for t in templates.iter().filter(|f| {
         f.generic
             && !types.specialized.contains(&f.span.start)

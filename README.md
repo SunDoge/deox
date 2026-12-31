@@ -160,6 +160,30 @@ status=0
 test "$status" -eq 42
 ```
 
+## 浏览代码
+
+```sh
+deox query examples/iter.dx
+deox query examples/iter.dx --at 5:25 --std-dir lib
+deox query examples/iter.dx --at 5:25 --complete --json
+```
+
+默认列出当前文件的声明。第二条命令跳到 `iter::filter` 的定义，打印路径、位置和签名。第三条按光标前的 `iter::fi` 补全公开成员。文本位置和 `--at` 使用从 1 开始的行号和 Unicode 字符列号。`--json` 输出数组，位置使用从零开始的 UTF-16 列号。`--stdin` 可以传入未保存的入口内容。
+
+编辑器给 `.dx` 文件配置语言服务器，启动命令为 `deox lsp`，通过标准输入输出通信。以下是通用配置示意，按编辑器的配置格式填写。
+
+```json
+{
+  "command": "deox",
+  "args": ["lsp"],
+  "initializationOptions": { "stdDir": "/absolute/path/to/deox/lib" }
+}
+```
+
+`stdDir` 可省略。内置标准库可查看签名，跳到标准库源码需要指定本地目录。服务器提供文档大纲、悬停、跳转定义、基础补全和诊断。两种入口共用编译器的名称解析和类型检查，能识别局部变量、普通函数、固有方法、字段和记录类型。补全限于本文件顶层声明和直接导入模块的公开成员。
+
+只分析打开或更新的文件及其导入，不建立全仓索引。每次更新传完整文本，其他模块从磁盘读取。导航不下载 Git 包，也不运行 C 头文件翻译。加载失败时尽量保留当前文件大纲。语义查询可能在首个错误后缺失，检查构建是否通过请使用 `deox check`。
+
 ## 编辑器诊断
 
 ```sh
