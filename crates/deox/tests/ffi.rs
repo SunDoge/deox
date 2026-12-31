@@ -419,6 +419,29 @@ fn native_library_and_rust_abi_share_a_checked_snapshot() {
         }
         assert!(!build().contains("bindings cache hit"));
         assert_eq!(fs::read_to_string(&bindings).unwrap(), expected);
+        fs::write(&source, body.replace("fn value(", "fn changed(")).unwrap();
+        assert!(!build().contains("bindings cache hit"));
+        assert!(
+            fs::read_to_string(&bindings)
+                .unwrap()
+                .contains(r#"#[link_name = "changed"]"#)
+        );
+        assert!(build().contains("bindings cache hit"));
+        fs::write(&source, body).unwrap();
+        // The previous object is still available, but its bindings were
+        // replaced. A hit on the new ABI here would hand Rust stale symbols.
+        let log = build();
+        assert!(log.contains("source + object cache hit"), "{log}");
+        assert!(!log.contains("bindings cache hit"), "{log}");
+        assert_eq!(fs::read_to_string(&bindings).unwrap(), expected);
+        assert_eq!(
+            fs::read_dir(root.join("cache"))
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|f| f.path().extension().is_some_and(|s| s == "dxr"))
+                .count(),
+            1
+        );
     }
     for dest in ["state.dx", "./library"] {
         run(

@@ -97,19 +97,13 @@ pub fn packed(objects: &[PathBuf]) -> bool {
 }
 
 // Overwrite the last successful link for this entry point and build mode.
-// Only the checked input digest authorizes a hit, even for concurrent builds.
-struct LinkKey {
-    path: PathBuf,
-    inputs: blake3::Hash,
-}
-
 fn link_key(
     dir: &Path,
     cmd: &Command,
     objects: &[PathBuf],
     entry: &Path,
     mode: &str,
-) -> Option<LinkKey> {
+) -> Option<cache::Snapshot> {
     if env::vars_os().any(|(k, _)| k.as_encoded_bytes().starts_with(b"WILD_")) {
         return None;
     }
@@ -131,7 +125,7 @@ fn link_key(
     }
     let source = entry.canonicalize().ok()?;
     let slot = blake3::hash(source.as_os_str().as_encoded_bytes());
-    Some(LinkKey {
+    Some(cache::Snapshot {
         path: cache::entry(dir, "deox-link-v2", cmd.get_program(), mode, &slot)?
             .with_extension("dxe"),
         inputs: h.finalize(),
@@ -157,8 +151,8 @@ fn fingerprint(deps: &[u8]) -> Option<blake3::Hash> {
     }
     Some(h.finalize())
 }
-fn restore(k: &LinkKey, out: &Path) -> Option<()> {
-    let data = cache::read_matching_entry(&k.path, &k.inputs)?;
+fn restore(k: &cache::Snapshot, out: &Path) -> Option<()> {
+    let data = k.read()?;
     let (digest, rest) = data.split_at_checked(32)?;
     let end = rest.iter().position(|b| *b == 0)?;
     let elf = &rest[end + 1..];
@@ -177,7 +171,7 @@ fn restore(k: &LinkKey, out: &Path) -> Option<()> {
     }
     Some(())
 }
-fn save(k: &LinkKey, depfile: &Path, objects: &[PathBuf], out: &Path) -> Option<()> {
+fn save(k: &cache::Snapshot, depfile: &Path, objects: &[PathBuf], out: &Path) -> Option<()> {
     let rules = fs::read_to_string(depfile).ok()?.replace("\\\n", " ");
     let line = rules
         .lines()
@@ -200,16 +194,15 @@ fn save(k: &LinkKey, depfile: &Path, objects: &[PathBuf], out: &Path) -> Option<
         paths.push_str(p.to_str()?);
         paths.push('\n')
     }
-    let mut data = k.inputs.as_bytes().to_vec();
-    data.extend_from_slice(fingerprint(paths.as_bytes())?.as_bytes());
+    let mut data = fingerprint(paths.as_bytes())?.as_bytes().to_vec();
     data.extend_from_slice(paths.as_bytes());
     data.push(0);
     data.extend(fs::read(out).ok()?);
-    cache::publish(&k.path, &data).ok()
+    k.save(&data).ok()
 }
 fn run(
     mut cmd: Command,
-    key: Option<LinkKey>,
+    key: Option<cache::Snapshot>,
     objects: &[PathBuf],
     out: &Path,
 ) -> Result<bool, String> {

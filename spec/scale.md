@@ -81,6 +81,8 @@ Deox 默认关闭编译缓存。Debug 加 `--cache-dir` 和 `--function-cache` �
 
 本次编辑没有改变目标文件的大小。增加代码、入口或更换工具链仍可能增加占用。只传 `--cache-dir` 时，目标文件与索引会保留多个版本，尚无总容量上限。Deox 修改后仍重跑前端，rustc 缓存还包括编译查询等中间数据。这里的数字不代表完整的 Cargo `target/` 或 Plico 宿主的占用。
 
+另测了仓库里的 [Plico 计数器](../examples/plico/src/main.dx)。按[原生预览](../scripts/plico_native.py)的参数构建业务代码，连续将标题从 `Counters` 改为 `Counter01` 到 `Counter20`。每次静态库的内容都不同，Rust 接口保持不变。函数快照和 Rust 绑定快照各占一个文件，首次合计 101,753 字节，最后合计 101,737 字节，均约 99.4 KiB。此前每个源码版本会额外留下一个绑定文件。Rust 宿主、链接产物和外部包另计。
+
 ## 复测
 
 本机为 Debian 13、Linux x86-64、24 个可用 CPU。Deox 使用 release 模式构建的发行版驱动和 LLVM/Clang 23.1.7。直接运行 rustc 1.101.0，LLVM 23.1.8，使用 Rust 2024 edition，`-Copt-level=0` 或 `2`、`-Cdebuginfo=0`、`-Coverflow-checks=off`，关闭溢出检查用来匹配 Deox 的 i32 加乘语义。两个工具链均使用默认目标及其正常的链接流程。冷构建不启用编译器增量缓存。增量分别传入 `--function-cache --cache-dir` 和 `-Cincremental`，每轮新建缓存目录。

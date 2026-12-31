@@ -111,12 +111,22 @@ fn checksum(path: &Path, prefix: &[u8], data: &[u8]) -> blake3::Hash {
 pub fn read_entry(entry: &Path) -> Option<Vec<u8>> {
     read_prefixed(entry, &[])
 }
-// Reject a stale link using just the fixed-size header. Read and verify the
-// remaining bytes from the same descriptor in case another build replaces it.
-pub fn read_matching_entry(entry: &Path, key: &blake3::Hash) -> Option<Vec<u8>> {
-    read_prefixed(entry, key.as_bytes())
+// A stable path selects the most recent snapshot. Its input digest must
+// still match. Check the header before reading a potentially large executable.
+pub struct Snapshot {
+    pub path: PathBuf,
+    pub inputs: blake3::Hash,
+}
+impl Snapshot {
+    pub fn read(&self) -> Option<Vec<u8>> {
+        read_prefixed(&self.path, self.inputs.as_bytes())
+    }
+    pub fn save(&self, data: &[u8]) -> io::Result<()> {
+        publish_prefixed(&self.path, self.inputs.as_bytes(), data)
+    }
 }
 fn read_prefixed(entry: &Path, prefix: &[u8]) -> Option<Vec<u8>> {
+    // Another build may replace the path, so use one descriptor throughout.
     let mut file = fs::File::open(entry).ok()?;
     let mut header = [0; 64];
     let header = &mut header[..32 + prefix.len()];
@@ -134,11 +144,15 @@ pub fn restore(entry: &Path, obj: &Path) -> bool {
         .is_some_and(|data| data.starts_with(b"\x7fELF") && fs::write(obj, data).is_ok())
 }
 pub fn publish(entry: &Path, data: &[u8]) -> io::Result<()> {
+    publish_prefixed(entry, &[], data)
+}
+fn publish_prefixed(entry: &Path, prefix: &[u8], data: &[u8]) -> io::Result<()> {
     fs::create_dir_all(entry.parent().unwrap())?;
     let tmp = entry.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&tmp)?;
     let result = (|| {
-        file.write_all(checksum(entry, &[], data).as_bytes())?;
+        file.write_all(checksum(entry, prefix, data).as_bytes())?;
+        file.write_all(prefix)?;
         file.write_all(data)?;
         fs::rename(&tmp, entry)
     })();
@@ -222,12 +236,16 @@ pub fn bindings(
     dir: Option<&Path>,
     timer: &mut Timer,
 ) -> Result<Vec<u8>, String> {
-    let key = dir.and_then(|d| {
-        source_key(sources, false, "Rust bindings")
-            .map(|hash| d.join(format!("{}.dxr", hash.to_hex())))
+    let snapshot = dir.and_then(|d| {
+        let root = fs::canonicalize(sources.location(0).0).ok()?;
+        let slot = blake3::hash(root.as_os_str().as_encoded_bytes());
+        Some(Snapshot {
+            path: d.join(format!("{}.dxr", slot.to_hex())),
+            inputs: source_key(sources, false, "Rust bindings")?,
+        })
     });
     let data = if generated.is_empty() {
-        if let Some(bytes) = key.as_deref().and_then(read_entry) {
+        if let Some(bytes) = snapshot.as_ref().and_then(Snapshot::read) {
             timer.mark("bindings cache hit");
             return Ok(bytes);
         }
@@ -235,8 +253,8 @@ pub fn bindings(
     } else {
         generated.into_bytes()
     };
-    if let Some(k) = key
-        && let Err(e) = publish(&k, &data)
+    if let Some(k) = snapshot
+        && let Err(e) = k.save(&data)
     {
         eprintln!("bindings cache write skipped: {e}")
     }

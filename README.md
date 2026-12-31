@@ -291,7 +291,7 @@ pixi run incremental
 
 默认关闭缓存。请使用可信的本地目录。LLVM 构建会读取当前选中的依赖，源码快照命中时跳过前端和代码生成。直接链接时可复用已校验的可执行文件，省去链接。较大的 O0 模块按函数分组缓存，局部修改只重新生成受影响组的机器码。自定义工具配置或运行库变化时可更换目录或设置 DEOX_CACHE_EPOCH。损坏的条目会重新生成。
 
-`--function-cache` 在 Pixi 和发行版原生 -O0 下按函数复用 ELF，支持可执行文件、静态库、目标文件和测试。每个入口保留最新的函数快照。Pixi 直接链接还会按入口和构建模式保留最新的可执行文件。普通目标文件缓存按内容保存历史版本。详见[缓存占用实测](spec/scale.md#增量缓存占用)。
+`--function-cache` 在 Pixi 和发行版原生 -O0 下按函数复用 ELF，支持可执行文件、静态库、目标文件和测试。每个入口保留最新的函数快照。Pixi 直接链接还会按入口和构建模式保留最新的可执行文件。`--rust-bindings` 按入口保留最新的声明快照。普通目标文件缓存按内容保存历史版本。详见[缓存占用实测](spec/scale.md#增量缓存占用)。
 
 源码修改后仍会运行前端。Plico 预览自动启用函数缓存，Rust 宿主可用 `pixi run plico-build --preview --host-only` 单独准备。文案和业务逻辑编辑可复用宿主与入口对象。运行 `pixi run native-bench scalar` 或 `pixi run native-bench preview` 复测。[LLVM 与 Plico 编译速度对比](spec/native-build.md) 包含测试条件和发布版结果。
 
