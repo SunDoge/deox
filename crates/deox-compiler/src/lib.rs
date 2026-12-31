@@ -10,7 +10,7 @@ mod format;
 mod imports;
 mod incremental;
 pub use incremental::FrontendCache;
-mod lex;
+use deox_lexer as lex;
 mod llvm;
 mod lower;
 mod math;

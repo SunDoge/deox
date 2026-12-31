@@ -1,0 +1,10 @@
+[package]
+name = "deox-fmt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+deox-lexer = { path = "../deox-lexer" }
+dprint-core = { version = "0.80.9", default-features = false, features = ["formatting"] }

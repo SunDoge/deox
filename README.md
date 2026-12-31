@@ -35,6 +35,18 @@ pixi run plico-capture --state examples/plico/state.json -o target/plico/preview
 
 预览默认关闭文件监听。在 [JSON 样例](examples/plico/state.json) 中只填要覆盖的字段，其他字段沿用 Deox 的初始值。更换 JSON 无需重新链接。用 `pixi run plico-build --preview` 生成可反复执行的预览程序，复制时请带上同目录的 `libdeox_plico_preview.so`。使用 `pixi run plico-build` 生成去掉注入功能的发布程序，无需预览动态库。详见 [Plico 状态注入、控件标识和测试](spec/plico.md)。
 
+## 格式化
+
+`deox fmt` 内置了基于 dprint-core 的格式化器，无需安装 dprint。省略路径时从当前目录递归处理 `.dx` 文件，跳过隐藏目录、`target`、`vendor`、`node_modules` 和符号链接。
+
+```sh
+deox fmt src examples/hello.dx
+deox fmt --check src
+deox fmt --stdin < examples/hello.dx
+```
+
+`--check` 列出需要修改的文件并返回非零退出码，不会写文件。`--stdin` 只将结果写到标准输出，适合编辑器调用。默认使用四空格缩进、LF 换行，目标行宽为 100 列。格式化器会检查词法和括号配对，完整语法与类型检查请用 `deox check`。
+
 ## 单元测试
 
 在源码文件顶层写 `#[test]`，测试函数可直接调用同文件的私有函数。

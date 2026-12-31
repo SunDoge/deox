@@ -64,9 +64,10 @@ def run():
 
         # Each round starts with a private empty cache. Keep the input data
         # and expected digests unchanged while varying the copy batch size.
-        anchor = "let mut n=64usize-self.used;"
-        if original.count(anchor) != 1:
+        sites = re.findall(r"let\s+mut\s+n\s*=\s*64usize\s*-\s*self\.used;", original)
+        if len(sites) != 1:
             raise RuntimeError("update benchmark edit site no longer matches")
+        anchor = sites[0]
         for i in range(ROUNDS):
             env["XDG_CACHE_HOME"] = str(root / f"cache-{i}")
             source.write_text(original)

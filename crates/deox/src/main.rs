@@ -3,6 +3,7 @@ mod cache;
 mod cli;
 mod cross;
 mod debug;
+mod formatter;
 mod headers;
 mod link;
 mod packages;
@@ -123,6 +124,7 @@ impl Drop for Scratch {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = cli::Cli::parse().command;
     let (src, timings, trace) = match &command {
+        cli::Command::Fmt(f) => return formatter::run(f),
         cli::Command::Test(t) => return runner::run(t),
         cli::Command::Cache(c) => return Ok(cache::manage(c)?),
         cli::Command::Clean(c) => return Ok(cache::clean(c)?),

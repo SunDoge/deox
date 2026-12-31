@@ -1,4 +1,35 @@
-use crate::syntax::*;
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
+)]
+pub struct Span {
+    pub file: u32,
+    pub start: usize,
+    pub end: usize,
+}
+
+impl Span {
+    pub fn after(self) -> Self {
+        Self {
+            start: self.end,
+            ..self
+        }
+    }
+
+    pub fn to(self, last: Self) -> Self {
+        Self {
+            end: last.end,
+            ..self
+        }
+    }
+
+    pub fn error(self, msg: impl Into<String>) -> Error {
+        Error(self, msg.into())
+    }
+}
+
+pub struct Error(pub Span, pub String);
+
+pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Copy)]
 pub struct Token<'a> {
@@ -7,6 +38,15 @@ pub struct Token<'a> {
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
+    scan::<false>(src)
+}
+
+/// Keep comments as individual tokens for source-preserving tools.
+pub fn with_comments(src: &str) -> Result<Vec<Token<'_>>> {
+    scan::<true>(src)
+}
+
+fn scan<const COMMENTS: bool>(src: &str) -> Result<Vec<Token<'_>>> {
     let b = src.as_bytes();
     let mut out = vec![];
     let mut i = 0;
@@ -33,7 +73,9 @@ pub fn lex(src: &str) -> Result<Vec<Token<'_>>> {
                 while i < b.len() && b[i] != b'\n' {
                     i += 1
                 }
-                continue;
+                if !COMMENTS {
+                    continue;
+                }
             }
             Some(b'a'..=b'z' | b'A'..=b'Z' | b'_') if !b[i..].starts_with(b"c\"") => {
                 while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {

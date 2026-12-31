@@ -12,6 +12,7 @@ pub struct Cli {
 #[derive(Subcommands)]
 pub enum Command {
     Build(Build),
+    Fmt(Fmt),
     Check(Check),
     Test(Test),
     Clean(Clean),
@@ -281,4 +282,17 @@ impl Libraries {
             && self.framework.is_empty()
             && self.framework_dir.is_empty()
     }
+}
+
+/// Format Deox source files (defaults to the current directory)
+#[derive(Args)]
+pub struct Fmt {
+    /// List files that would change and exit unsuccessfully
+    #[usage(long)]
+    pub check: bool,
+    /// Read source from stdin and write formatted text to stdout
+    #[usage(long)]
+    pub stdin: bool,
+    /// Files or directories to format
+    pub paths: Vec<PathBuf>,
 }

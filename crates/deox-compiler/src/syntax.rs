@@ -1,35 +1,4 @@
-#[derive(
-    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
-)]
-pub struct Span {
-    pub file: u32,
-    pub start: usize,
-    pub end: usize,
-}
-
-impl Span {
-    pub fn after(self) -> Self {
-        Self {
-            start: self.end,
-            ..self
-        }
-    }
-
-    pub fn to(self, last: Self) -> Self {
-        Self {
-            end: last.end,
-            ..self
-        }
-    }
-
-    pub fn error(self, msg: impl Into<String>) -> Error {
-        Error(self, msg.into())
-    }
-}
-
-pub struct Error(pub Span, pub String);
-
-pub type Result<T> = std::result::Result<T, Error>;
+pub use deox_lexer::{Error, Result, Span};
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Hash, Eq)]
 pub enum Ty {
