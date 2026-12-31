@@ -45,8 +45,11 @@ pub struct SourceOptions<'a> {
     pub testing: bool,
     /// Complete directory of Deox standard modules, with no bundled fallback.
     pub std_dir: Option<&'a Path>,
+    /// Opt in to structured diagnostics during loading and checking.
+    pub diagnostics: Option<crate::diagnostics::Diagnostics>,
 }
 pub struct Sources {
+    pub(crate) diagnostics: Option<crate::diagnostics::Diagnostics>,
     std_dir: Option<PathBuf>,
     testing: bool,
     pub(crate) tests: Vec<crate::TestCase>,
@@ -147,6 +150,7 @@ impl Sources {
             all,
             testing,
             std_dir,
+            diagnostics,
         } = options;
         let std_dir = std_dir
             .map(|dir| {
@@ -161,6 +165,7 @@ impl Sources {
             })
             .transpose()?;
         let mut sources = Self {
+            diagnostics,
             std_dir,
             testing,
             tests: vec![],
@@ -410,8 +415,21 @@ impl Sources {
         }
         let local_tests = self.testing && package == 0;
         let filename = path.display().to_string();
+        let record = |e: &crate::lex::Error| {
+            if let Some(sink) = &self.diagnostics {
+                sink.record(
+                    &path.display().to_string(),
+                    src,
+                    e.0.start,
+                    e.0.end.saturating_sub(e.0.start),
+                    &e.1,
+                    crate::diagnostics::Severity::Error,
+                );
+            }
+        };
         let selected =
             crate::testing::select(src, &filename, self.debug, local_tests, id, &mut self.tests)
+                .inspect_err(record)
                 .map_err(|e| {
                     let line = src[..e.0.start].bytes().filter(|b| *b == b'\n').count() + 1;
                     format!("{}:{line}: {}", path.display(), e.1)
@@ -423,6 +441,7 @@ impl Sources {
             && let Ok(mut tokens) = crate::lex::lex(src)
         {
             crate::config::select(&mut tokens, self.debug, |_| local_tests)
+                .inspect_err(record)
                 .map_err(|e| format!("{}: {}", path.display(), e.1))?;
             derived = crate::persist::expand(
                 src,
@@ -448,6 +467,7 @@ impl Sources {
             && let Ok(mut tokens) = crate::lex::lex(src)
         {
             crate::config::select(&mut tokens, self.debug, |_| local_tests)
+                .inspect_err(record)
                 .map_err(|e| format!("{}: {}", path.display(), e.1))?;
             let prefix = if local_tests {
                 crate::testing::prefix(id)
@@ -459,6 +479,7 @@ impl Sources {
                 format!("dx{id}$")
             };
             let (scope, imports) = crate::imports::scan(&tokens, &mut self.text, start, &prefix)
+                .inspect_err(record)
                 .map_err(|e| crate::diagnostic(&self.files[id].1, src, e.0.start, &e.1))?;
             self.scopes[id] = scope;
             self.scopes[id].testing = local_tests;

@@ -160,6 +160,15 @@ status=0
 test "$status" -eq 42
 ```
 
+## 编辑器诊断
+
+```sh
+deox check src/main.dx --json --borrow
+deox check src/main.dx --json --stdin < unsaved.dx
+```
+
+`--stdin` 只替换本次检查的入口内容，导入仍按入口路径从磁盘加载。使用 `--json` 时 stdout 输出一个包含 `success` 和 `diagnostics` 的 JSON 对象。每条诊断包含 `path`、`range`、`severity`、`code` 和 `message`。范围的 start 和 end 使用从零开始的行号和 UTF-16 列号，结束位置不包含在范围内。无对应源码的错误可能没有位置或错误码，此时相应字段为 null。遇到编译错误仍在首个错误停止。警告可有多条，`--strict` 使警告导致非零退出码，保留 warning 分类。
+
 ## 编译选项
 
 ```sh

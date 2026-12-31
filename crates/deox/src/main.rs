@@ -122,8 +122,10 @@ impl Drop for Scratch {
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let command = cli::Cli::parse().command;
+fn run(
+    command: cli::Command,
+    diagnostics: Option<deox_compiler::diagnostics::Diagnostics>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (src, timings, trace) = match &command {
         cli::Command::Fmt(f) => return formatter::run(f),
         cli::Command::Size(s) => return Ok(size::report(s)?),
@@ -144,7 +146,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         cli::Command::Check(c) => (&c.file, c.timings, c.test_trace),
     };
     let src = src.as_str();
-    let text = read_source(src)?;
+    let text = if matches!(&command, cli::Command::Check(c) if c.stdin) {
+        io::read_to_string(io::stdin().lock())?
+    } else {
+        read_source(src)?
+    };
     let mut timer = Timer::new(timings);
     let (requested, format) = match &command {
         cli::Command::Build(b) => (b.target.as_deref(), b.emit.unwrap_or(Emit::Exe)),
@@ -190,6 +196,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     debug,
                     all,
                     std_dir,
+                    diagnostics: diagnostics.clone(),
                     ..Default::default()
                 },
             )
@@ -208,7 +215,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if c.strict {
                 return Err(warnings.into());
             }
-            eprintln!("{warnings}")
+            if !c.json {
+                eprintln!("{warnings}")
+            }
         }
         return Ok(());
     }
@@ -476,7 +485,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let command = cli::Cli::parse().command;
+    if matches!(&command, cli::Command::Check(c) if c.json) {
+        use deox_compiler::diagnostics::{Diagnostic, Diagnostics};
+        let sink = Diagnostics::default();
+        let result = run(command, Some(sink.clone()));
+        let mut diagnostics = sink.take();
+        if let Err(err) = &result
+            && diagnostics.is_empty()
+        {
+            diagnostics.push(Diagnostic::unlocated(&err.to_string()));
+        }
+        let success = result.is_ok();
+        println!(
+            "{}",
+            serde_json::json!({"success": success, "diagnostics": diagnostics})
+        );
+        return if success {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    match run(command, None) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");

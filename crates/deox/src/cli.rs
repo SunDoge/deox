@@ -108,6 +108,12 @@ pub struct Update {
 /// Check types and report reference warnings
 #[derive(Args)]
 pub struct Check {
+    /// Read the entry buffer from stdin, resolving imports relative to FILE
+    #[usage(long)]
+    pub stdin: bool,
+    /// Write a JSON report with zero-based UTF-16 source ranges to stdout
+    #[usage(long)]
+    pub json: bool,
     #[usage(flatten)]
     pub policy: Policy,
     #[usage(flatten)]

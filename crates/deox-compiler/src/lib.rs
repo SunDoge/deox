@@ -4,6 +4,7 @@ mod comptime;
 mod config;
 mod coroutine;
 mod demand;
+pub mod diagnostics;
 mod ffi;
 mod flow;
 mod format;
@@ -286,10 +287,21 @@ fn compile_module(
         return emit(sources, output, timer, types, module, groups);
     }
     let src = sources.text.as_str();
-    let report = |syntax::Error(span, msg): syntax::Error| {
+    let render = |syntax::Error(span, msg): syntax::Error, severity| {
         let (path, src, offset) = sources.location(span.start);
+        if let Some(sink) = &sources.diagnostics {
+            sink.record(
+                path,
+                src,
+                offset,
+                span.end.saturating_sub(span.start),
+                &msg,
+                severity,
+            );
+        }
         diagnostic(path, src, offset, &msg)
     };
+    let report = |err| render(err, diagnostics::Severity::Error);
     // Lexer offsets are monotone, including the final EOF token.
     let mut file = 0;
     let ast = parse::parse(
@@ -407,7 +419,7 @@ fn compile_module(
             .iter()
             .filter(|m| !types.externals.contains(&m.sig.name))
             .flat_map(|m| check::analyze(m, &types, output == Output::BorrowCheck))
-            .map(report)
+            .map(|err| render(err, diagnostics::Severity::Warning))
             .collect::<Vec<_>>()
             .join("\n");
         timer.mark("reference check");
