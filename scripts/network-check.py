@@ -8,6 +8,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+import async_http_check
+
 sdk = Path("target/net-sdk").resolve()
 exe = sdk / "protocol"
 sp.run([os.getenv("CARGO", "cargo"), "build", "--locked", "--release",
@@ -65,12 +67,14 @@ with tempfile.TemporaryDirectory() as tmp:
         openssl(f"x509 -in {name}.pem -outform DER -out {name}.der")
     openssl("pkcs8 -topk8 -nocrypt -in key.pem -outform DER -out key.der")
     ctx = ssl.create_default_context(cafile=str(d / "ca.pem"))
-    with server(b"\x01" + blob(d / "cert.der") + blob(d / "key.der")) as port:
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as tcp:
-            with ctx.wrap_socket(tcp, server_hostname="localhost") as stream:
-                stream.sendall(b"GET /ok HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                response = stream.makefile("rb").read()
-                assert response.startswith(b"HTTP/1.1 200 ") and response.endswith(b"\r\n\r\n/ok")
+    with (
+        server(b"\x01" + blob(d / "cert.der") + blob(d / "key.der")) as port,
+        socket.create_connection(("127.0.0.1", port), timeout=5) as tcp,
+        ctx.wrap_socket(tcp, server_hostname="localhost") as stream,
+    ):
+        stream.sendall(b"GET /ok HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        response = stream.makefile("rb").read()
+        assert response.startswith(b"HTTP/1.1 200 ") and response.endswith(b"\r\n\r\n/ok")
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(d / "cert.pem", d / "key.pem")
@@ -106,12 +110,15 @@ with tempfile.TemporaryDirectory() as tmp:
                         pass
                     stream.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n/ok")
     print("TLS client/server, hostname and trust rejection passed")
-    with server(bytes([7]) + blob(d / "cert.der") + blob(d / "key.der")) as port:
-        with process(bytes([8]) + number(port) + blob(d / "ca.der")):
-            pass
-    print("WSS private CA and bidirectional messages passed")
-
-with server(b"\x02") as port:
-    with process(b"\x03" + number(port)):
+    with (
+        server(bytes([7]) + blob(d / "cert.der") + blob(d / "key.der")) as port,
+        process(bytes([8]) + number(port) + blob(d / "ca.der")),
+    ):
         pass
+    print("WSS private CA and bidirectional messages passed")
+    for release in (False, True):
+        async_http_check.check(async_http_check.build(sdk, release), ctx, d / "ca.der")
+
+with server(b"\x02") as port, process(b"\x03" + number(port)):
+    pass
 print("WebSocket text, binary and close passed")

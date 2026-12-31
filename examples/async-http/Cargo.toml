@@ -1,0 +1,17 @@
+[package]
+name = "deox-async-http"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "async-http"
+path = "host.rs"
+
+[workspace]
+
+[dependencies]
+deox-async = { path = "../../crates/deox-async" }
+deox-network = { path = "../../packages/network", features = ["async-client"] }
+tokio = { version = "1", features = ["rt", "time", "net"] }

@@ -1,0 +1,106 @@
+// HTTP/1.1 over a pooled Tokio client. Link deox-network with async-client
+// into the same Rust host as deox-async.
+import std::core;
+import std::task;
+import std::time;
+import std::memory as mem;
+import std::http;
+import std::ffi;
+
+pub enum Error { InvalidInput, TimedOut, Connect, Tls, Transport, TooLarge, Allocation }
+impl Copy for Error {}
+
+extern "C" {
+    type Pool;
+    type Slot;
+    fn dx_http_client(root:&[u8])->core::Option<*mut Pool>;
+    fn dx_http_client_drop(pool:*mut Pool);
+    fn dx_http_exchange()->*mut Slot;
+    fn dx_http_exchange_drop(slot:*mut Slot);
+    fn dx_http_send(pool:*mut Pool,slot:*mut Slot,method:&[u8],url:&[u8],headers:&[u8],body:&[u8],limit:usize,nanos:u64)->u64;
+    fn dx_http_next(slot:*mut Slot)->u64;
+    fn dx_http_data(slot:*mut Slot,len:&mut usize)->core::Option<*const u8>;
+}
+
+pub struct Client { pool:*mut Pool }
+impl Drop for Client {
+    fn drop(self) {dx_http_client_drop(self.pool);}
+}
+struct Exchange { slot:*mut Slot }
+impl Drop for Exchange {
+    fn drop(self) {dx_http_exchange_drop(self.slot);}
+}
+
+fn failure(code:i64)->Error {
+    if code == -1 {return Error::InvalidInput();}
+    if code == -2 {return Error::TimedOut();}
+    if code == -3 {return Error::Connect();}
+    if code == -4 {return Error::Tls();}
+    if code == -6 {return Error::TooLarge();}
+    Error::Transport()
+}
+
+fn append(exchange:&Exchange,dst:&mut mem::Vec<u8>)->core::Result<(),Error> {
+    let mut n=0usize;
+    if let core::Option::Some(p)=dx_http_data(exchange.slot,&mut n) {
+        if !dst.try_extend_from_slice(ffi::from_raw_parts(p,n)) {
+            return core::Result::Err(Error::Allocation());
+        }
+    }
+    core::Result::Ok(())
+}
+
+pub struct Response {
+    pub status:u32,
+    pub headers:mem::Vec<u8>,
+    exchange:Exchange,
+}
+impl Response {
+    // Append one chunk to dst. A zero count indicates EOF.
+    pub async fn read_chunk(&mut self,dst:&mut mem::Vec<u8>)->core::Result<usize,Error> {
+        let pending=task::from_host(dx_http_next(self.exchange.slot));
+        let n=task::join(pending).await;
+        if n<0 {return core::Result::Err(failure(n));}
+        if n>0 {append(&self.exchange,dst)?;}
+        core::Result::Ok(usize(n))
+    }
+}
+
+fn open(root:&[u8])->core::Result<Client,Error> {
+    let core::Option::Some(p)=dx_http_client(root) else {return core::Result::Err(Error::Tls());};
+    core::Result::Ok(Client(p))
+}
+impl Client {
+    pub fn new()->core::Result<Client,Error> {open("")}
+    pub fn with_root(root:&[u8])->core::Result<Client,Error> {
+        if root.len()==0 {return core::Result::Err(Error::InvalidInput());}
+        open(root)
+    }
+    pub async fn send(&self,method:&[u8],url:&[u8],headers:&[u8],body:&[u8],limit:usize,timeout:time::Duration)->core::Result<Response,Error> {
+        if timeout.is_zero() {return core::Result::Err(Error::InvalidInput());}
+        let exchange=Exchange(dx_http_exchange());
+        let pending=task::from_host(dx_http_send(self.pool,exchange.slot,method,url,headers,body,limit,timeout.as_nanos()));
+        let status=task::join(pending).await;
+        if status<0 {return core::Result::Err(failure(status));}
+        let mut fields=mem::vec::<u8>();
+        append(&exchange,&mut fields)?;
+        core::Result::Ok(Response(u32(status),fields,exchange))
+    }
+    pub async fn request(&self,method:&[u8],url:&[u8],headers:&[u8],body:&[u8],limit:usize,timeout:time::Duration)->core::Result<http::Response,Error> {
+        let mut response=self.send(method,url,headers,body,limit,timeout).await?;
+        let mut data=mem::vec::<u8>();
+        while true {
+            let n=response.read_chunk(&mut data).await?;
+            if n==0 {break;}
+        }
+        let mut fields=mem::vec::<u8>();
+        if !fields.try_extend_from_slice(response.headers.as_slice()) {return core::Result::Err(Error::Allocation());}
+        core::Result::Ok(http::Response(response.status,fields,data))
+    }
+    pub async fn get(&self,url:&[u8],limit:usize,timeout:time::Duration)->core::Result<http::Response,Error> {
+        self.request("GET",url,"","",limit,timeout).await
+    }
+    pub async fn post(&self,url:&[u8],body:&[u8],limit:usize,timeout:time::Duration)->core::Result<http::Response,Error> {
+        self.request("POST",url,"",body,limit,timeout).await
+    }
+}

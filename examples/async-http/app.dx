@@ -1,0 +1,78 @@
+import std::async_http;
+import std::core;
+import std::fmt;
+import std::time;
+import std::str;
+import std::http;
+import std::memory as mem;
+
+// The test host provides a temporary CA. Real clients normally use new().
+extern "C" fn demo_root(dst:&mut [u8])->usize;
+
+async fn round_trip(client:&async_http::Client,url:&[u8])->core::Result<i64,async_http::Error> {
+    let timeout=time::Duration::from_secs(3);
+    let first=client.get(url,64,timeout).await?;
+    assert(first.status==200 && str::eq(first.body.as_slice(),"ok"));
+    let core::Option::Some(label)=http::header(first.headers.as_slice(),"X-TEST") else {return core::Result::Err(async_http::Error::Transport());};
+    assert(str::eq(label,"one"));
+
+    let second=client.post(url,"a\0b",64,timeout).await?;
+    assert(second.status==201 && str::eq(second.body.as_slice(),"a\0b"));
+
+    // Stream the last response into caller-owned storage.
+    let mut stream=client.send("PATCH",url,"X-Name: deox\r\n","hi",64,timeout).await?;
+    let mut data=mem::vec::<u8>();
+    while true {
+        let n=stream.read_chunk(&mut data).await?;
+        if n==0 {break;}
+    }
+    assert(str::eq(data.as_slice(),"abcdef"));
+    assert(stream.read_chunk(&mut data).await?==0);
+    core::Result::Ok(i64(stream.status))
+}
+
+fn pool(mode:u8)->core::Result<async_http::Client,async_http::Error> {
+    if mode==1 || mode==2 {
+        let mut cert=[0u8;4096];
+        let n=demo_root(&mut cert[0..4096]);
+        return async_http::Client::with_root(&cert[0..n]);
+    }
+    async_http::Client::new()
+}
+
+async fn simple(client:&async_http::Client,url:&[u8],timeout:time::Duration)->core::Result<i64,async_http::Error> {
+    let res=client.get(url,64,timeout).await?;
+    assert(str::eq(res.body.as_slice(),"ok"));
+    core::Result::Ok(i64(res.status))
+}
+
+#[export]
+async fn fetch(port:u16,mode:u8)->i64 {
+    let core::Result::Ok(client)=pool(mode) else {return -10i64;};
+    let scheme=if (mode>=1 && mode<=3) || mode==9 {"https"} else {"http"};
+    let host=if mode==2 {"127.0.0.1"} else {"localhost"};
+    let url=fmt::format("{}://{}:{}/test",scheme,host,port);
+    if mode==0 {
+        let core::Result::Ok(code)=round_trip(&client,url.as_bytes()).await else {return -11i64;};
+        return code;
+    }
+    let timeout=if mode==4 || mode==9 {time::Duration::from_millis(200)} else {time::Duration::from_secs(3)};
+    if mode==7 {
+        let result=client.request("POST",url.as_bytes(),"Content-Length: 1","x",64,timeout).await;
+        assert(result is core::Result::Err(_));
+        let core::Result::Err(e)=result else {return -12i64;};
+        assert(e is async_http::Error::InvalidInput);
+        return 1i64;
+    }
+    let result=simple(&client,url.as_bytes(),timeout).await;
+    if let core::Result::Err(e)=result {
+        if e is async_http::Error::TimedOut {return -2i64;}
+        if e is async_http::Error::Tls {return -4i64;}
+        if e is async_http::Error::TooLarge {return -6i64;}
+        if e is async_http::Error::Transport {return -5i64;}
+        if e is async_http::Error::Connect {return -3i64;}
+        return -1i64;
+    }
+    let core::Result::Ok(res)=result else {return -1i64;};
+    res
+}

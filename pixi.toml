@@ -39,7 +39,7 @@ plico-bridge-check = { cmd = "bash scripts/plico-bridge-check.sh", depends-on = 
 plico-bridge-bench = "cargo build --locked --release -p deox -p deox-bindgen && python -B scripts/plico_bridge_bench.py"
 demand-bench = "cargo build --release && python scripts/demand-bench.py"
 tokio-check = { cmd = "bash scripts/tokio-check.sh", depends-on = ["build"] }
-network-check = { cmd = "python3 scripts/network-check.py", depends-on = ["build"] }
+network-check = { cmd = "python3 -B scripts/network-check.py", depends-on = ["build"] }
 gui-bench = "cargo build --release && python scripts/gui_bench.py --rust"
 native-bench = "cargo build --release --locked --bin deox && python -B scripts/native_bench.py"
 std-check = "bash scripts/std-check.sh"

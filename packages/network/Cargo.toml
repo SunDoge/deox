@@ -14,3 +14,22 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 webpki-roots = "1"
 tungstenite = "0.29"
+bytes = { version = "1", optional = true }
+
+[features]
+async-client = ["dep:bytes", "dep:deox-async", "dep:reqwest", "dep:tokio"]
+
+[dependencies.deox-async]
+path = "../../crates/deox-async"
+optional = true
+
+[dependencies.reqwest]
+version = "0.13"
+default-features = false
+features = ["rustls-no-provider"]
+optional = true
+
+[dependencies.tokio]
+version = "1"
+features = ["time", "net"]
+optional = true

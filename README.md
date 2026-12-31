@@ -228,7 +228,7 @@ fn main() -> i32 {
 
 标准库的 core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
 
-[网络标准库](spec/net.md) 提供 TCP、UDP、IPv4/IPv6、主机名解析与 HTTP/1.1。TLS 和 WebSocket 通过可选的 Rust 库接入。见[回显服务](examples/net.dx)和 [Tokio 读写与取消](examples/tokio/app.dx)。Linux 已运行回环测试，macOS 和 Windows 已通过套接字交叉编译与链接检查。
+[网络标准库](spec/net.md) 提供 TCP、UDP、IPv4/IPv6、主机名解析与 HTTP/1.1。可选的 [std::async_http](lib/async_http.dx) 通过 Tokio 和 AWS-LC 提供异步 HTTP/HTTPS、连接池和流式响应。见[回显服务](examples/net.dx)和 [Tokio 读写与取消](examples/tokio/app.dx)。Linux 已运行回环测试，macOS 和 Windows 已通过套接字交叉编译与链接检查。
 
 只判断变体时，用 `value is core::Option::Some(_)` 或 `event is (Event::Idle | Event::Redraw)`。左侧只求值一次，默认借用，后续仍可用 `if let` 或 `match` 提取载荷。见[模式与循环](spec/syntax.md#模式与循环)。
 

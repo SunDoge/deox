@@ -103,4 +103,33 @@ pixi run target/debug/deox build tests/network.dx \
 
 [Deox 端](../lib/async_net.dx) 和 [Rust 宿主](../examples/tokio/network.rs) 复用 `std::task` 注册机制。将 TCP 流设为非阻塞，在 WouldBlock 时调用 `async_net::readable(&stream)` 或 `writable`，再用 `task::join(request).await` 等待。返回 0 后重试 I/O，仍需处理再次 WouldBlock。宿主复制句柄并在任务完成或取消时释放。每次等待会产生一次复制和注册。
 
-运行 `pixi run tokio-check` 验证 Debug 和 Release 下的读写唤醒及取消。示例只在本机同步建立连接。解析、连接、TLS、HTTP 和 WebSocket 仍是阻塞 API，GUI 主线程和异步执行器应把这些操作放到工作线程。
+运行 `pixi run tokio-check` 验证 Debug 和 Release 下的读写唤醒及取消。示例只在本机同步建立连接。直接调用 `std::net` 的主机名解析、连接和 `std::tls`、`std::http`、`std::websocket` 的同步接口仍会阻塞。GUI 访问 HTTP 或 HTTPS 时可用下方的异步客户端。
+
+## 异步 HTTP 和 HTTPS 客户端
+
+[`std::async_http`](../lib/async_http.dx) 通过 [Tokio 宿主适配器](../packages/network/src/async_client.rs) 驱动 HTTP/1.1。创建一个 `Client` 并在多次请求之间复用，让连接池和 TLS 配置保持有效。每个目标最多保留 8 条空闲连接，空闲超时 60 秒。
+
+```deox
+import std::async_http;
+import std::core;
+import std::http;
+import std::time;
+
+async fn download(client:&async_http::Client,url:&[u8])->core::Result<http::Response,async_http::Error> {
+    let timeout=time::Duration::from_secs(5);
+    client.get(url,1048576,timeout).await
+}
+```
+
+- `Client::new()` 使用 webpki-roots。`Client::with_root(der)` 只信任指定的 DER 根证书。两种模式都校验服务端名称。同步和异步 TLS 共享显式指定的 rustls AWS-LC 配置。
+- `get(url,limit,timeout)`、`post(url,body,limit,timeout)` 和 `request(method,url,headers,body,limit,timeout)` 等待完整响应。非 2xx 状态仍返回 `http::Response`，可用 `http::header(res.headers.as_slice(),"Content-Type")` 查字段。请求体在提交时复制到宿主，支持二进制。当前不提供流式上传。
+- `send(method,url,headers,body,limit,timeout)` 收到响应头后返回。对可变响应调用 `response.read_chunk(&mut dst).await?`，把一个数据块追加到调用方的 `Vec<u8>`，返回追加字节数。零表示结束。每次处理完可用 `dst.clear()` 复用容量。数据块与 HTTP 分块边界没有一一对应关系。读取失败或取消后应丢弃响应。
+- URL 使用完整的 http 或 https 地址，禁止携带账号、密码或片段。自定义头按 CRLF 分隔，例如 `"Content-Type: application/json\r\nX-Mode: preview"`。传空串可省略。连接、Host、正文长度和传输编码等字段由宿主管理。不自动跟随重定向，不读取系统代理，不自动解压。
+- 请求头输入和整理后的响应头各限 16 KiB。正文限制按字节累计，适用于固定长度和流式读取。超限返回 `TooLarge`。超时必须大于零，覆盖 DNS、TCP、TLS、发送、等待响应及后续读正文的总时间。流式消费中自行暂停的时间也计入预算。
+- 取消根任务会释放 `std::task` 注册和未完成的响应。已提交的请求可能已在服务端执行，底层系统解析调用也可能稍后才结束。Rust Future 不持有指向 Deox 帧的借用。
+
+### 宿主集成
+
+参考 [Cargo 配置](../examples/async-http/Cargo.toml)、[构建脚本](../examples/async-http/build.rs) 和 [Rust 入口](../examples/async-http/host.rs)。在同一个 Rust 可执行文件中依赖 `deox-async` 和启用 `async-client` 的 `deox-network`，写 `use deox_network as _;` 保留适配器。Tokio 运行时启用 I/O 与时间驱动，在同一线程上轮询和销毁 Deox 任务。两个库需要共享同一份 `deox-async` 任务注册表。同步网络库默认不启用此特性。
+
+运行 `pixi run network-check`，用本机 Python 服务端验证 [Deox 示例](../examples/async-http/app.dx) 的 Debug 和 Release 构建，包括连接复用、并发、证书校验、握手超时、响应截断、大小限制及中途取消。当前仅在 Linux x86_64 验证了异步客户端。

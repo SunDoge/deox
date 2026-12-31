@@ -1,5 +1,8 @@
-//! Blocking protocol adapters for Deox. The caller owns the socket during
+//! Protocol adapters for Deox. The caller owns the socket during
 //! construction. Handles are uniquely owned and buffers are borrowed for one call.
+#[cfg(feature = "async-client")]
+mod async_client;
+
 use rustls::{
     ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
     pki_types::{CertificateDer, PrivatePkcs8KeyDer, ServerName},
@@ -68,7 +71,7 @@ impl Drop for Wire {
     }
 }
 
-fn client(mut tcp: TcpStream, host: &str, root: &[u8]) -> Option<Wire> {
+fn tls_config(root: &[u8]) -> Option<ClientConfig> {
     let mut roots = RootCertStore::empty();
     if root.is_empty() {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -81,6 +84,11 @@ fn client(mut tcp: TcpStream, host: &str, root: &[u8]) -> Option<Wire> {
             .ok()?
             .with_root_certificates(roots)
             .with_no_client_auth();
+    Some(cfg)
+}
+
+fn client(mut tcp: TcpStream, host: &str, root: &[u8]) -> Option<Wire> {
+    let cfg = tls_config(root)?;
     let mut conn =
         ClientConnection::new(cfg.into(), ServerName::try_from(host.to_owned()).ok()?).ok()?;
     conn.complete_io(&mut tcp).ok()?;
