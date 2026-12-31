@@ -1,0 +1,221 @@
+{
+  "cpus": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "platform": "Linux-6.12.116+deb13-amd64-x86_64-with-glibc2.41",
+  "all": {
+    "before": [
+      {
+        "cold_ms": 1478.91,
+        "unchanged_ms": 93.52,
+        "link_hits": 0,
+        "edit_ms": 437.89,
+        "IR_bytes": 32323061,
+        "IR_groups_skipped": 0,
+        "revert_ms": 358.18,
+        "cache_bytes": 29328907
+      },
+      {
+        "cold_ms": 1459.78,
+        "unchanged_ms": 91.43,
+        "link_hits": 0,
+        "edit_ms": 410.61,
+        "IR_bytes": 32323061,
+        "IR_groups_skipped": 0,
+        "revert_ms": 352.23,
+        "cache_bytes": 29328907
+      },
+      {
+        "cold_ms": 1488.86,
+        "unchanged_ms": 87.27,
+        "link_hits": 0,
+        "edit_ms": 412.02,
+        "IR_bytes": 32323061,
+        "IR_groups_skipped": 0,
+        "revert_ms": 372.12,
+        "cache_bytes": 29328907
+      },
+      {
+        "cold_ms": 1880.78,
+        "unchanged_ms": 86.1,
+        "link_hits": 0,
+        "edit_ms": 414.41,
+        "IR_bytes": 32323061,
+        "IR_groups_skipped": 0,
+        "revert_ms": 360.5,
+        "cache_bytes": 29328907
+      },
+      {
+        "cold_ms": 1455.37,
+        "unchanged_ms": 84.59,
+        "link_hits": 0,
+        "edit_ms": 388.79,
+        "IR_bytes": 32323061,
+        "IR_groups_skipped": 0,
+        "revert_ms": 345.87,
+        "cache_bytes": 29328907
+      }
+    ],
+    "after": [
+      {
+        "cold_ms": 1515.29,
+        "unchanged_ms": 50.69,
+        "link_hits": 1,
+        "edit_ms": 288.77,
+        "IR_bytes": 1573778,
+        "IR_groups_skipped": 48,
+        "revert_ms": 223.51,
+        "cache_bytes": 29339048
+      },
+      {
+        "cold_ms": 1510.35,
+        "unchanged_ms": 49.9,
+        "link_hits": 1,
+        "edit_ms": 263.01,
+        "IR_bytes": 1573778,
+        "IR_groups_skipped": 48,
+        "revert_ms": 216.86,
+        "cache_bytes": 29339048
+      },
+      {
+        "cold_ms": 1531.72,
+        "unchanged_ms": 50.47,
+        "link_hits": 1,
+        "edit_ms": 278.3,
+        "IR_bytes": 1573778,
+        "IR_groups_skipped": 48,
+        "revert_ms": 225.26,
+        "cache_bytes": 29339048
+      },
+      {
+        "cold_ms": 1501.52,
+        "unchanged_ms": 52.15,
+        "link_hits": 1,
+        "edit_ms": 273.63,
+        "IR_bytes": 1573778,
+        "IR_groups_skipped": 48,
+        "revert_ms": 217.21,
+        "cache_bytes": 29339048
+      },
+      {
+        "cold_ms": 1484.76,
+        "unchanged_ms": 51.41,
+        "link_hits": 1,
+        "edit_ms": 277.28,
+        "IR_bytes": 1573778,
+        "IR_groups_skipped": 48,
+        "revert_ms": 223.35,
+        "cache_bytes": 29339048
+      }
+    ]
+  },
+  "stream": {
+    "before": [
+      {
+        "cold_ms": 87.4,
+        "unchanged_ms": 34.3,
+        "link_hits": 0,
+        "edit_ms": 58.66,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 42.98,
+        "cache_bytes": 816412
+      },
+      {
+        "cold_ms": 87.13,
+        "unchanged_ms": 33.02,
+        "link_hits": 0,
+        "edit_ms": 57.68,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 42.59,
+        "cache_bytes": 816412
+      },
+      {
+        "cold_ms": 85.66,
+        "unchanged_ms": 32.14,
+        "link_hits": 0,
+        "edit_ms": 57.14,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 41.9,
+        "cache_bytes": 816412
+      },
+      {
+        "cold_ms": 91.42,
+        "unchanged_ms": 32.84,
+        "link_hits": 0,
+        "edit_ms": 56.82,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 43.26,
+        "cache_bytes": 816412
+      },
+      {
+        "cold_ms": 90.42,
+        "unchanged_ms": 31.89,
+        "link_hits": 0,
+        "edit_ms": 58.83,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 41.83,
+        "cache_bytes": 816412
+      }
+    ],
+    "after": [
+      {
+        "cold_ms": 77.26,
+        "unchanged_ms": 18.29,
+        "link_hits": 1,
+        "edit_ms": 44.11,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 34.2,
+        "cache_bytes": 817070
+      },
+      {
+        "cold_ms": 76.31,
+        "unchanged_ms": 18.8,
+        "link_hits": 1,
+        "edit_ms": 43.65,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 33.07,
+        "cache_bytes": 817070
+      },
+      {
+        "cold_ms": 73.88,
+        "unchanged_ms": 18.27,
+        "link_hits": 1,
+        "edit_ms": 43.13,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 33.15,
+        "cache_bytes": 817070
+      },
+      {
+        "cold_ms": 79.02,
+        "unchanged_ms": 19.19,
+        "link_hits": 1,
+        "edit_ms": 44.61,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 34.38,
+        "cache_bytes": 817070
+      },
+      {
+        "cold_ms": 81.89,
+        "unchanged_ms": 18.43,
+        "link_hits": 1,
+        "edit_ms": 43.3,
+        "IR_bytes": 291549,
+        "IR_groups_skipped": 0,
+        "revert_ms": 33.07,
+        "cache_bytes": 817070
+      }
+    ]
+  }
+}
