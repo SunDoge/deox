@@ -129,7 +129,7 @@ fn run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (src, timings, trace) = match &command {
         cli::Command::Query(q) => return navigation::query(q),
-        cli::Command::Lsp => return Ok(navigation::lsp::run()?),
+        cli::Command::Lsp => return navigation::lsp::run(),
         cli::Command::Fmt(f) => return formatter::run(f),
         cli::Command::Size(s) => return Ok(size::report(s)?),
         cli::Command::Test(t) => return runner::run(t),

@@ -105,10 +105,15 @@ fn editor_and_cli_share_navigation_and_full_buffer_updates() {
         serde_json::from_slice::<Value>(&data).unwrap()
     };
     send(json!({"id":0,"method":"initialize","params":{}}));
-    assert_eq!(read()["result"]["capabilities"]["hoverProvider"], true);
+    let init = read();
+    let caps = &init["result"]["capabilities"];
+    assert_eq!(caps["hoverProvider"], true);
+    assert_eq!(caps["documentFormattingProvider"], true);
+    assert_eq!(caps["positionEncoding"], "utf-16");
+    assert_eq!(caps["textDocumentSync"], 1);
     send(json!({"method":"initialized","params":{}}));
     send(
-        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":src,"version":1}}}),
+        json!({"method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"deox","text":src,"version":1}}}),
     );
     assert_eq!(read()["params"]["diagnostics"], json!([]));
     let pos = json!({"textDocument":{"uri":uri},"position":{"line":1,"character":35}});
@@ -121,6 +126,27 @@ fn editor_and_cli_share_navigation_and_full_buffer_updates() {
     assert_eq!(read()["result"]["contents"]["value"], symbols[0]["detail"]);
     send(json!({"id":3,"method":"textDocument/documentSymbol","params":pos}));
     assert_eq!(read()["result"][0]["name"], "main");
+    send(json!({"id":6,"method":"textDocument/hover","params":{}}));
+    assert_eq!(read()["error"]["code"], -32602);
+    send(json!({"id":7,"method":"textDocument/doesNotExist","params":{}}));
+    assert_eq!(read()["error"]["code"], -32601);
+    // An out-of-order update must not replace the current buffer or issue diagnostics.
+    send(
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":0},"contentChanges":[{"text":"bad"}]}}),
+    );
+    send(
+        json!({"id":8,"method":"textDocument/formatting","params":{"textDocument":{"uri":uri},"options":{"tabSize":4,"insertSpaces":true}}}),
+    );
+    let edits = read();
+    assert_eq!(edits["id"], 8, "{edits}");
+    assert_eq!(
+        edits["result"][0]["newText"],
+        deox_fmt::format(src).unwrap()
+    );
+    assert_eq!(
+        edits["result"][0]["range"]["end"],
+        json!({"line":1,"character":src.lines().last().unwrap().encode_utf16().count()})
+    );
     let partial = "import app::math;\nfn main()->i32{math::";
     send(
         json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":partial}]}}),

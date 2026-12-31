@@ -1,0 +1,19 @@
+id = "deox"
+name = "Deox"
+version = "0.1.0"
+schema_version = 1
+authors = ["Deox contributors"]
+description = "Code navigation and diagnostics for Deox"
+repository = "https://github.com/SunDoge/deox"
+languages = ["languages/deox"]
+
+[language_servers.deox]
+name = "Deox"
+languages = ["Deox"]
+
+[language_servers.deox.language_ids]
+Deox = "deox"
+
+[lib]
+kind = "Rust"
+version = "0.7.0"

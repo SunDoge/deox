@@ -1,243 +1,326 @@
-use super::{Analysis, analyze, offset};
-use serde_json::{Value as V, json};
+//! Synchronous stdio adapter. The CLI and editor share all semantic queries.
+use super::{analyze, offset};
+use deox_compiler::{
+    diagnostics as dx,
+    inspect::{Document, Symbol},
+};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
+use lsp_types::{
+    self as lsp,
+    notification::{self as note, Notification as _},
+    request::{self as req, Request as _},
+};
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::{
-    io::{self, BufRead, Write},
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
-fn path(uri: &str) -> Option<PathBuf> {
-    let raw = uri.strip_prefix("file://")?;
-    let raw = raw
-        .strip_prefix("localhost/")
-        .or_else(|| raw.strip_prefix('/'))?;
-    let mut bytes = Vec::new();
-    if !cfg!(windows) {
-        bytes.push(b'/')
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn path(uri: &lsp::Uri) -> Option<PathBuf> {
+    let raw = uri.as_str().strip_prefix("file://")?;
+    let raw = raw.strip_prefix("localhost").unwrap_or(raw);
+    if !raw.starts_with('/') {
+        return None;
     }
-    let mut it = raw.bytes();
-    while let Some(c) = it.next() {
-        bytes.push(if c == b'%' {
-            let mut digit = || (it.next()? as char).to_digit(16).map(|v| v as u8);
-            digit()? * 16 + digit()?
-        } else {
-            c
-        });
-    }
-    Some(String::from_utf8(bytes).ok()?.into())
+    let raw = if cfg!(windows) { &raw[1..] } else { raw };
+    Some(PathBuf::from(
+        percent_decode_str(raw).decode_utf8().ok()?.as_ref(),
+    ))
 }
 
-fn uri(file: &Path) -> Option<String> {
+fn uri(file: &Path) -> Option<lsp::Uri> {
     if !file.is_absolute() {
         return None;
     }
-    let mut result = String::from("file://");
+    let mut path = file.to_str()?.to_owned();
     if cfg!(windows) {
-        result.push('/')
+        path = format!("/{}", path.replace('\\', "/"));
     }
-    for b in file.to_str()?.bytes() {
-        if b.is_ascii_alphanumeric() || b"/-._~:".contains(&b) {
-            result.push(b as char)
-        } else if cfg!(windows) && b == b'\\' {
-            result.push('/')
-        } else {
-            result.push_str(&format!("%{b:02X}"))
-        }
-    }
-    Some(result)
+    const ESCAPE: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'/')
+        .remove(b':')
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    format!("file://{}", utf8_percent_encode(&path, ESCAPE))
+        .parse()
+        .ok()
 }
 
-fn send(out: &mut impl Write, body: V) -> io::Result<()> {
-    let data = body.to_string();
-    write!(out, "Content-Length: {}\r\n\r\n{data}", data.len())?;
-    out.flush()
+fn range(r: &dx::Range) -> lsp::Range {
+    let pos = |p: &dx::Position| lsp::Position::new(p.line as u32, p.character as u32);
+    lsp::Range::new(pos(&r.start), pos(&r.end))
 }
 
-fn read(input: &mut impl BufRead) -> io::Result<Option<V>> {
-    let mut len = None;
-    loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
-            return Ok(None);
-        }
-        if line.trim().is_empty() {
-            break;
-        }
-        if let Some((name, n)) = line.split_once(':')
-            && name.eq_ignore_ascii_case("content-length")
-        {
-            len = n.trim().parse::<usize>().ok();
-        }
+fn diagnostic(file: &Path, d: dx::Diagnostic) -> lsp::Diagnostic {
+    let here = d.path.as_deref().is_none_or(|s| Path::new(s) == file);
+    let message = if here {
+        d.message
+    } else {
+        format!("{}: {}", d.path.unwrap(), d.message)
+    };
+    lsp::Diagnostic {
+        range: d
+            .range
+            .filter(|_| here)
+            .as_ref()
+            .map(range)
+            .unwrap_or_default(),
+        severity: Some(match d.severity {
+            dx::Severity::Error => lsp::DiagnosticSeverity::ERROR,
+            dx::Severity::Warning => lsp::DiagnosticSeverity::WARNING,
+        }),
+        code: d.code.map(lsp::NumberOrString::String),
+        source: Some("deox".into()),
+        message,
+        ..Default::default()
     }
-    let mut data = vec![
-        0;
-        len.filter(|n| *n <= 32 * 1024 * 1024)
-            .ok_or(io::ErrorKind::InvalidData)?
-    ];
-    input.read_exact(&mut data)?;
-    Ok(Some(serde_json::from_slice(&data)?))
+}
+
+fn symbol(s: &Symbol) -> lsp::DocumentSymbol {
+    let kind = match s.kind {
+        "function" => lsp::SymbolKind::FUNCTION,
+        "method" => lsp::SymbolKind::METHOD,
+        "enum" => lsp::SymbolKind::ENUM,
+        "struct" => lsp::SymbolKind::STRUCT,
+        "trait" => lsp::SymbolKind::INTERFACE,
+        _ => lsp::SymbolKind::TYPE_PARAMETER,
+    };
+    #[allow(deprecated)]
+    lsp::DocumentSymbol {
+        name: s.name.clone(),
+        detail: Some(s.detail.clone()),
+        kind,
+        range: range(&s.range),
+        selection_range: range(&s.range),
+        tags: None,
+        deprecated: None,
+        children: None,
+    }
 }
 
 struct Buffer {
     text: String,
-    analysis: Analysis,
+    doc: Document,
+    version: i32,
 }
 
-fn kind(name: &str) -> u8 {
-    match name {
-        "function" => 12,
-        "method" => 6,
-        "enum" => 10,
-        "struct" => 23,
-        "trait" => 11,
-        _ => 13,
+#[derive(Default)]
+struct Server {
+    docs: HashMap<lsp::Uri, Buffer>,
+    std_dir: Option<PathBuf>,
+}
+
+impl Server {
+    fn update(
+        &mut self,
+        uri: lsp::Uri,
+        version: i32,
+        text: String,
+    ) -> Option<lsp::PublishDiagnosticsParams> {
+        let file = path(&uri)?;
+        let analysis = analyze(&file.to_string_lossy(), &text, self.std_dir.as_deref());
+        let diagnostics = analysis
+            .diagnostics
+            .into_iter()
+            .map(|d| diagnostic(&file, d))
+            .collect();
+        self.docs.insert(
+            uri.clone(),
+            Buffer {
+                text,
+                doc: analysis.doc,
+                version,
+            },
+        );
+        Some(lsp::PublishDiagnosticsParams::new(
+            uri,
+            diagnostics,
+            Some(version),
+        ))
     }
-}
 
-impl Buffer {
-    fn request(&self, method: &str, p: &V) -> Option<V> {
-        let doc = &self.analysis.doc;
-        if method == "textDocument/documentSymbol" {
-            return Some(V::Array(
-                doc.outline()
-                    .iter()
-                    .map(|s| {
-                        json!({
-                            "name":s.name, "kind":kind(s.kind), "detail":s.detail,
-                            "range":s.range, "selectionRange":s.range
-                        })
-                    })
-                    .collect(),
-            ));
-        }
-        let pos = &p["position"];
-        let at = offset(
-            &self.text,
-            pos["line"].as_u64()? as usize,
-            pos["character"].as_u64()? as usize,
-            true,
-        )?;
-        if method == "textDocument/completion" {
-            return Some(V::Array(
-                doc.complete(&self.text, at)
-                    .iter()
-                    .map(|s| json!({"label":s.name,"detail":s.detail}))
-                    .collect(),
-            ));
-        }
-        let s = doc.at(at)?;
-        match method {
-            "textDocument/hover" => Some(json!({"contents":{"kind":"plaintext","value":s.detail}})),
-            "textDocument/definition" => {
-                Some(json!({"uri":uri(Path::new(&s.path))?,"range":s.range}))
+    fn notify(&mut self, n: Notification) -> Option<lsp::PublishDiagnosticsParams> {
+        match n.method.as_str() {
+            note::DidOpenTextDocument::METHOD => {
+                let p: lsp::DidOpenTextDocumentParams = serde_json::from_value(n.params).ok()?;
+                let doc = p.text_document;
+                self.update(doc.uri, doc.version, doc.text)
+            }
+            note::DidChangeTextDocument::METHOD => {
+                let p: lsp::DidChangeTextDocumentParams = serde_json::from_value(n.params).ok()?;
+                let doc = p.text_document;
+                if self.docs.get(&doc.uri)?.version >= doc.version {
+                    return None;
+                }
+                // FULL sync only. Never replace the buffer with a range fragment.
+                let change = p.content_changes.into_iter().last()?;
+                if change.range.is_some() {
+                    return None;
+                }
+                self.update(doc.uri, doc.version, change.text)
+            }
+            note::DidCloseTextDocument::METHOD => {
+                let p: lsp::DidCloseTextDocumentParams = serde_json::from_value(n.params).ok()?;
+                let uri = p.text_document.uri;
+                self.docs.remove(&uri);
+                Some(lsp::PublishDiagnosticsParams::new(uri, vec![], None))
             }
             _ => None,
         }
     }
-}
 
-fn serve(mut input: impl BufRead, mut out: impl Write) -> io::Result<()> {
-    let mut docs = std::collections::HashMap::<String, Buffer>::new();
-    let mut shutdown = false;
-    let mut std_dir = None;
-    while let Some(msg) = read(&mut input)? {
-        let Some(method) = msg["method"].as_str() else {
-            continue;
-        };
-        let p = &msg["params"];
-        let key = p["textDocument"]["uri"].as_str().unwrap_or("");
-        let id = msg.get("id");
-        let result = match method {
-            "exit" => break,
-            "initialize" => {
-                std_dir = p["initializationOptions"]["stdDir"]
-                    .as_str()
-                    .map(PathBuf::from);
-                json!({"capabilities":{"textDocumentSync":1,"hoverProvider":true,"definitionProvider":true,"documentSymbolProvider":true,"completionProvider":{"triggerCharacters":[":"]}}})
-            }
-            "shutdown" => {
-                shutdown = true;
-                V::Null
-            }
-            "textDocument/didClose" => {
-                docs.remove(key);
-                send(
-                    &mut out,
-                    json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":key,"diagnostics":[]}}),
-                )?;
-                continue;
-            }
-            "textDocument/didOpen" | "textDocument/didChange" if !shutdown => {
-                let Some(file) = path(key) else { continue };
-                let Some(text) = p["textDocument"]["text"]
-                    .as_str()
-                    .or_else(|| p["contentChanges"].as_array()?.last()?["text"].as_str())
-                else {
-                    continue;
-                };
-                let analysis = analyze(&file.to_string_lossy(), text, std_dir.as_deref());
-                let mut messages = vec![];
-                for d in &analysis.diagnostics {
-                    let here = d.path.as_deref().is_none_or(|s| Path::new(s) == file);
-                    let range = if here { d.range.as_ref() } else { None };
-                    let message = if here {
-                        d.message.clone()
-                    } else {
-                        format!("{}: {}", d.path.as_deref().unwrap(), d.message)
-                    };
-                    let severity = match d.severity {
-                        deox_compiler::diagnostics::Severity::Error => 1,
-                        deox_compiler::diagnostics::Severity::Warning => 2,
-                    };
-                    let range = range.map_or_else(
-                        || json!({"start":{"line":0,"character":0},"end":{"line":0,"character":0}}),
-                        |r| json!(r),
-                    );
-                    let mut diagnostic = json!({"message":message,"source":"deox","severity":severity,"range":range});
-                    if let Some(code) = &d.code {
-                        diagnostic["code"] = json!(code);
+    fn cursor(&self, p: lsp::TextDocumentPositionParams) -> Option<(&Buffer, usize)> {
+        let b = self.docs.get(&p.text_document.uri)?;
+        let pos = p.position;
+        Some((
+            b,
+            offset(&b.text, pos.line as usize, pos.character as usize, true)?,
+        ))
+    }
+
+    fn request(&self, r: Request) -> Response {
+        // Each arm decodes the parameter type specified by lsp-types.
+        macro_rules! params {
+            ($method:ty) => {
+                match serde_json::from_value::<<$method as lsp::request::Request>::Params>(r.params)
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        return Response::new_err(
+                            r.id,
+                            ErrorCode::InvalidParams as i32,
+                            e.to_string(),
+                        )
                     }
-                    messages.push(diagnostic);
                 }
-                docs.insert(
-                    key.into(),
-                    Buffer {
-                        text: text.into(),
-                        analysis,
-                    },
-                );
-                send(
-                    &mut out,
-                    json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":key,"version":p["textDocument"]["version"],"diagnostics":messages}}),
-                )?;
-                continue;
+            };
+        }
+        match r.method.as_str() {
+            req::DocumentSymbolRequest::METHOD => {
+                let p = params!(req::DocumentSymbolRequest);
+                let result = self.docs.get(&p.text_document.uri).map(|b| {
+                    lsp::DocumentSymbolResponse::Nested(
+                        b.doc.outline().into_iter().map(symbol).collect(),
+                    )
+                });
+                Response::new_ok(r.id, result)
             }
-            "textDocument/hover"
-            | "textDocument/definition"
-            | "textDocument/completion"
-            | "textDocument/documentSymbol"
-                if !shutdown =>
-            {
-                docs.get(key)
-                    .and_then(|d| d.request(method, p))
-                    .unwrap_or(V::Null)
+            req::Completion::METHOD => {
+                let p = params!(req::Completion);
+                let result = self.cursor(p.text_document_position).map(|(b, at)| {
+                    lsp::CompletionResponse::Array(
+                        b.doc
+                            .complete(&b.text, at)
+                            .into_iter()
+                            .map(|s| lsp::CompletionItem {
+                                label: s.name.clone(),
+                                detail: Some(s.detail.clone()),
+                                ..Default::default()
+                            })
+                            .collect(),
+                    )
+                });
+                Response::new_ok(r.id, result)
             }
-            _ => {
-                if let Some(id) = id {
-                    send(
-                        &mut out,
-                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
-                    )?;
+            req::HoverRequest::METHOD => {
+                let p = params!(req::HoverRequest);
+                let result = self
+                    .cursor(p.text_document_position_params)
+                    .and_then(|(b, at)| b.doc.at(at))
+                    .map(|s| lsp::Hover {
+                        contents: lsp::HoverContents::Markup(lsp::MarkupContent {
+                            kind: lsp::MarkupKind::PlainText,
+                            value: s.detail.clone(),
+                        }),
+                        range: None,
+                    });
+                Response::new_ok(r.id, result)
+            }
+            req::GotoDefinition::METHOD => {
+                let p = params!(req::GotoDefinition);
+                let result = self
+                    .cursor(p.text_document_position_params)
+                    .and_then(|(b, at)| b.doc.at(at))
+                    .and_then(|s| {
+                        Some(lsp::Location::new(
+                            uri(Path::new(&s.path))?,
+                            range(&s.range),
+                        ))
+                    });
+                Response::new_ok(r.id, result)
+            }
+            req::Formatting::METHOD => {
+                let p = params!(req::Formatting);
+                let Some(b) = self.docs.get(&p.text_document.uri) else {
+                    return Response::new_ok(r.id, ());
+                };
+                let formatted = match deox_fmt::format(&b.text) {
+                    Ok(text) => text,
+                    Err(e) => return Response::new_err(r.id, ErrorCode::RequestFailed as i32, e),
+                };
+                let mut edits = vec![];
+                if formatted != b.text {
+                    let end = lsp::Position::new(
+                        b.text.matches('\n').count() as u32,
+                        b.text.rsplit('\n').next().unwrap().encode_utf16().count() as u32,
+                    );
+                    edits.push(lsp::TextEdit::new(
+                        lsp::Range::new(Default::default(), end),
+                        formatted,
+                    ));
                 }
-                continue;
+                Response::new_ok(r.id, edits)
             }
-        };
-        if let Some(id) = id {
-            send(&mut out, json!({"jsonrpc":"2.0","id":id,"result":result}))?
+            _ => Response::new_err(r.id, ErrorCode::MethodNotFound as i32, r.method),
         }
     }
-    Ok(())
 }
 
-pub fn run() -> io::Result<()> {
-    serve(io::stdin().lock(), io::stdout().lock())
+pub fn run() -> Result<()> {
+    let (connection, threads) = Connection::stdio();
+    let capabilities = lsp::ServerCapabilities {
+        position_encoding: Some(lsp::PositionEncodingKind::UTF16),
+        text_document_sync: Some(lsp::TextDocumentSyncKind::FULL.into()),
+        hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
+        definition_provider: Some(lsp::OneOf::Left(true)),
+        document_symbol_provider: Some(lsp::OneOf::Left(true)),
+        document_formatting_provider: Some(lsp::OneOf::Left(true)),
+        completion_provider: Some(lsp::CompletionOptions {
+            trigger_characters: Some(vec![":".into()]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let init = connection.initialize(serde_json::to_value(capabilities)?)?;
+    let mut server = Server {
+        std_dir: init["initializationOptions"]["stdDir"]
+            .as_str()
+            .map(PathBuf::from),
+        ..Default::default()
+    };
+    for msg in &connection.receiver {
+        match msg {
+            Message::Request(r) => {
+                if connection.handle_shutdown(&r)? {
+                    break;
+                }
+                connection.sender.send(server.request(r).into())?;
+            }
+            Message::Notification(n) => {
+                if let Some(params) = server.notify(n) {
+                    connection.sender.send(
+                        Notification::new(note::PublishDiagnostics::METHOD.into(), params).into(),
+                    )?;
+                }
+            }
+            Message::Response(_) => {}
+        }
+    }
+    drop(connection);
+    threads.join()?;
+    Ok(())
 }
