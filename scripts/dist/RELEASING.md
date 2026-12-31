@@ -2,9 +2,13 @@
 
 工作区的版本来自根目录 [Cargo.toml](../../Cargo.toml) 的 `workspace.package.version`。[release-plz.toml](../../release-plz.toml) 启用 [Git 标签模式](https://release-plz.dev/docs/config#the-git_only-field)，以 `v<版本>` 为基准。只有 `deox` 负责打标签、维护[更新日志](../../CHANGELOG.md)和创建 GitHub Release 草稿。所有 crate 保持私有，无需 crates.io 凭据。
 
+## 自动规划版本
+
+每次推送到 `main` 都会运行 [release-plz release-pr](https://release-plz.dev/docs/usage/release-pr)，由它根据 Git 标签、现有版本和 Conventional Commits 判断是否需要创建或更新发布 PR。工作流使用仓库的 `GITHUB_TOKEN`，请先在 Settings → Actions → General → Workflow permissions 中[允许 GitHub Actions 创建 PR](https://release-plz.dev/docs/github/quickstart)。
+
 ## 首发 0.1.0
 
-1. 将已审核的发布提交合入 `main`。首次发布已经有版本号和中文更新日志，可以跳过升版 PR。
+1. 将已审核的发布提交合入 `main`。仓库已包含首发版本号和中文更新日志。如果 release-plz 没有生成差异，可以直接准备首发草稿。
 2. 在 GitHub Actions 里选择 [release-plz](../../.github/workflows/release-plz.yml)，手动运行工作流，分支选 `main`，版本填 `0.1.0`。这一步会在远端创建可见的 Git 标签，GitHub Release 保持草稿状态。
 3. 核对草稿中的版本说明、源码包、Linux x86-64 安装包、对应的 SHA-256 文件、`release.json` 和 `SHA256SUMS`。把附件下载到同一目录，运行 `sha256sum -c SHA256SUMS`，确认清单中的 `revision` 对应标签指向的提交。审核通过后再手动发布草稿。
 
@@ -12,9 +16,7 @@
 
 ## 后续升版
 
-仓库需要在 Settings → Actions → General → Workflow permissions 中[允许 GitHub Actions 创建 PR](https://release-plz.dev/docs/github/quickstart)。工作流使用仓库的 `GITHUB_TOKEN`。当前版本已有标签时，向 `main` 推送会运行 `release-plz release-pr`。它根据 Conventional Commits 计算下个版本，改动标准库的 `.dx` 文件也会进入计算。
-
-合并前检查版本、变更记录和锁文件。SDK 示例使用独立工作区，工作流会向同一个发布分支追加一次提交，同步 Bridge、Plico、Tokio 的本地依赖版本。合并后手动运行上述发布工作流，输入新版本号。在当前版本有标签之前，工作流不会继续提议下个版本。
+合并前检查版本、变更记录和锁文件。SDK 示例使用独立工作区，工作流会向同一个发布分支追加一次提交，同步 Bridge、Plico、Tokio 的本地依赖版本。合并后手动运行上述发布工作流，输入新版本号。
 
 ## 本地验证
 

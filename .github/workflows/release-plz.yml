@@ -28,15 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Check whether the current version is tagged
-        id: current
-        run: |
-          tag=$(python3 -B scripts/dist/versions.py)
-          if git rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null; then
-            echo "tagged=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
-        if: steps.current.outputs.tagged == 'true'
         id: plan
         with:
           command: release-pr
@@ -48,7 +40,7 @@ jobs:
         env:
           RELEASE_PR: ${{ steps.plan.outputs.pr }}
         run: |
-          # The runner can evaluate env even when the plan step was skipped.
+          # The runner can evaluate env even when no PR was created.
           BRANCH=$(jq -er '.head_branch' <<< "$RELEASE_PR")
           [[ "$BRANCH" == release-plz-* ]]
           git fetch --no-tags origin "refs/heads/$BRANCH"
