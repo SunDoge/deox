@@ -1,0 +1,27 @@
+import std::core;
+import std::encoding::json;
+import std::memory as mem;
+import std::str;
+
+struct User {
+    pub id: u64,
+    pub name: mem::String,
+    pub active: bool,
+    pub tags: mem::Vec<mem::String>,
+    pub next: core::Option<u64>
+}
+
+fn main() -> i32 {
+    let src = "{\"name\":\"Deox\",\"id\":42,\"tags\":[\"gui\",\"网络\"],\"active\":true}";
+    let core::Result::Ok(user) = json::decode::<User>(src) else {
+        return 1;
+    };
+    let core::Result::Ok(text) = json::encode(&user) else {
+        return 2;
+    };
+    assert(str::eq(
+        text.as_bytes(),
+        "{\"id\":42,\"name\":\"Deox\",\"active\":true,\"tags\":[\"gui\",\"网络\"],\"next\":null}"
+    ));
+    0
+}

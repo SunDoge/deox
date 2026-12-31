@@ -1,0 +1,157 @@
+import std::core;
+import std::memory as mem;
+import std::encoding::json;
+import std::str;
+import std::math;
+
+struct Item {
+    pub name: mem::String,
+    pub count: u8
+}
+
+struct Page {
+    pub entries: mem::Vec<Item>,
+    pub ok: bool,
+    pub next: core::Option<mem::String>
+}
+
+#[test]
+fn typed_round_trip() {
+    let src = "{\"extra\":[],\"ok\":true,\"entries\":[{\"count\":7,\"name\":\"猫\"}]}";
+    let core::Result::Ok(page) = json::decode::<Page>(src) else {
+        assert(false);
+        return;
+    };
+    assert(page.ok && page.entries.len() == 1 && page.entries[0].count == 7);
+    assert(page.next is core::Option::None);
+    let core::Result::Ok(s) = json::encode(&page) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(
+        s.as_bytes(),
+        "{\"entries\":[{\"name\":\"猫\",\"count\":7}],\"ok\":true,\"next\":null}"
+    ));
+    let core::Result::Ok(copy) = json::decode::<Page>(s.as_bytes()) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(copy.entries[0].name.as_bytes(), "猫"));
+    let core::Result::Ok(opt) = json::decode::<core::Option<mem::String>>("\"hello\"") else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(text) = json::encode(&opt) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(text.as_bytes(), "\"hello\""));
+    let core::Option::Some(word) = opt else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(word.as_bytes(), "hello"));
+}
+
+#[test]
+fn dynamic_round_trip() {
+    let core::Result::Ok(v) =
+        json::parse(" { \"x\" : [null,-0.30E+99,\"\\ud83d\\ude00\\n\\\"\\\\\"] } ") else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(x) = v.get(0, "x") else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(i) = v.at(x, 2) else {
+        assert(false);
+        return;
+    };
+    assert(v.kind(i) is json::Kind::String);
+    assert(str::eq(v.text(i), "😀\n\"\\"));
+    let core::Result::Ok(s) = json::stringify(&v) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(s.as_bytes(), "{\"x\":[null,-0.30E+99,\"😀\\u000a\\\"\\\\\"]}"));
+}
+
+#[test]
+fn malformed() {
+    assert(json::parse("01") is core::Result::Err(_));
+    assert(json::parse("1.") is core::Result::Err(_));
+    assert(json::parse("-1e+") is core::Result::Err(_));
+    assert(json::parse("true false") is core::Result::Err(_));
+    assert(json::parse("[1,]") is core::Result::Err(_));
+    assert(json::parse("\"\\udc00\"") is core::Result::Err(_));
+    assert(json::parse("\"\\ud800A\"") is core::Result::Err(_));
+    assert(json::parse("\"\n\"") is core::Result::Err(_));
+    let core::Result::Err(e) = json::parse("{\"a\":0,\"\\u0061\":1}") else {
+        assert(false);
+        return;
+    };
+    assert(e.code is json::Code::Duplicate);
+    assert(e.offset == 7);
+    let bad = [255u8; 1];
+    let core::Result::Err(u) = json::parse(&bad[0..1]) else {
+        assert(false);
+        return;
+    };
+    assert(u.code is json::Code::Utf8);
+    let deep = [91u8; 129];
+    let core::Result::Err(d) = json::parse(&deep[0..129]) else {
+        assert(false);
+        return;
+    };
+    assert(d.code is json::Code::Depth);
+    assert(d.offset == 128);
+}
+
+#[test]
+fn errors_drop_partial_results() {
+    let core::Result::Err(r) = json::decode::<Item>("{\"name\":\"owned\",\"count\":256}") else {
+        assert(false);
+        return;
+    };
+    assert(r.code is json::Code::Range);
+    assert(r.offset == 24);
+    let core::Result::Err(m) = json::decode::<Item>("{\"name\":\"owned\"}") else {
+        assert(false);
+        return;
+    };
+    assert(m.code is json::Code::Missing);
+    assert(json::decode::<Page>("{\"entries\":[{\"name\":\"first\",\"count\":0},{}]}") is core::Result::Err(_));
+    assert(json::decode::<bool>("null") is core::Result::Err(_));
+    let tiny = mem::limited_allocator(1);
+    let core::Result::Err(a) = json::decode_in::<Page>(tiny, "{}") else {
+        assert(false);
+        return;
+    };
+    assert(a.code is json::Code::Allocation);
+    assert(json::encode_in(tiny, &true) is core::Result::Err(_));
+}
+
+#[test]
+fn numbers() {
+    let core::Result::Ok(n) = json::decode::<u64>("18446744073709551615") else {
+        assert(false);
+        return;
+    };
+    assert(n == ~0u64);
+    assert(json::decode::<i64>("-9223372036854775809") is core::Result::Err(_));
+    assert(json::decode::<i8>("128") is core::Result::Err(_));
+    assert(json::decode::<f64>("1e999") is core::Result::Err(_));
+    let x = 1.0000000000000002f64;
+    let core::Result::Ok(text) = json::encode(&x) else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(y) = json::decode::<f64>(text.as_bytes()) else {
+        assert(false);
+        return;
+    };
+    assert(x == y);
+    let inf = math::from_bits(0x7ff0000000000000u64);
+    assert(json::encode(&inf) is core::Result::Err(_));
+}

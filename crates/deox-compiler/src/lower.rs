@@ -472,7 +472,12 @@ impl Builder<'_> {
                     let mark = self.owned.len();
                     if let Some(l) = arm.binding {
                         let r = if arm.borrow {
-                            Rvalue::Address(source, vec![arm.index], false, true)
+                            Rvalue::Address(
+                                source,
+                                vec![arm.index],
+                                false,
+                                !matches!(value.info, Ty::Ref(..)),
+                            )
                         } else {
                             let from = if self.types.copy(self.m.locals[l.0]) {
                                 source

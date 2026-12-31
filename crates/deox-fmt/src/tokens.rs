@@ -55,6 +55,7 @@ impl Piece<'_> {
                         | "select"
                         | "comptime"
                 ) && (self.text == "?"
+                    || self.text.starts_with('#') && self.text.len() > 1
                     || self
                         .text
                         .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '"'))

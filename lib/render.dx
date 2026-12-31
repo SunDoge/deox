@@ -112,7 +112,7 @@ fn decimal(buf:&mut [u8;384], value:f64, places:i32, single:bool) -> &[u8] {
     let scale=math::max(0,-e);
     let mut d=[0u8;768];
     let count=expand(&mut d,m,e);
-    let precision=if single {7} else {15};
+    let precision=if places== -2 {if single {9} else {17}} else {if single {7} else {15}};
     let mut cut=if places>=0 {scale-places} else {math::max(0,count-precision)};
     let len=rounded(&mut d,count,cut);
     let point=len-scale;
@@ -165,4 +165,9 @@ fn number<T:Number>(buf:&mut [u8;384], x:T, radix:u64, upper:bool, places:i32) -
             integer(buf, u64(x), radix, upper)
         }
     }
+}
+
+// Decimal digits sufficient to round-trip an IEEE binary32 or binary64.
+pub fn round_trip<T:Number>(buf:&mut [u8;384],x:T)->&[u8] {
+    number(buf,x,10,false,-2)
 }

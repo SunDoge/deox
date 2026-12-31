@@ -398,7 +398,7 @@ impl<'a> Collector<'a> {
                     self.expr(a, sites, inst)?
                 }
             }
-            Kind::Builtin(Builtin::Fields(t), args) => {
+            Kind::Builtin(Builtin::Fields { owner: t, .. }, args) => {
                 let t = self.types.subst(*t, &inst.args);
                 let count = self.types.reflected_fields(t, e.span)?.len();
                 self.expansions += count;
@@ -428,10 +428,16 @@ impl<'a> Collector<'a> {
             }
             Kind::Builtin(Builtin::FieldName(t, slot), _) => {
                 let t = self.types.subst(*t, &inst.args);
-                let Ty::Const(Value::Int(i)) = inst.args[*slot] else {
-                    unreachable!()
+                let i = match *slot {
+                    FieldIndex::Known(i) => i,
+                    FieldIndex::Slot(n) => {
+                        let Ty::Const(Value::Int(i)) = inst.args[n] else {
+                            unreachable!()
+                        };
+                        i as usize
+                    }
                 };
-                let bytes = self.types.reflected_fields(t, e.span)?[i as usize]
+                let bytes = self.types.reflected_fields(t, e.span)?[i]
                     .0
                     .0
                     .as_bytes()

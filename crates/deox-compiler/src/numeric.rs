@@ -14,6 +14,9 @@ impl GenericArg {
         let overflow = || span.error("E0003 invalid scalar constant or overflow");
         let value = match self {
             Self::Known(t) => return Ok(t),
+            Self::FieldType(_) | Self::Element(_) => {
+                return Err(span.error("E0604 expected specialized call"));
+            }
             Self::Integer(n, negative, suffix) => {
                 let ty = suffix.or(hint.filter(|t| t.numeric())).unwrap_or(Ty::I32);
                 if negative && ty.float() {

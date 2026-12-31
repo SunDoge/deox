@@ -319,7 +319,7 @@ fn blocks_and_reflection() {
             assert(field_count::<Pair<i32>>()==2);
             assert(align_of::<Pair<i32>>()==4);
             let mut total=36;
-            comptime for field in fields(Pair<i32>){
+            comptime for field in #fields(Pair<i32>){
                 total=total+field.size+field.index;
             }
             total
@@ -353,7 +353,10 @@ fn invalid_comptime_inputs_are_diagnostics() {
         ("fn main()->i32{comptime {assert(false);42}}", "E0601"),
         ("fn main()->i32{let mut x=0;comptime {x=42;};x}", "E0601"),
         ("fn main()->i32{comptime { i32(usize(0)-1) }}", "E0601"),
-        ("fn main()->i32{comptime for f in fields(i32){};0}", "E0604"),
+        (
+            "fn main()->i32{comptime for f in #fields(i32){};0}",
+            "E0604",
+        ),
         ("fn main()->i32{size_of::<3>()}", "E0604"),
         (
             "fn f<comptime n:i32>()->i32{n}fn main()->i32{f::<comptime { false }>()}",
@@ -427,5 +430,52 @@ fn math_rejects_mismatched_widths_and_invalid_intervals() {
         ))
         .unwrap_err();
         assert!(msg.contains(code), "{expr}: {msg}");
+    }
+}
+
+#[test]
+fn specialized_fields_are_checked_after_substitution() {
+    ir(r#"
+        struct Pair<T>{a:T,b:bool}
+        #[specialize]
+        fn make<T:Move>()->T{
+            comptime if #same_type::<T,i32>() {42}
+            else comptime if #same_type::<T,bool>() {true}
+            else {comptime init f in #fields(T){make::<#field_type(f)>()}}
+        }
+        #[specialize]
+        fn total<T>(x:&T)->i32{
+            comptime if #same_type::<T,i32>() {*x}
+            else comptime if #same_type::<T,bool>() {0}
+            else {
+                let mut sum=0;
+                comptime for f in #fields(T){sum+=total(#field_ref(f,x));}
+                sum
+            }
+        }
+        fn main()->i32{let pair=make::<Pair<i32>>();total(&pair)}
+    "#)
+    .unwrap();
+    for (src, code) in [
+        ("fn main()->i32{comptime for f in fields(i32){} 0}", "E0002"),
+        (
+            "#[specialize] comptime fn f<T>()->i32{0}fn main()->i32{0}",
+            "E0604",
+        ),
+        (
+            "struct A{x:bool} #[specialize] fn make<T:Move>()->T{comptime init f in #fields(T){1}} fn main()->i32{let a=make::<A>();0}",
+            "E0604",
+        ),
+        (
+            "struct A{x:i32} #[specialize] fn f<T>(x:&T){comptime for field in #fields(T){let y=1;let z=#field_ref(field,y);}} fn main()->i32{let a=A(1);f(&a);0}",
+            "E0604",
+        ),
+        (
+            "#[specialize] fn f<T>()->i32{1}fn g<T>()->i32{f::<T>()}fn main()->i32{g::<i32>()}",
+            "E0604",
+        ),
+    ] {
+        let err = ir(src).unwrap_err();
+        assert!(err.contains(code), "{err}");
     }
 }

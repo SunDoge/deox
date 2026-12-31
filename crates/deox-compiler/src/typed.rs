@@ -3,7 +3,9 @@ mod format;
 mod loops;
 mod select;
 mod sites;
+mod specialize;
 use crate::{syntax::*, traits::Solver};
+use specialize::*;
 use std::collections::HashMap;
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy)]
@@ -35,6 +37,7 @@ struct Explicit {
     constants: Vec<(usize, ExprT)>,
 }
 struct Signature {
+    template: Option<Box<Template>>,
     span: Span,
     trailing: bool,
     site: Option<sites::Injection>,
@@ -177,6 +180,12 @@ pub fn check(
             .insert(
                 f.name.0.clone(),
                 Signature {
+                    template: types.specialized.contains(&f.name.1.start).then(|| {
+                        Box::new(Template {
+                            params: f.params.clone(),
+                            body: f.body.clone(),
+                        })
+                    }),
                     span: f.name.1,
                     trailing: f.trailing,
                     site: None,
@@ -204,7 +213,7 @@ pub fn check(
         }
         .error("E0108 missing main"));
     }
-    let generated = std::cell::RefCell::new(Vec::new());
+    let generated = std::cell::RefCell::new(Generated::default());
     let track = items.iter().any(|f| f.site.is_some());
     if track {
         sites::resolve(&items, types, scopes, &mut defs)?;
@@ -222,13 +231,17 @@ pub fn check(
             f.params.push((Name("$site".into(), f.name.1), Ty::U64));
         }
         let cached = dirty.is_some_and(|set| !set.contains(&templates.len()));
-        if cached || types.deferred.contains(&f.name.1.start) {
+        if cached
+            || types.specialized.contains(&f.name.1.start)
+            || types.deferred.contains(&f.name.1.start)
+        {
             templates.push(Typed {
                 span: f.name.1,
                 constant: f.constant,
                 attrs: vec![],
                 sites: vec![],
-                generic: cached && !f.generics.is_empty(),
+                generic: (cached || types.specialized.contains(&f.name.1.start))
+                    && !f.generics.is_empty(),
                 env: f.generics,
                 hook: false,
                 locals: vec![],
@@ -317,7 +330,8 @@ pub fn check(
     if !types.callable_returns.is_empty() {
         templates.sort_unstable_by_key(|t| defs[&t.sig.name].id.0);
     }
-    templates.extend(generated.into_inner());
+    check_instances(types, solver, &defs, &generated)?;
+    templates.extend(generated.into_inner().functions);
     Ok(templates)
 }
 
@@ -454,7 +468,8 @@ impl Types {
 
 struct Checker<'a> {
     calls: sites::CallSites,
-    generated: Option<&'a std::cell::RefCell<Vec<Typed>>>,
+    generated: Option<&'a std::cell::RefCell<Generated>>,
+    special: Special,
     captures: HashMap<String, (ExprT, Capture)>,
     fields: Vec<(Name, Ty)>,
     tries: Vec<Option<Ty>>,
@@ -512,6 +527,7 @@ impl<'a> Checker<'a> {
         Self {
             calls: Default::default(),
             generated: None,
+            special: Special::default(),
             captures: HashMap::new(),
             fields: vec![],
             tries: vec![],
@@ -898,8 +914,16 @@ impl<'a> Checker<'a> {
             .into_iter()
             .enumerate()
             .map(|(index, arg)| {
-                if let GenericArg::Known(t) = arg {
-                    return Ok(t);
+                match &arg {
+                    GenericArg::Known(t) => return Ok(self.concrete(*t)),
+                    GenericArg::FieldType(n) => return self.field_type(n),
+                    GenericArg::Element(t) => {
+                        return match self.types.args(self.concrete(*t)).as_slice() {
+                            [t] if !matches!(t, Ty::Const(_)) => Ok(*t),
+                            _ => Err(name.1.error("E0604 expected one type argument")),
+                        };
+                    }
+                    _ => {}
                 }
                 let hint = self
                     .defs
@@ -1161,7 +1185,11 @@ impl<'a> Checker<'a> {
             if let Some(injection) = signature.site {
                 out.push(self.calls.argument(injection, &mut self.sites, n.1));
             }
-            (Site::Direct(signature.id, args, constants), ret)
+            if signature.template.is_some() {
+                (self.instance(key, signature, args, n.1)?, ret)
+            } else {
+                (Site::Direct(signature.id, args, constants), ret)
+            }
         };
         if out.iter().any(|a| a.info == Ty::Never) {
             info = Ty::Never
@@ -1186,6 +1214,7 @@ impl<'a> Checker<'a> {
         let (kind, ty) = match e.kind {
             Kind::Try(body, annotation) => {
                 let annotation = annotation
+                    .map(|t| self.concrete(t))
                     .or_else(|| hint.filter(|t| self.types.try_parts(*t, e.span).is_ok()));
                 if let Some(t) = annotation {
                     self.types.try_parts(t, e.span)?;
@@ -1297,13 +1326,24 @@ impl<'a> Checker<'a> {
             }
             Kind::Match(value, arms) => {
                 let value = self.expr(*value)?;
-                let id = value
-                    .info
+                let root = match value.info {
+                    Ty::Ref(i, false) => {
+                        if arms
+                            .iter()
+                            .any(|a| !a.borrow && a.binding.as_ref().is_some_and(|n| n.0 != "_"))
+                        {
+                            return Err(value.span.error("E0503 use ref binding on borrowed enum"));
+                        }
+                        self.types.elem(i)
+                    }
+                    t => t,
+                };
+                let id = root
                     .head()
                     .filter(|i| self.types.records[*i].enumeration)
                     .ok_or_else(|| value.span.error("E0501 match requires enum"))?;
                 let record = &self.types.records[id];
-                let args = self.types.args(value.info);
+                let args = self.types.args(root);
                 let mut seen = vec![false; record.fields.len()];
                 let mut result = Ty::Never;
                 let mut resolved = vec![];
@@ -1477,6 +1517,7 @@ impl<'a> Checker<'a> {
                 return self.for_loop(args, inclusive, e.span);
             }
             Kind::Builtin(Builtin::Hint(t), mut args) => {
+                let t = self.concrete(t);
                 let v = self.expected(args.remove(0), false, Some(t))?;
                 self.types.expect(v.info, t, v.span, "E0109 binding type")?;
                 return Ok(v);
@@ -1545,12 +1586,15 @@ impl<'a> Checker<'a> {
                 }
                 (Kind::Read(l), self.locals[l.0])
             }
-            Kind::Builtin(Builtin::Fields(t), mut args) => {
+            Kind::Builtin(Builtin::Fields { owner: t, init }, mut args) => {
                 let mut arg = args.pop().unwrap();
                 let Kind::Lambda(mut labels, body) = arg.kind else {
                     unreachable!()
                 };
                 let label = labels.pop().unwrap();
+                if init || !self.special.args.is_empty() {
+                    return self.expand_fields(label, self.concrete(t), body, init, e.span);
+                }
                 if self.lookup(&label).is_ok()
                     || self.env.iter().any(|g| g.name.0 == label.0)
                     || self.fields.iter().any(|(n, _)| n.0 == label.0)
@@ -1563,7 +1607,16 @@ impl<'a> Checker<'a> {
                 self.fields.pop();
                 self.types
                     .expect(body.info, Ty::Unit, e.span, "E0604 field loop body")?;
-                (Kind::Builtin(Builtin::Fields(t), vec![body]), Ty::Unit)
+                (
+                    Kind::Builtin(
+                        Builtin::Fields {
+                            owner: t,
+                            init: false,
+                        },
+                        vec![body],
+                    ),
+                    Ty::Unit,
+                )
             }
             Kind::Builtin(Builtin::Eval, args) => {
                 let value = self.comptime_operand(args.into_iter().next().unwrap(), hint)?;
@@ -1616,6 +1669,9 @@ impl<'a> Checker<'a> {
                 return self.call(n, out, explicit, e.span, true, hint);
             }
             Kind::Call(mut n, args, explicit) => {
+                if n.0 == "#field_ref" && explicit.is_empty() {
+                    return self.field_ref(args, e.span);
+                }
                 if n.0 == "caller_site" && !self.defs.contains_key(&n.0) {
                     let error = || {
                         n.1.error(
@@ -1871,6 +1927,27 @@ impl<'a> Checker<'a> {
             }
             Kind::Field(base, name, _) => {
                 if let Kind::Read(label) = &base.kind
+                    && let Some(&(t, i)) = self.special.fields.get(&label.0)
+                {
+                    let (kind, info) = match name.as_str() {
+                        "index" => (Kind::Lit(Value::Int(i as i32)), Ty::I32),
+                        "name" => (
+                            Kind::Builtin(Builtin::FieldName(t, FieldIndex::Known(i)), vec![]),
+                            Ty::Slice(self.types.intern(Ty::U8), false),
+                        ),
+                        "size" => (
+                            Kind::Builtin(Builtin::Size(self.field_type(label)?), vec![]),
+                            Ty::I32,
+                        ),
+                        _ => return Err(e.span.error("E0604 unknown field property")),
+                    };
+                    return Ok(Expr {
+                        kind,
+                        info,
+                        span: e.span,
+                    });
+                }
+                if let Kind::Read(label) = &base.kind
                     && let Some(i) = self.fields.iter().position(|(n, _)| n.0 == label.0)
                 {
                     let t = self.fields[i].1;
@@ -1878,7 +1955,7 @@ impl<'a> Checker<'a> {
                     let (op, info) = match name.as_str() {
                         "index" => (Builtin::Param(slot), Ty::I32),
                         "name" => (
-                            Builtin::FieldName(t, slot),
+                            Builtin::FieldName(t, FieldIndex::Slot(slot)),
                             Ty::Slice(self.types.intern(Ty::U8), false),
                         ),
                         "size" => (Builtin::FieldSize(t, slot), Ty::I32),
@@ -1992,6 +2069,17 @@ impl<'a> Checker<'a> {
                 )
             }
             Kind::If(c, y, n) => {
+                if !self.special.args.is_empty()
+                    && let Some(test) = self.predicate(&c)?
+                {
+                    self.scopes.push(HashMap::new());
+                    let (body, info) = self.block_hint(if test { y } else { n }, hint)?;
+                    return Ok(Expr {
+                        kind: Kind::Inline(body),
+                        info,
+                        span: e.span,
+                    });
+                }
                 let c = self.expr(*c)?;
                 self.types
                     .expect(c.info, Ty::Bool, c.span, "E0104 condition")?;

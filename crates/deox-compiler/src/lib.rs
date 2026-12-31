@@ -9,8 +9,8 @@ mod flow;
 mod format;
 mod imports;
 mod incremental;
-pub use incremental::FrontendCache;
 use deox_lexer as lex;
+pub use incremental::FrontendCache;
 mod llvm;
 mod lower;
 mod math;
@@ -333,10 +333,11 @@ fn compile_module(
     let mut pending = cache.and_then(|_| incremental::Pending::new(&types, &ast.functions));
     let templates =
         typed::check(ast.functions, &types, &solver, &sources.scopes, None).map_err(report)?;
-    for t in templates
-        .iter()
-        .filter(|f| f.generic && !types.externals.contains(&f.sig.name))
-    {
+    for t in templates.iter().filter(|f| {
+        f.generic
+            && !types.specialized.contains(&f.span.start)
+            && !types.externals.contains(&f.sig.name)
+    }) {
         *types.env.borrow_mut() = t.env.clone();
         let mir = lower::lower(t.instantiate(), &types);
         flow::analyze(&mir, src).map_err(report)?;

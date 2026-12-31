@@ -14,7 +14,8 @@ fn layer(module: &str) -> Layer {
     match module {
         "core" | "ascii" | "utf8" | "math" | "decimal" | "blake3" | "encoding::hex" | "stack"
         | "arena" | "component" | "render" => Layer::Core,
-        "memory" | "collections" | "str" | "fmt" | "path" | "persist" | "ffi" => Layer::Alloc,
+        "encoding::json" | "memory" | "collections" | "str" | "fmt" | "path" | "persist"
+        | "ffi" => Layer::Alloc,
         "io" | "fs" | "time" | "task" | "log" | "net" => Layer::System,
         "http" | "websocket" | "tls" | "async_http" | "async_net" => Layer::Protocol,
         _ => panic!("classify std::{module} in std_layers.rs"),

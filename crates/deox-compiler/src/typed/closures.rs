@@ -323,7 +323,7 @@ impl Checker<'_> {
         }
         inner.locals[0] = ret;
         let mut generated = self.generated.unwrap().borrow_mut();
-        let def = self.defs.len() + generated.len();
+        let def = self.defs.len() + generated.functions.len();
         let spec = Callable {
             mutable,
             params: params.clone(),
@@ -332,7 +332,7 @@ impl Checker<'_> {
         c.target
             .set((def, spec))
             .map_err(|_| span.error("E0803 duplicate closure definition"))?;
-        generated.push(Typed {
+        generated.functions.push(Typed {
             attrs: vec![],
             constant: false,
             sites: inner.sites,

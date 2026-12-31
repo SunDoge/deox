@@ -277,6 +277,8 @@ impl<T: Clone + Eq + std::hash::Hash> Interner<T> {
 #[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 pub struct Types {
     // State needed to parse an edited function independently of its siblings.
+    #[serde(skip)]
+    pub(crate) specialized: std::collections::HashSet<usize>,
     pub(crate) parser_extensions: bool,
     pub(crate) formats: crate::format::Forwards,
     pub(crate) body_literals: std::collections::HashMap<usize, std::ops::Range<usize>>,
@@ -455,6 +457,8 @@ pub struct Expr<L, D, T> {
 
 #[derive(Clone)]
 pub enum GenericArg {
+    FieldType(Name),
+    Element(Ty),
     Known(Ty),
     // Preserve the magnitude (including signed MIN) and both decimal
     // precisions until the corresponding parameter type is known.
@@ -485,6 +489,12 @@ pub enum Kind<L, D, T> {
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldIndex {
+    Slot(usize),
+    Known(usize),
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     // Context-sensitive syntax eliminated during type checking.
     Closure(usize),
@@ -508,8 +518,8 @@ pub enum Builtin {
     Eval,
     Param(usize),
     Property(Property, Ty),
-    Fields(Ty),
-    FieldName(Ty, usize),
+    Fields { owner: Ty, init: bool },
+    FieldName(Ty, FieldIndex),
     FieldSize(Ty, usize),
     Size(Ty),
     Same(Ty, Ty),

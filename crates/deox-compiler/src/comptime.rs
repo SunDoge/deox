@@ -354,7 +354,7 @@ impl Eval<'_> {
                 }
                 self.call(*id, values, e.span)
             }
-            Kind::Builtin(Builtin::Fields(t), args) => {
+            Kind::Builtin(Builtin::Fields { owner: t, .. }, args) => {
                 let t = self.types.subst(*t, self.bindings);
                 let count = self.types.reflected_fields(t, e.span)?.len();
                 let mut bindings = self.bindings.to_vec();

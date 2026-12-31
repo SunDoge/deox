@@ -25,7 +25,7 @@ fn main() -> i32 {
         assert(size_of::<Buffer<i32, 2>>() == 8);
     }
     let items = Buffer([40, 41]);
-    comptime for field in fields(Buffer<i32, 2>) {
+    comptime for field in #fields(Buffer<i32, 2>) {
         assert(field.name.len() == 4);
         assert(field.size == 8);
     }

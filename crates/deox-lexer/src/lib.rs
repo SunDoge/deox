@@ -136,6 +136,15 @@ fn scan<const COMMENTS: bool>(src: &str) -> Result<Vec<Token<'_>>> {
             }
             Some(b'(' | b')') => i += 1,
             Some(b'#') if b.get(i + 1) == Some(&b'[') => i += 1,
+            Some(b'#') if b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) => {
+                i += 1;
+                while b
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                {
+                    i += 1;
+                }
+            }
             Some(b':') if b.get(i + 1) == Some(&b':') => i += 2,
             Some(b'.') if b.get(i + 1) == Some(&b'.') => {
                 i += if b.get(i + 2) == Some(&b'=') { 3 } else { 2 }

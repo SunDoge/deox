@@ -449,7 +449,8 @@ pub fn parse(
         return Err(f.name.1.error("E0107 duplicate function"));
     }
     let mut types = p.types;
-    types.parser_extensions = !p.type_fns.is_empty() || !p.aliases.is_empty();
+    types.parser_extensions =
+        !types.specialized.is_empty() || !p.type_fns.is_empty() || !p.aliases.is_empty();
     types.formats = p.formats;
     types.closure_base = types.records.len();
     for c in &types.closures {
@@ -645,6 +646,18 @@ impl<'a> Parser<'a> {
     }
     fn argument(&mut self, d: usize) -> Result<GenericArg> {
         let t = self.cur();
+        if self.eat("#field_type") {
+            self.need("(")?;
+            let n = self.name()?;
+            self.need(")")?;
+            return Ok(GenericArg::FieldType(n));
+        }
+        if self.eat("#element_type") {
+            self.need("(")?;
+            let t = self.ty()?;
+            self.need(")")?;
+            return Ok(GenericArg::Element(t));
+        }
         let arg = if self.eat("true") || self.eat("false") {
             Ty::Const(Value::Bool(t.text == "true"))
         } else if self.at("-") || t.text.starts_with(|c: char| c.is_ascii_digit()) {
@@ -934,10 +947,19 @@ impl<'a> Parser<'a> {
     fn function(&mut self, owner: Option<Ty>, hook: bool, inherent: bool) -> Result<Function> {
         let mut attrs = vec![];
         let mut saved = vec![];
+        let mut specialize = false;
         let mut trailing = false;
         let mut site = None;
         while self.eat("#") {
             self.need("[")?;
+            if self.eat("specialize") {
+                if specialize {
+                    return Err(self.cur().span.error("E0604 duplicate #[specialize]"));
+                }
+                self.need("]")?;
+                specialize = true;
+                continue;
+            }
             if matches!(self.cur().text, "caller_site" | "component")
                 && matches!(self.tokens[self.pos + 1].text, "]" | "(")
             {
@@ -998,6 +1020,23 @@ impl<'a> Parser<'a> {
             inherent,
             owner.is_none().then_some(name.1),
         )?;
+        if specialize {
+            if constant
+                || owner.is_some()
+                || trailing
+                || site.is_some()
+                || !saved.is_empty()
+                || self.generics.is_empty()
+                || self
+                    .generics
+                    .iter()
+                    .any(|g| g.value.is_some() || g.inferred())
+                || ret == Ty::Never
+            {
+                return Err(name.1.error("E0604 #[specialize] requires an ordinary generic function with type parameters"));
+            }
+            self.types.specialized.insert(name.1.start);
+        }
         if site.is_some() && (hook || owner.is_some() && !inherent || name.0 == "main") {
             return Err(name
                 .1
@@ -1200,7 +1239,7 @@ impl<'a> Parser<'a> {
             Kind::If(..) | Kind::Match(..) | Kind::Try(..) => {
                 matches!(first, "if" | "$selected" | "match" | "try" | "comptime")
             }
-            Kind::Builtin(Builtin::Fields(_) | Builtin::Eval, _) => first == "comptime",
+            Kind::Builtin(Builtin::Fields { .. } | Builtin::Eval, _) => first == "comptime",
             Kind::Builtin(Builtin::Select, _) => first == "select",
             _ => false,
         }
@@ -1240,7 +1279,7 @@ impl<'a> Parser<'a> {
                 end,
             });
         }
-        if self.at("if") {
+        if self.at("if") || (self.at("comptime") && self.tokens[self.pos + 1].text == "if") {
             return Ok(tail(self.conditional(d + 1)?));
         }
         self.block(d + 1)
@@ -1280,18 +1319,19 @@ impl<'a> Parser<'a> {
                 body,
                 empty,
             )
-        } else if self.at("comptime") && self.tokens[self.pos + 1].text == "for" {
+        } else if self.at("comptime") && matches!(self.tokens[self.pos + 1].text, "init" | "for") {
+            let init = self.tokens[self.pos + 1].text == "init";
             self.pos += 2;
             let label = self.name()?;
             self.need("in")?;
-            self.need("fields")?;
+            self.need("#fields")?;
             self.need("(")?;
             let ty = self.ty()?;
             self.need(")")?;
             let body = self.block(d + 1)?;
             height += block_height(&body);
             Kind::Builtin(
-                Builtin::Fields(ty),
+                Builtin::Fields { owner: ty, init },
                 vec![Expr {
                     info: height,
                     span: t.span.to(body.end),
@@ -1516,7 +1556,13 @@ impl<'a> Parser<'a> {
                 }
             }
         } else {
-            let mut n = if self.eat(".") {
+            let mut n = if matches!(
+                t.text,
+                "#same_type" | "#same_head" | "#is_number" | "#is_float" | "#field_ref"
+            ) {
+                self.pos += 1;
+                Name(t.text.into(), t.span)
+            } else if self.eat(".") {
                 if !self.at("{") {
                     return Err(t.span.error("E0501 qualify variants with 'Enum::Variant'"));
                 }
