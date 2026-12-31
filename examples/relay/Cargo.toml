@@ -1,0 +1,24 @@
+[package]
+name = "relay"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+deox-async = { path = "../../crates/deox-async" }
+deox-network = { path = "../../packages/network", features = ["async-client"] }
+plico-tree = { path = "../../target/plico/checkout/crates/plico-tree" }
+plico-desktop = { path = "../../target/plico/checkout/crates/plico-desktop", default-features = false, features = ["wgpu"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+arboard = { version = "3", default-features = false }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros"] }
+
+[profile.dev]
+debug = 0
+
+[dev-dependencies]
+tempfile = "3"

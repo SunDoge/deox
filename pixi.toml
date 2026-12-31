@@ -43,6 +43,8 @@ network-check = { cmd = "python3 -B scripts/network-check.py", depends-on = ["bu
 gui-bench = "cargo build --release && python scripts/gui_bench.py --rust"
 native-bench = "cargo build --release --locked --bin deox && python -B scripts/native_bench.py"
 std-check = "bash scripts/std-check.sh"
+relay = "python -B scripts/relay.py"
+relay-check = "python -B scripts/relay.py --check"
 plico = "python -B scripts/plico.py dev"
 plico-build = "python -B scripts/plico.py build"
 plico-capture = "python -B scripts/plico.py capture"

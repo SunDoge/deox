@@ -1,0 +1,307 @@
+// Relay's model, event reducer and immediate UI. The desktop host owns text
+// buffers (including IME composition) and copies declarations synchronously.
+import std::async_http;
+import std::core;
+import std::ffi;
+import std::fmt;
+import std::str;
+import std::time;
+
+extern "C" {
+    type Desktop;
+    fn panel(ui:*mut Desktop,style:&[u8]);
+    fn label(ui:*mut Desktop,value:&[u8],style:&[u8]);
+    fn control(ui:*mut Desktop,id:u32,value:&[u8],style:&[u8]);
+    fn editor(ui:*mut Desktop,id:u32,hint:&[u8]);
+    fn field(ui:*mut Desktop,id:u32,len:&mut usize)->*const u8;
+    fn draft(ui:*mut Desktop,name:&[u8],url:&[u8],headers:&[u8],body:&[u8]);
+    fn load_saved(ui:*mut Desktop,index:u32,seconds:&mut u32)->u32;
+    fn persist_request(ui:*mut Desktop,index:u32,method:u32,seconds:u32,remove:bool)->bool;
+    fn note(ui:*mut Desktop,message:&[u8]);
+    fn copy_response(ui:*mut Desktop,pane:u32)->bool;
+    fn part(id:u32,len:&mut usize)->*const u8;
+    fn deliver(status:u32,headers:&[u8],body:&[u8]);
+}
+
+#[repr(C)]
+struct State {
+    method:u32, tab:u32, pane:u32, active:u32, timeout:u32, dialog:u32,
+    busy:u32, status:u32, saved:u32, elapsed:u64, bytes:usize,
+}
+
+fn method_name(i:u32)->&[u8] {
+    if i==1 {return "POST";}
+    if i==2 {return "PUT";}
+    if i==3 {return "PATCH";}
+    if i==4 {return "DELETE";}
+    if i==5 {return "HEAD";}
+    "GET"
+}
+
+fn request_part(id:u32)->&[u8] {
+    let mut n=0usize;
+    let p=part(id,&mut n);
+    ffi::from_raw_parts(p,n)
+}
+fn problem(e:async_http::Error)->&[u8] {
+    if e is async_http::Error::InvalidInput {return "Check the URL and headers. Use one Name: value per line.";}
+    if e is async_http::Error::TooLarge {return "Response exceeded the 2 MiB body or 16 KiB header limit.";}
+    if e is async_http::Error::TimedOut {return "Request timed out. Try a longer timeout in Settings.";}
+    if e is async_http::Error::Tls {return "TLS failed. Check the certificate and host name.";}
+    if e is async_http::Error::Connect {return "Could not connect. Check the address and network.";}
+    "Unable to read the response."
+}
+
+async fn send(method:u32,seconds:u32)->core::Result<(),async_http::Error> {
+    let url=str::trim(request_part(0));
+    let headers=request_part(1);
+    let body=request_part(2);
+    if str::starts_with(url,"demo://") {
+        let json="Content-Type: application/json\r\nServer: Relay Playground\r\n";
+        if str::eq(url,"demo://local/v1/health") && method==0 {
+            deliver(200,json,"{\"service\":\"relay-api\",\"status\":\"healthy\",\"version\":\"1.4.2\",\"region\":\"eu-west-1\",\"uptime_seconds\":86400,\"checks\":{\"database\":true,\"cache\":true}}");
+        } else if str::eq(url,"demo://local/v1/echo") && method==1 {
+            deliver(201,headers,body);
+        } else {
+            deliver(404,json,"{\"error\":\"Route not found\",\"code\":404}");
+        }
+        return core::Result::Ok(());
+    }
+    let client=async_http::Client::new()?;
+    let res=client.request(method_name(method),url,headers,body,2097152,time::Duration::from_secs(u64(seconds))).await?;
+    deliver(res.status,res.headers.as_slice(),res.body.as_slice());
+    core::Result::Ok(())
+}
+#[export]
+async fn relay_send(method:u32,seconds:u32)->i64 {
+    if let core::Result::Err(e)=send(method,seconds).await {
+        deliver(0,"",problem(e));
+        return -1i64;
+    }
+    0i64
+}
+
+fn read_field(ui:*mut Desktop,id:u32)->&[u8] {
+    let mut n=0usize;
+    let p=field(ui,id,&mut n);
+    ffi::from_raw_parts(p,n)
+}
+
+fn open(ui:*mut Desktop,s:&mut State,id:u32) {
+    s.active=id;
+    s.timeout=15;
+    s.method=0;
+    s.tab=0;
+    s.pane=0;
+    s.dialog=0;
+    s.status=0;
+    s.bytes=0;
+    s.elapsed=0;
+    if id==1 {
+        draft(ui,"Service health","demo://local/v1/health","Accept: application/json\nX-Client: Relay","");
+    } else if id==2 {
+        s.method=1;
+        s.tab=1;
+        draft(ui,"Echo payload","demo://local/v1/echo","Content-Type: application/json","{\n  \"message\": \"Hello, Deox!\"\n}");
+    } else if id==3 {
+        draft(ui,"Missing route","demo://local/v1/missing","Accept: application/json","");
+    } else if id>=100 {
+        s.method=load_saved(ui,id-100,&mut s.timeout);
+    } else {
+        draft(ui,"","","","");
+    }
+}
+
+// 1 starts a request, 2 cancels it, 3 resets the response.
+#[export]
+fn relay_action(ui:*mut Desktop,s:&mut State,a:u32)->u32 {
+    if s.busy!=0 {
+        if a==5 {s.busy=0;note(ui,"Request cancelled");return 2;}
+        return 0;
+    }
+    note(ui,"");
+    if a<=4 || (a>=100 && a<100+s.saved) {
+        open(ui,s,if a==4 {0u32} else {a});
+        return 3;
+    }
+    if a==5 {
+        s.dialog=0;
+        let url=str::trim(read_field(ui,0));
+        if url.len()==0 {note(ui,"Enter a URL first");return 0;}
+        s.busy=1;
+        s.pane=0;
+        return 1;
+    }
+    if a==6 {s.dialog=if s.dialog==1 {0u32} else {1u32};}
+    if a==7 {s.dialog=2;}
+    if a==8 {s.dialog=0;}
+    if a==9 {s.dialog=3;}
+    if a>=10 && a<=12 {s.tab=a-10;s.dialog=0;}
+    if a>=20 && a<=22 {s.pane=a-20;}
+    if a>=30 && a<36 {s.method=a-30;s.dialog=0;}
+    if a==40 {s.timeout=5;} else if a==41 {s.timeout=15;} else if a==42 {s.timeout=30;} else if a==43 {s.timeout=60;}
+    if a==50 {
+        if copy_response(ui,s.pane) {note(ui,"Copied to clipboard");} else {note(ui,"Clipboard unavailable");}
+    }
+    if a==51 && s.dialog==2 {
+        if str::trim(read_field(ui,3)).len()==0 || str::trim(read_field(ui,0)).len()==0 {
+            note(ui,"Name and URL are required");
+            return 0;
+        }
+        let index=if s.active>=100 {s.active-100} else {s.saved};
+        if persist_request(ui,index,s.method,s.timeout,false) {
+            s.active=100+index;
+            if index==s.saved {s.saved+=1;}
+            s.dialog=0;
+            note(ui,"Saved locally");
+        }
+    }
+    if a==52 && s.dialog==3 && s.active>=100 {
+        if persist_request(ui,s.active-100,0,0,true) {
+            s.saved-=1;
+            open(ui,s,0);
+            note(ui,"Request removed");
+            return 3;
+        }
+    }
+    0
+}
+
+fn tab(ui:*mut Desktop,id:u32,title:&[u8],selected:bool) {
+    control(ui,id,title,if selected {"selected"} else {"tab"});
+}
+fn item(ui:*mut Desktop,s:&State,id:u32,title:&[u8]) {
+    control(ui,id,title,if s.active==id {"active"} else {"item"});
+}
+
+fn library(ui:*mut Desktop,s:&State) {
+    panel(ui,"sidebar");
+    panel(ui,"row");
+    label(ui,"↗","logo");
+    label(ui,"Relay","brand");
+    panel(ui,"end");
+    control(ui,4,"＋   New request","new");
+    label(ui,"PLAYGROUND","section");
+    item(ui,s,1,"GET   Service health");
+    item(ui,s,2,"POST   Echo payload");
+    item(ui,s,3,"GET   Missing route");
+    label(ui,"SAVED REQUESTS","section");
+    panel(ui,"library");
+    if s.saved==0 {label(ui,"Save requests to reuse them here.","hint");}
+    for i in 0u32..s.saved {
+        item(ui,s,100+i,read_field(ui,100+i));
+    }
+    panel(ui,"end");
+    label(ui,"●   Local workspace","local");
+    panel(ui,"end");
+}
+
+fn title(ui:*mut Desktop,s:&State) {
+    panel(ui,"row");
+    let name=read_field(ui,3);
+    if s.active==0 || name.len()==0 {label(ui,"New request","title");}
+    else {label(ui,name,"title");}
+    panel(ui,"spacer");
+    label(ui,read_field(ui,4),"notice");
+    if s.active>=100 {control(ui,9,"Delete","danger");}
+    control(ui,7,if s.active>=100 {"Save changes"} else {"Save request"},"outline");
+    panel(ui,"end");
+    if s.dialog==2 {
+        panel(ui,"row");
+        editor(ui,3,"Request name");
+        control(ui,8,"Cancel","tab");
+        control(ui,51,"Save","send");
+        panel(ui,"end");
+        label(ui,"Stored locally in plain text, including URL, headers and body. Avoid saving secrets.","warning");
+    }
+    if s.dialog==3 {
+        panel(ui,"row");
+        label(ui,"Delete this saved request?","warning");
+        control(ui,8,"Cancel","tab");
+        control(ui,52,"Delete permanently","danger");
+        panel(ui,"end");
+    }
+}
+
+fn request(ui:*mut Desktop,s:&State) {
+    panel(ui,"row");
+    let method=fmt::format("{}   ▾",method_name(s.method));
+    control(ui,6,method.as_bytes(),"method");
+    editor(ui,0,"https://example.com/api");
+    if s.busy==0 {control(ui,5,"Send   ↗","send");}
+    else {control(ui,5,"Cancel","danger");}
+    panel(ui,"end");
+    if s.dialog==1 {
+        panel(ui,"row");
+        for i in 0u32..6u32 {tab(ui,30+i,method_name(i),i==s.method);}
+        panel(ui,"end");
+    }
+    panel(ui,"card");
+    panel(ui,"row");
+    tab(ui,10,"Headers",s.tab==0);
+    tab(ui,11,"Body",s.tab==1);
+    tab(ui,12,"Settings",s.tab==2);
+    panel(ui,"spacer");
+    let timeout=fmt::format("{} s timeout",s.timeout);
+    label(ui,timeout.as_bytes(),"muted");
+    panel(ui,"end");
+    if s.tab==0 {editor(ui,1,"Name: value");}
+    if s.tab==1 {editor(ui,2,"Enter a request body");}
+    if s.tab==2 {
+        panel(ui,"settings");
+        label(ui,"Request timeout","muted");
+        tab(ui,40,"5 s",s.timeout==5);
+        tab(ui,41,"15 s",s.timeout==15);
+        tab(ui,42,"30 s",s.timeout==30);
+        tab(ui,43,"60 s",s.timeout==60);
+        panel(ui,"end");
+    }
+    panel(ui,"end");
+}
+
+fn status_name(code:u32)->&[u8] {
+    if code==200 {return "OK";}
+    if code==201 {return "Created";}
+    if code==204 {return "No Content";}
+    if code==400 {return "Bad Request";}
+    if code==401 {return "Unauthorized";}
+    if code==403 {return "Forbidden";}
+    if code==404 {return "Not Found";}
+    if code==500 {return "Server Error";}
+    ""
+}
+
+fn response(ui:*mut Desktop,s:&State) {
+    panel(ui,"response");
+    panel(ui,"row");
+    label(ui,"Response","heading");
+    if s.busy!=0 {label(ui,"Sending…","muted");}
+    if s.busy==0 && s.status>0 {
+        let code=fmt::format("{} {}",s.status,status_name(s.status));
+        label(ui,code.as_bytes(),if s.status<300 {"success"} else {"error"});
+        let stats=fmt::format("{} ms     ·     {} B",s.elapsed,s.bytes);
+        label(ui,stats.as_bytes(),"muted");
+    }
+    panel(ui,"spacer");
+    if s.busy==0 && s.status>0 {control(ui,50,"Copy","outline");}
+    panel(ui,"end");
+    panel(ui,"row");
+    tab(ui,20,"Pretty",s.pane==0);
+    tab(ui,21,"Raw",s.pane==1);
+    tab(ui,22,"Headers",s.pane==2);
+    panel(ui,"end");
+    panel(ui,"output");
+    panel(ui,"end");
+}
+
+#[export]
+fn relay_view(ui:*mut Desktop,s:&State) {
+    panel(ui,"shell");
+    library(ui,s);
+    panel(ui,"main");
+    title(ui,s);
+    request(ui,s);
+    response(ui,s);
+    panel(ui,"end");
+    panel(ui,"end");
+}

@@ -1,5 +1,7 @@
 # 用 Deox 编写 Plico 桌面界面
 
+[Relay 桌面 HTTP 客户端](../examples/relay/README.md) 展示了可编辑表单、异步请求、取消、窗口唤醒和本地保存。运行 `pixi run relay` 即可启动。
+
 如需只封装业务使用的 Rust 控件，可以直接依赖 `plico-tree`。见[自动生成绑定的无窗口按钮示例](bridge.md#plico)。以下介绍完整宿主。
 
 [计数器](../examples/plico/src/main.dx) 用 Deox 声明布局、文字、按钮和业务状态。Rust 宿主通过 Plico 的 `TreeView`、桌面事件循环和 wgpu 绘制界面。编译器与宿主分属两个 Cargo 工程。单独编译 Deox 无需桌面依赖。
