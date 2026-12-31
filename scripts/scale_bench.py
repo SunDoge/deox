@@ -157,6 +157,45 @@ def command(args, rust):
     return [args.deox, "build", "main.dx", "--timings", "-o", "app", "-O2" if args.release else "-O0"]
 
 
+def cache_size(args, case):
+    # One persistent cache per compiler. Count hard-linked files once and
+    # keep the application binary and the generated sources outside it.
+    results = {}
+    for lang in (["deox", "rust"] if args.rust else ["deox"]):
+        rust = lang == "rust"
+        with TemporaryDirectory(prefix="deox-size-") as tmp:
+            root = Path(tmp)
+            project(root, case, rust)
+            cache = root / "cache"
+            cache.mkdir()
+            cmd = command(args, rust)
+            if rust:
+                cmd.append(f"-Cincremental={cache}")
+            else:
+                cmd.extend(["--cache-dir", cache])
+                if not (args.release or args.object_cache):
+                    cmd.append("--function-cache")
+            rows = results[lang] = []
+            for i in range(args.cache_edits + 1):
+                if i:
+                    case.edit(root, rust, i)
+                result = build(cmd, root, case, i)
+                files = {}
+                for path in cache.rglob("*"):
+                    if path.is_file():
+                        info = path.stat()
+                        files[info.st_dev, info.st_ino] = info.st_size
+                rows.append(dict(edits=i, cache_bytes=sum(files.values()), files=len(files), **result))
+            first, last = rows[0], rows[-1]
+            print(
+                f"{case.workload:<12} {lang:<5} {first['cache_bytes'] / 2**20:>10.3f} "
+                f"{last['cache_bytes'] / 2**20:>10.3f} {last['files']:>6} "
+                f"{last['binary_bytes'] / 2**20:>10.3f}",
+                flush=True,
+            )
+    return dict(**asdict(case), results=results)
+
+
 def trial(args, root, case, iteration, rust):
     with TemporaryDirectory(dir=root) as cache:
         case.edit(root, rust, 0)
@@ -267,8 +306,14 @@ def main():
         action="store_true",
         help="factor graphics operations into shared functions to raise call density",
     )
-    p.add_argument("--release", action="store_true", help="time cold -O2 builds only")
+    p.add_argument("--release", action="store_true", help="use -O2 (cold builds for timings)")
     p.add_argument("--cold-only", action="store_true", help="skip incremental runs")
+    p.add_argument(
+        "--cache-edits", type=int, metavar="N", help="measure cache bytes across N edits"
+    )
+    p.add_argument(
+        "--object-cache", action="store_true", help="omit --function-cache for Debug --cache-edits"
+    )
     p.add_argument("--out", type=Path, default=Path("target/scale-bench.json"))
     p.add_argument(
         "--runtime",
@@ -276,6 +321,10 @@ def main():
         help="compare execution of single-module and automatic -O2 builds over 3000 loops",
     )
     args = p.parse_args()
+    if args.cache_edits is not None and (args.cache_edits < 1 or args.runtime or args.cold_only):
+        p.error("--cache-edits needs a positive count and cannot use --runtime or --cold-only")
+    if args.object_cache and (args.cache_edits is None or args.release):
+        p.error("--object-cache requires Debug --cache-edits")
     if args.runtime:
         args.release = True
     args.deox = args.deox.resolve()
@@ -304,7 +353,11 @@ def main():
         if not args.rustc:
             p.error("--rust requires a Rust compiler")
         report["rustc"] = sp.check_output([args.rustc, "-vV"], text=True)
-    if args.runtime:
+    if args.cache_edits:
+        report.pop("rounds")
+        report.update(cache_edits=args.cache_edits, object_cache=args.object_cache or args.release)
+        print("workload     lang   first MiB  final MiB  files    app MiB")
+    elif args.runtime:
         print("workload     build        bytes   runtime ms")
     else:
         print(
@@ -324,8 +377,9 @@ def main():
         cases = [
             Case("chain", n, live) for n in args.sizes for live in ([n, PAGE] if n > PAGE else [n])
         ]
+    measure = cache_size if args.cache_edits else runtime if args.runtime else sample
     for case in cases:
-        report["cases"].append(runtime(args, case) if args.runtime else sample(args, case))
+        report["cases"].append(measure(args, case))
         args.out.write_text(json.dumps(report, indent=2) + "\n")
 
 

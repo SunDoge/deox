@@ -64,6 +64,23 @@
 
 这些样本的自动分组版本相对同版单组多用约 0.9%–2.3% 运行时间，文件大约 3.4%–6.2%。不同编译器的运行库链接与符号保留不同，文件大小只在 Deox 两种设置之间比较。
 
+## 增量缓存占用
+
+在全量高调用密度组里，使用一个空缓存目录完成首次编译，再连续修改同一个常量。每次都运行并验证产物。下表以 MiB 统计缓存文件的逻辑字节数，硬链接去重。输出目录中的应用程序单列。未计入编译器、工具链、Cargo 依赖、源码、临时文件和操作系统缓存。
+
+| 构建方式 | 编辑次数 | 初次缓存 | 最终缓存 | 最终文件数 | 应用程序 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 发行版 Debug 函数缓存 | 20 | 8.36 | 8.36 | 1 | 5.63 |
+| Pixi 开发版 Debug 函数缓存 | 20 | 13.98 | 13.98 | 2 | 5.62 |
+| 发行版 Debug 普通目标文件缓存 | 20 | 7.90 | 11.06 | 90 | 5.63 |
+| rustc Debug 增量 | 20 | 86.25 | 86.27 | 260 | 7.30 |
+| 发行版 `-O2` 普通目标文件缓存 | 5 | 1.04 | 1.67 | 23 | 0.95 |
+| rustc `-O2` 显式启用增量 | 5 | 88.59 | 88.61 | 517 | 5.35 |
+
+Deox 默认关闭编译缓存。Debug 加 `--cache-dir` 和 `--function-cache` 时，一个入口的最新函数归档占用一个 `.dxf` 文件。Pixi 直接链接会再保存一份可执行文件。原先每次改动都新建一个 `.dxe`，上述 20 次编辑累计到 126.46 MiB。现在同一工具链、入口和构建模式会替换上一次链接快照。依然校验目标文件内容、链接参数和依赖文件。旧编译器留下的缓存不会自动删除。
+
+本次编辑没有改变目标文件的大小。增加代码、入口或更换工具链仍可能增加占用。只传 `--cache-dir` 时，目标文件与索引会保留多个版本，尚无总容量上限。Deox 修改后仍重跑前端，rustc 缓存还包括编译查询等中间数据。这里的数字不代表完整的 Cargo `target/` 或 Plico 宿主的占用。
+
 ## 复测
 
 本机为 Debian 13、Linux x86-64、24 个可用 CPU。Deox 使用 release 模式构建的发行版驱动和 LLVM/Clang 23.1.7。直接运行 rustc 1.101.0，LLVM 23.1.8，使用 Rust 2024 edition，`-Copt-level=0` 或 `2`、`-Cdebuginfo=0`、`-Coverflow-checks=off`，关闭溢出检查用来匹配 Deox 的 i32 加乘语义。两个工具链均使用默认目标及其正常的链接流程。冷构建不启用编译器增量缓存。增量分别传入 `--function-cache --cache-dir` 和 `-Cincremental`，每轮新建缓存目录。
@@ -80,6 +97,10 @@ pixi run --locked python -B scripts/scale_bench.py --graphics --rust --release -
 pixi run --locked python -B scripts/scale_bench.py --graphics --dense --rust --out target/dense-debug.json
 pixi run --locked python -B scripts/scale_bench.py --graphics --dense --rust --release --out target/dense-release.json
 pixi run --locked python -B scripts/scale_bench.py --graphics --dense --rust --runtime --rounds 13 --out target/dense-runtime.json
+pixi run --locked python -B scripts/scale_bench.py --graphics all --dense --rust --cache-edits 20 --out target/cache-debug.json
+pixi run --locked python -B scripts/scale_bench.py --graphics all --dense --object-cache --cache-edits 20 --out target/cache-object.json
+pixi run --locked python -B scripts/scale_bench.py --graphics all --dense --release --rust --cache-edits 5 --out target/cache-release.json
+env -u DEOX pixi run --locked scale-bench --graphics all --dense --cache-edits 20 --out target/cache-pixi.json
 ```
 
 已有发行包时可直接指定 `--deox /path/to/deox`。开发时也可取消 `DEOX` 后运行 `pixi run --locked scale-bench --graphics small --rust --rounds 1` 快速校验生成器。开发版的链接器选择可能和发行包不同。省略 `--graphics` 则测量算术函数链及只使用首个模块的情形。后者会触发 Deox 的按需导入，Rust 的 `mod` 仍加载各文件，该数据没有用于上面的对比。
