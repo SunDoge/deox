@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/SunDoge/deox/compare/v0.1.0...v0.1.1) - 2026-12-31
+
+### Added
+
+- *(std)* support Git-pinned modules and add file, path, ASCII and hex APIs
+
+### Fixed
+
+- *(llvm)* link the debug worker with pinned LLD on release runners
+
 ## 0.1.0
 
 首个预览版本。发布目标为 Linux x86-64 上运行的编译器。语言、标准库、缓存格式和工具接口仍可能调整。
