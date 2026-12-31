@@ -39,7 +39,7 @@ enum ExprMode {
 
 pub fn parse(
     src: &str,
-    file: impl Fn(usize) -> u32,
+    mut file: impl FnMut(usize) -> u32,
     target: Option<crate::target::Target>,
     debug: bool,
     all: bool,

@@ -190,6 +190,26 @@ fn flag(out: &mut Vec<Assign>, flags: &[Option<Local>], l: Local, v: bool) {
     }
 }
 pub fn elaborate(m: &mut Mir, plan: Plan, lifetime: bool) {
+    // Most functions never need a runtime drop flag. Keep their assignment
+    // buffers in place, including cleanup at unreachable program points.
+    if !plan.conditional.contains(&true) {
+        for (bb, points) in m.blocks.iter_mut().zip(plan.drops) {
+            let mut bits = points.into_iter();
+            bb.assigns.retain_mut(|Assign(_, r)| {
+                let state = bits.next().unwrap();
+                match r {
+                    Rvalue::End => lifetime,
+                    Rvalue::Clean if state == LIVE => {
+                        *r = Rvalue::Drop(None);
+                        true
+                    }
+                    Rvalue::Clean => false,
+                    _ => true,
+                }
+            });
+        }
+        return;
+    }
     let flags: Vec<_> = plan
         .conditional
         .into_iter()

@@ -892,20 +892,57 @@ fn reusable(
     for &used in &live.functions {
         base.update(&[used as u8]);
     }
-    let mut hashes = vec![base; groups];
+    let mut members = vec![Vec::new(); groups];
     let mut membership = vec![0; module.len()];
-    let mut buf = Vec::new();
     for (n, (i, m)) in definitions.into_iter().enumerate() {
         let group = DebugGroups::group(&m.sig.name, first + n, count);
         membership[i] = group;
-        buf.clear();
-        bincode::serialize_into(&mut buf, m).ok()?;
-        hashes[group].update(&buf);
+        members[group].push(m);
     }
-    let keys = hashes
-        .iter()
-        .map(|h| *h.finalize().as_bytes())
-        .collect::<Vec<_>>();
+    let mut keys = vec![[0; 32]; groups];
+    // A key covers the original ordered stream of MIR for exactly one
+    // partition. Never let scheduling or CPU count affect the cache format.
+    let digest = |start: usize, out: &mut [[u8; 32]]| {
+        let mut buf = Vec::new();
+        for (key, group) in out.iter_mut().zip(&members[start..]) {
+            let mut hash = base.clone();
+            for m in group {
+                buf.clear();
+                bincode::serialize_into(&mut buf, m).ok()?;
+                hash.update(&buf);
+            }
+            *key = *hash.finalize().as_bytes();
+        }
+        Some(())
+    };
+    let workers = if count >= 1024 {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+    } else {
+        1
+    };
+    if workers == 1 {
+        digest(0, &mut keys)?;
+    } else {
+        std::thread::scope(|scope| {
+            let width = groups.div_ceil(workers);
+            let mut tasks = Vec::new();
+            for (i, chunk) in keys.chunks_mut(width).enumerate() {
+                if i + 1 == groups.div_ceil(width) {
+                    digest(i * width, chunk)?;
+                } else {
+                    tasks.push(
+                        std::thread::Builder::new()
+                            .spawn_scoped(scope, move || digest(i * width, chunk))
+                            .ok()?,
+                    );
+                }
+            }
+            for task in tasks {
+                task.join().unwrap()?;
+            }
+            Some(())
+        })?;
+    }
     let mask = cache.reuse_groups(&keys);
     Some(
         membership

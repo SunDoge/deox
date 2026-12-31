@@ -703,14 +703,14 @@ fn grouped_ir_reuses_clean_members_and_rechecks_edits() {
     let p = Project::new("group-ir");
     p.write("src/helper.dx", "pub fn delta(x:i32)->i32{x+1}");
     let mut src = String::from("import app::helper; extern fn getpid()->i32;\n");
-    for i in 0..140 {
+    for i in 0..1030 {
         src += &format!("fn f{i}(x:i32)->i32{{x+1}}\n");
     }
     src += "fn main()->i32{let p=getpid();let mut n=p;";
-    for i in 0..140 {
+    for i in 0..1030 {
         src += &format!("n=f{i}(n);");
     }
-    src += "helper::delta(n)-p-99}";
+    src += "helper::delta(n)-p-989}";
     p.write("src/main.dx", &src);
     let first = p.build(&[], 42);
     for n in [2, 3, 1] {
@@ -720,7 +720,7 @@ fn grouped_ir_reuses_clean_members_and_rechecks_edits() {
         );
         let log = p.build(&[], 41 + n);
         if first.contains("LLVM debug codegen") {
-            assert!(log.contains("IR groups skipped: 3"), "{log}");
+            assert!(log.contains("IR groups skipped: 17"), "{log}");
         }
     }
     p.write("app", "corrupt");

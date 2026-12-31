@@ -290,9 +290,20 @@ fn compile_module(
         let (path, src, offset) = sources.location(span.start);
         diagnostic(path, src, offset, &msg)
     };
+    // Lexer offsets are monotone, including the final EOF token.
+    let mut file = 0;
     let ast = parse::parse(
         src,
-        |offset| sources.file(offset),
+        |offset| {
+            while sources
+                .files
+                .get(file + 1)
+                .is_some_and(|(start, _)| *start <= offset)
+            {
+                file += 1;
+            }
+            file as u32
+        },
         sources.target,
         sources.debug,
         sources.all,
