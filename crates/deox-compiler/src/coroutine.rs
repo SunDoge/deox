@@ -80,6 +80,7 @@ pub fn expand(types: &mut Types, functions: &mut Vec<Function>, bodies: Vec<usiz
         let elem = types.intern(frame);
         for (op, mutable, output) in [
             ("poll", true, Ty::Bool),
+            ("step", true, Ty::U8),
             ("result", !types.copy(ret), ret),
             ("await", true, ret),
         ] {

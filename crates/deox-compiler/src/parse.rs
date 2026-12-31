@@ -1201,6 +1201,7 @@ impl<'a> Parser<'a> {
                 matches!(first, "if" | "$selected" | "match" | "try" | "comptime")
             }
             Kind::Builtin(Builtin::Fields(_) | Builtin::Eval, _) => first == "comptime",
+            Kind::Builtin(Builtin::Select, _) => first == "select",
             _ => false,
         }
     }
@@ -1278,6 +1279,42 @@ impl<'a> Parser<'a> {
             let body = self.block(d + 1)?;
             height += block_height(&body);
             Kind::Try(body, hint)
+        } else if mode != ExprMode::BeforeBlock
+            && self.at("select")
+            && self.tokens[self.pos + 1].text == "{"
+        {
+            self.pos += 2;
+            let mut args = vec![];
+            while !self.eat("}") {
+                let binding = self.name()?;
+                self.need("=")?;
+                let task = self.expr(0, d + 1)?;
+                self.need("=>")?;
+                let block = self.at("{");
+                let body = if block {
+                    self.block(d + 1)?
+                } else {
+                    tail(self.expr(0, d + 1)?)
+                };
+                // Each arm becomes one level of the result dispatch.
+                height = height.max(1 + args.len() / 2 + task.info.max(block_height(&body)));
+                if height > 128 {
+                    return Err(binding.1.error("E0002 select expression too deep"));
+                }
+                let span = binding.1.to(body.end);
+                args.push(task);
+                args.push(node(Kind::Lambda(vec![binding], body), span, 1));
+                if !self.eat(",") && !block && !self.at("}") {
+                    return Err(self
+                        .cur()
+                        .span
+                        .error("E0002 expected ',' between select arms"));
+                }
+            }
+            if args.is_empty() {
+                return Err(t.span.error("E0702 select requires at least one task"));
+            }
+            Kind::Builtin(Builtin::Select, args)
         } else if self.eat("match") {
             let scrutinee = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
             height += scrutinee.info;

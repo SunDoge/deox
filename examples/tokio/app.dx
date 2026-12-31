@@ -52,3 +52,26 @@ async fn receive(port:u16)->i64 {
     }
     -6i64
 }
+
+async fn cooperative()->i64 {
+    yield_now();
+    42i64
+}
+
+// Both timers register the same parent waker. The first ready branch
+// cancels the other timer before this expression returns.
+#[export]
+async fn race(ms:u64)->i64 {
+    select {
+        _ = wait_input(60000) => -1i64,
+        value = wait_input(ms) => value+40,
+    }
+}
+
+#[export]
+async fn mixed()->i64 {
+    select {
+        value = cooperative() => value,
+        _ = wait_input(60000) => -1i64,
+    }
+}

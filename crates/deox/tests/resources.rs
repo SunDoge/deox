@@ -499,3 +499,127 @@ fn async_owned_results_transfer_once_and_drop_on_cancel() {
     );
     assert!(ir(&bad).unwrap_err().contains("E0103"));
 }
+
+#[test]
+fn select_owns_frames_and_drops_before_arm() {
+    let src = format!(
+        "{PRE}{}",
+        r#"
+async fn pending(resource:R)->i32 {
+    let guard=R(8);
+    wait_for_wake();
+    100
+}
+async fn ready(resource:R)->R {resource}
+async fn choose()->i32 {
+    select {
+        n = pending(R(1)) => n,
+        value = ready(R(2)) => {
+            trace(9);
+            yield_now();
+            value.id+40
+        }
+        _ = pending(R(3)) => 0,
+    }
+}
+fn main()->i32 {
+    let mut t=choose();
+    assert(!poll(&mut t));
+    trace(7);
+    assert(poll(&mut t));
+    result(&t)
+}"#
+    );
+    assert!(!ir(&src).unwrap().contains("malloc"));
+    run("select_cleanup", &src, &[3, 8, 1, 9, 7, 2]);
+}
+
+#[test]
+fn select_cancel_and_loop() {
+    let src = format!(
+        "{PRE}{}",
+        r#"
+fn make(n:i32)->R {trace(n+10);R(n)}
+async fn later(resource:R)->i32 {yield_now();resource.id}
+async fn pair()->i32 {
+    select {
+        a = later(make(1)) => a,
+        b = later(make(2)) => b,
+    }
+}
+fn cancel() {
+    let mut t=pair();
+    assert(!poll(&mut t));
+}
+async fn race()->i32 {
+    let mut sum=0;
+    while sum<2 {
+        let v=pair().await;
+        sum+=v;
+    }
+    select {
+        _ = later(R(3)) => {trace(9);}
+        _ = later(R(4)) => {trace(0);}
+    }
+    sum+40
+}
+fn main()->i32 {
+    cancel();
+    trace(7);
+    let mut t=race();
+    let mut count=0;
+    while !poll(&mut t) {count+=1;}
+    assert(count==3);
+    result(&t)
+}"#
+    );
+    run(
+        "select_loop",
+        &src,
+        &[11, 12, 2, 1, 7, 11, 12, 1, 2, 11, 12, 1, 2, 3, 4, 9],
+    );
+}
+
+#[test]
+fn select_is_contextual() {
+    run(
+        "select_context",
+        r#"
+fn select(n:i32)->bool {n==42}
+async fn yes()->bool {true}
+async fn test()->i32 {
+    if (select {flag=yes()=>flag}) {42} else {0}
+}
+fn main()->i32 {
+    let mut task=test();
+    assert(poll(&mut task));
+    let select=select(result(&task));
+    if select {42} else {1}
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn select_diagnostics() {
+    for (body, err) in [
+        ("select {}", "E0702"),
+        ("let t=f(); select { x=t => x }", "E0702"),
+        ("select { x = 1 => x }", "E0702"),
+        ("select { x = f().await => x }", "E0702"),
+        ("select { x = f() => x, _ = f() => false }", "E0105"),
+        ("select { x = f() => x, _ = f() => x }", "E0102"),
+        ("select { x = f() => 1 y = f() => 2 }", "E0002"),
+    ] {
+        let src = format!(
+            "async fn f()->i32{{1}}async fn test()->i32{{{body}}}fn main()->i32{{let t=test();42}}"
+        );
+        assert!(ir(&src).unwrap_err().contains(err), "{body}");
+    }
+    assert!(
+        ir("async fn f()->i32{42} fn main()->i32{select {v=f()=>v}}")
+            .unwrap_err()
+            .contains("E0701")
+    );
+}

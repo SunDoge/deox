@@ -88,6 +88,41 @@ async fn exercise() {
     assert!(pending.await.unwrap_err().is_cancelled());
     assert_eq!(DROPS.load(Relaxed), 2, "cancel dropped the pending timer");
     println!("answer={answer}, timer polls={completed}, parked polls={parked}, dropped=2");
+
+    let before = POLLS.load(Relaxed);
+    assert_eq!(unsafe { dx::race(15) }.await, 42);
+    assert_eq!(
+        POLLS.load(Relaxed) - before,
+        4,
+        "one start and one wake per timer"
+    );
+    assert_eq!(DROPS.load(Relaxed), 4, "winner and loser released");
+    assert_eq!(unsafe { dx::mixed() }.await, 42);
+    assert_eq!(
+        DROPS.load(Relaxed),
+        5,
+        "cooperative wake beats parked timer"
+    );
+
+    let before = POLLS.load(Relaxed);
+    let both = task::spawn_local(unsafe { dx::race(60_000) });
+    while POLLS.load(Relaxed) == before {
+        task::yield_now().await;
+    }
+    time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(
+        POLLS.load(Relaxed) - before,
+        2,
+        "select must park without spinning"
+    );
+    both.abort();
+    assert!(both.await.unwrap_err().is_cancelled());
+    assert_eq!(
+        DROPS.load(Relaxed),
+        7,
+        "parent cancellation releases both timers"
+    );
+    println!("select wake, park and cancellation passed");
 }
 
 fn main() {

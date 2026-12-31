@@ -336,6 +336,7 @@ echo $?
 - `child().await` 在父帧内构造子任务。已有可变任务直接写 `task.await`，也可显式写 `(&mut task).await`。等待、取字段、调用方法和错误传播可连续写成 `request().await?.value()`。恢复时只重试待完成的轮询，参数表达式只执行一次。
 - 帧包含状态、参数、局部槽和析构标记，不需要独立调用栈或堆分配。退出作用域会取消未完成的任务，按逆序清理仍持有的资源。见 [取消与恢复测试](crates/deox/tests/resources.rs)。
 - 非泛型异步函数和固有方法可返回标量、`()` 或拥有数据且可移动的结构体和枚举。入口 main 保持同步。帧按值递归会报布局错误。借用的外部存储必须活到任务停止使用它，check 只提供有限的引用诊断。
+- 原生 `select { value = read() => value, _ = timeout() => 0 }` 等待首个就绪任务，进入分支前取消其他任务。见[轮询与析构规则](spec/async.md#原生-select)。
 - 原生目标可以导出异步函数并在 Rust 中直接 await。用 pixi run tokio-check 运行[双向 Tokio 示例](examples/tokio/app.dx)，验证定时器唤醒、嵌套等待和取消。详见[异步互操作](spec/async.md)。
 
 ## 地址稳定性

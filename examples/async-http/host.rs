@@ -40,11 +40,6 @@ fn main() {
             assert!(task.await.unwrap_err().is_cancelled());
             tokio::task::yield_now().await;
             println!("cancelled");
-            // Remain live until the server has observed EOF.
-            tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new()))
-                .await
-                .unwrap()
-                .unwrap();
         } else if mode == 10 {
             let first = tokio::task::spawn_local(unsafe { dx::fetch(port, mode) });
             let second = tokio::task::spawn_local(unsafe { dx::fetch(port, mode) });
@@ -55,6 +50,13 @@ fn main() {
                     .await
                     .unwrap();
             println!("{value}");
+        }
+        if matches!(mode, 6 | 11) {
+            // Remain live until the server has observed EOF.
+            tokio::task::spawn_blocking(|| std::io::stdin().read_line(&mut String::new()))
+                .await
+                .unwrap()
+                .unwrap();
         }
     });
 }

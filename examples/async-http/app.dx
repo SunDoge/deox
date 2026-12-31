@@ -57,6 +57,16 @@ async fn fetch(port:u16,mode:u8)->i64 {
         return code;
     }
     let timeout=if mode==4 || mode==9 {time::Duration::from_millis(200)} else {time::Duration::from_secs(3)};
+    if mode==11 {
+        let backup=fmt::format("http://localhost:{}/backup",port);
+        let first=select {
+            response = client.get(url.as_bytes(),64,timeout) => response,
+            response = client.get(backup.as_bytes(),64,timeout) => response,
+        };
+        let core::Result::Ok(res)=first else {return -13i64;};
+        assert(str::eq(res.body.as_slice(),"ok"));
+        return i64(res.status);
+    }
     if mode==7 {
         let result=client.request("POST",url.as_bytes(),"Content-Length: 1","x",64,timeout).await;
         assert(result is core::Result::Err(_));

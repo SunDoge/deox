@@ -208,6 +208,17 @@ impl Builder<'_> {
             // Only the definition-time Move pass sees unfolded constants.
             // Their private locals have no slots in the runtime function.
             Kind::Builtin(Builtin::Eval, _) => Rvalue::Builtin(Builtin::Eval, vec![], e.span),
+            Kind::Builtin(Builtin::SelectDrop, tasks) => {
+                // End ownership before entering the winning arm. Flow analysis
+                // clears drop flags, including cancellation after another await.
+                for task in tasks.iter().rev() {
+                    let Kind::Read(local) = task.kind else {
+                        unreachable!()
+                    };
+                    self.assign(b, local, Rvalue::Clean);
+                }
+                Rvalue::Use(Operand::Const(Value::Unit))
+            }
             Kind::Builtin(Builtin::Borrow(mutable), args) => {
                 let (base, path) = projection(&args[0]);
                 let (source, next) = self.inspect(base, e.span, b)?;

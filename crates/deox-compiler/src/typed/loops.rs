@@ -2,21 +2,21 @@
 //! its own lexical scope, so ordinary cleanup also covers break and return.
 use super::*;
 
-fn node(span: Span, info: Ty, kind: Kind<Local, Def, Ty>) -> ExprT {
+pub(super) fn node(span: Span, info: Ty, kind: Kind<Local, Def, Ty>) -> ExprT {
     Expr { span, info, kind }
 }
-fn binary(span: Span, op: Op, l: ExprT, r: ExprT) -> ExprT {
+pub(super) fn binary(span: Span, op: Op, l: ExprT, r: ExprT) -> ExprT {
     let t = if op == Op::Add { l.info } else { Ty::Bool };
     node(span, t, Kind::Binary(op, Box::new(l), Box::new(r)))
 }
-fn body(span: Span, stmts: Vec<Stmt<Local, Def, Ty>>) -> Body {
+pub(super) fn body(span: Span, stmts: Vec<Stmt<Local, Def, Ty>>) -> Body {
     Block {
         stmts,
         tail: None,
         end: span,
     }
 }
-fn conditional(span: Span, cond: ExprT, stmts: Vec<Stmt<Local, Def, Ty>>) -> ExprT {
+pub(super) fn conditional(span: Span, cond: ExprT, stmts: Vec<Stmt<Local, Def, Ty>>) -> ExprT {
     node(
         span,
         Ty::Unit,

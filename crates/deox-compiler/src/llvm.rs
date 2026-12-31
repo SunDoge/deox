@@ -753,6 +753,7 @@ impl Writer<'_> {
                             let (t, v) = if c
                                 || callback
                                 || f.name.starts_with("poll.")
+                                || f.name.starts_with("step.")
                                 || f.name.starts_with("result.")
                             {
                                 self.access(m, *a)

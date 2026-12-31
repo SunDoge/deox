@@ -111,6 +111,22 @@ def check(exe, tls, ca):
                 request(other.makefile("rb"))
                 other.sendall(ok)
                 c.sendall(ok)
+        # One client races two downloads. Leave the first body pending.
+        # The host stays alive until the losing connection reaches EOF.
+        with run(exe, listener, 11, 200, ca) as c:
+            other, _ = listener.accept()
+            with other:
+                other.settimeout(4)
+                paths = set()
+                for peer in (c, other):
+                    with peer.makefile("rb") as f:
+                        paths.add(f.readline().split()[1])
+                        while f.readline() not in (b"", b"\r\n"):
+                            pass
+                assert paths == {b"/test", b"/backup"}
+                c.sendall(chunked + b"2\r\nok\r\n")
+                other.sendall(ok)
+                assert c.recv(1) == b""
         for mode in (4, 6):
             with run(exe, listener, mode, -2 if mode == 4 else "cancelled", ca) as c:
                 request(c.makefile("rb"))

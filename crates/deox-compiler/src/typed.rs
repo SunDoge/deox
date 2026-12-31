@@ -1,6 +1,7 @@
 mod closures;
 mod format;
 mod loops;
+mod select;
 mod sites;
 use crate::{syntax::*, traits::Solver};
 use std::collections::HashMap;
@@ -1471,6 +1472,7 @@ impl<'a> Checker<'a> {
                 return integer(v, suffix.or(hint), e.span, self.types.layout());
             }
             Kind::Builtin(Builtin::Format(sink), args) => return self.format(sink, args, e.span),
+            Kind::Builtin(Builtin::Select, args) => return self.select(args, e.span, hint),
             Kind::Builtin(Builtin::For(inclusive), args) => {
                 return self.for_loop(args, inclusive, e.span);
             }

@@ -561,6 +561,9 @@ pub enum Builtin {
     Cast(Ty),
     Assert,
     Arithmetic(Op),
+    // Internal to parsing/type checking and MIR construction respectively.
+    Select,
+    SelectDrop,
 }
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Storage {
