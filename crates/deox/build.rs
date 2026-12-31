@@ -122,7 +122,8 @@ fn main() {
 }
 
 // Build against the pinned LLVM archives, but link the worker against the
-// host C runtime. Using Conda's ld here mixes its sysroot with host headers.
+// host C runtime. Pin LLD even on hosts with no /usr/bin/ld.lld: falling
+// back to BFD can produce a worker that crashes on the first codegen unit.
 fn debug_worker() -> Option<PathBuf> {
     let prefix = PathBuf::from(env::var_os("CONDA_PREFIX")?);
     let config = prefix.join("bin/llvm-config");
@@ -136,12 +137,15 @@ fn debug_worker() -> Option<PathBuf> {
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    let mut cc = Command::new("/usr/bin/cc");
-    cc.env("PATH", "/usr/bin:/bin");
-    if std::path::Path::new("/usr/bin/ld.lld").is_file() {
-        cc.arg("-fuse-ld=lld");
-    }
-    let result = cc
+    println!(
+        "cargo:rerun-if-changed={}",
+        prefix.join("bin/ld.lld").display()
+    );
+    let result = Command::new("/usr/bin/cc")
+        .env("PATH", "/usr/bin:/bin")
+        .arg("-B")
+        .arg(prefix.join("bin"))
+        .arg("-fuse-ld=lld")
         .args(["-O2", "-pthread", "-I"])
         .arg(prefix.join("include"))
         .args(["src/debug_llvm.c", "-o"])

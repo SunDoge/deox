@@ -2,7 +2,9 @@
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
+import tempfile
 
 
 def output(*args):
@@ -37,3 +39,13 @@ for key in ("DEOX_DEBUG_WORKER", "DEOX_WASM_WORKER"):
     if "libllvm" in deps.lower() or "liblld" in deps.lower():
         raise SystemExit(f"{worker} depends on shared LLVM or LLD libraries: {deps}")
     print(worker.name, f"{worker.stat().st_size / 2**20:.1f} MiB", "static LLVM")
+
+# A successful static link alone does not prove the worker can emit an object.
+with tempfile.TemporaryDirectory() as tmp:
+    batch = Path(tmp) / "probe"
+    ir = b"define i32 @probe() { ret i32 42 }\n"
+    batch.write_bytes(struct.pack("=Q", len(ir)) + ir + b"\0")
+    data = subprocess.check_output([workers["DEOX_DEBUG_WORKER"], batch])
+    if data[8:12] != b"\x7fELF" or struct.unpack("=Q", data[:8])[0] != len(data) - 8:
+        raise SystemExit("Native LLVM worker did not emit a valid ELF record")
+    print("Native LLVM codegen probe passed")

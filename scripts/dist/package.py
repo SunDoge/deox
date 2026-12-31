@@ -195,7 +195,7 @@ def smoke(archive, tmp):
         sys.exit(f"Expected missing Wasm toolchain diagnostic: {missing.stderr}")
     smoke_wasm(dx, tmp, path=os.environ["PATH"])
     run("build", ROOT / "examples/pick.dx", "--emit", "obj", "--function-cache",
-        "--cache-dir", "cache", "-o", "cached.o", path="/usr/bin:/bin")
+        "--cache-dir", "cache", "-o", "cached.o", path=os.environ["PATH"])
     run("build", ROOT / "examples/pick.dx", "-o", "pick", path="/usr/bin:/bin")
     if sp.run([tmp / "pick"], env={}, check=False).returncode != 42:
         sys.exit("Native smoke test failed")
