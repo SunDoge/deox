@@ -1,10 +1,10 @@
 //! Each source file owns a namespace. Keep offsets into the composite
 //! buffer so parser and MIR diagnostics can point back to each original file.
+use deox_std::bundled;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
-include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
 pub struct HeaderRequest<'a> {
     pub name: &'a str,

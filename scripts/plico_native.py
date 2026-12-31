@@ -131,7 +131,7 @@ def compiler():
             paths = dependencies(binary.with_suffix(".d"))
             paths.extend(ROOT / p for p in ("Cargo.toml", "crates/deox/Cargo.toml",
                          "crates/deox/build.rs", "crates/deox-compiler/Cargo.toml",
-                         "crates/deox-compiler/build.rs", "lib", "pixi.lock"))
+                         "lib/Cargo.toml", "lib/build.rs", "lib", "pixi.lock"))
             remember(stamp, binary, key, paths)
     return binary
 
