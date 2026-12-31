@@ -410,11 +410,13 @@ match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 - 没有外层 try 块时，`?` 可从返回兼容类型的函数提前返回。闭包可在返回类型明确时使用 `?`，也可以使用自己的 try 块。协程可以在块内暂停和恢复。
 - 允许转移可移动资源的所有权。暂不支持带自定义析构钩子的外层枚举、自动错误转换或自定义 Try 实现。
 
-## BLAKE3
+## 文件、路径和编码
 
 - [std::ascii](lib/ascii.dx) 提供单字节判断与大小写转换。[std::encoding::hex](lib/encoding/hex.dx) 直接读写调用者提供的缓冲区，错误时保持输出不变。
 - [std::path](lib/path.dx) 只按 `/` 做路径分解与拼接，保留 `..`，不访问磁盘，也不解析 Windows 盘符。
 - [std::fs](lib/fs.dx) 提供同步文件读写、追加和带上限的读取。`File` 实现 `io::Read` 和 `io::Write`。写入时建议显式调用 `close()` 检查延迟错误。`fs::write` 会创建或截断文件。路径采用 C 运行库的窄字节表示，拒绝内部 NUL。见[下游项目测试](tests/fixtures/std_project.dx)。
+
+## BLAKE3
 
 `import std::blake3;` 提供纯 Deox 标量 BLAKE3，支持分段输入、带密钥哈希、密钥派生和可变长度输出。见[示例](examples/blake3.dx)和[接口、测试向量与开发循环基准](spec/blake3.md)。
 
