@@ -279,6 +279,9 @@ pub struct Types {
     // State needed to parse an edited function independently of its siblings.
     #[serde(skip)]
     pub(crate) specialized: std::collections::HashSet<usize>,
+    // Field declaration span -> literal. Only used by concrete field expansion.
+    #[serde(skip)]
+    pub(crate) serde_names: std::collections::HashMap<usize, usize>,
     pub(crate) parser_extensions: bool,
     pub(crate) formats: crate::format::Forwards,
     pub(crate) body_literals: std::collections::HashMap<usize, std::ops::Range<usize>>,

@@ -479,3 +479,26 @@ fn specialized_fields_are_checked_after_substitution() {
         assert!(err.contains(code), "{err}");
     }
 }
+
+#[test]
+fn serde_names_are_unique_after_renaming() {
+    for fields in [
+        r#"#[serde(rename = "b")] a:i32, b:i32"#,
+        r#"a:i32, #[serde(rename = "a")] b:i32"#,
+        r#"#[serde(rename = "x")] a:i32, #[serde(rename = "x")] b:i32"#,
+        r#"#[serde(rename = "x")] #[serde(rename = "y")] a:i32"#,
+        r#"#[serde(rename = 12)] a:i32"#,
+    ] {
+        let err = ir(&format!("struct A{{{fields}}} fn main()->i32{{0}}")).unwrap_err();
+        assert!(err.contains("E0606"), "{err}");
+    }
+    ir(r#"struct A {#[serde(rename = "wire-name")] x:i32}
+        #[specialize] fn inspect<T>(){
+            comptime for f in #fields(T){
+                assert(f.name.len()==1);
+                assert(f.serde_name.len()==9);
+            }
+        }
+        fn main()->i32{inspect::<A>();0}"#)
+    .unwrap();
+}

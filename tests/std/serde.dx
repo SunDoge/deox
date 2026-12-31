@@ -161,3 +161,35 @@ fn downstream_adapter() {
     };
     assert(str::eq(decoded.value.as_bytes(), "abc"));
 }
+
+struct Renamed {
+    #[serde(rename = "user-id")]
+    pub user_id: u32,
+    #[serde(rename = "display name")]
+    pub display: mem::String
+}
+
+#[test]
+fn rename_across_formats() {
+    let core::Result::Ok(value) =
+        json::decode::<Renamed>("{\"display name\":\"Ada\",\"user-id\":7}") else {
+        assert(false);
+        return;
+    };
+    assert(value.user_id == 7);
+    let core::Result::Ok(s) = form::encode(&value) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(s.as_bytes(), "user-id=7&display+name=Ada"));
+    let core::Result::Ok(copy) = form::decode::<Renamed>(s.as_bytes()) else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(text) = json::encode(&copy) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(text.as_bytes(), "{\"user-id\":7,\"display name\":\"Ada\"}"));
+    assert(json::decode::<Renamed>("{\"display\":\"Ada\",\"user_id\":7}") is core::Result::Err(_));
+}

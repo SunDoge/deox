@@ -1,0 +1,293 @@
+import std::encoding::json_stream as stream;
+import std::encoding::json;
+import std::core;
+import std::io;
+import std::memory as mem;
+import std::str;
+
+struct Input {
+    bytes: &[u8],
+    step: usize,
+    at: usize
+}
+
+impl io::Read for Input {
+    fn read(&mut self, dst: &mut [u8]) -> core::Result<usize, io::Error> {
+        let mut n = self.bytes.len() - self.at;
+        if n > self.step {
+            n = self.step;
+        }
+        if n > dst.len() {
+            n = dst.len();
+        }
+        for i in 0usize..n {
+            dst[i] = self.bytes[self.at + i];
+        }
+        self.at += n;
+        core::Result::Ok(n)
+    }
+}
+
+struct Row {
+    #[serde(rename = "full name")]
+    pub name: mem::String,
+    pub id: u32
+}
+
+#[test]
+fn chunks() {
+    let mut input = Input("[{\"id\":42,\"full name\":\"猫🌙\"}]", 1, 0);
+    let mut s = stream::array(&mut input, 256);
+    let core::Result::Ok(value) = stream::next::<Row, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(row) = value else {
+        assert(false);
+        return;
+    };
+    assert(row.id == 42 && str::eq(row.name.as_bytes(), "猫🌙"));
+    let core::Result::Ok(end) = stream::next::<Row, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    assert(end is core::Option::None);
+}
+
+#[test]
+fn array_frames() {
+    let src =
+        " [ {\"full name\":\"\\ud83d\\ude00\\\"],\\\\\",\"id\":1,\"ignore\":[{},[3]]}, {\"id\":2,\"full name\":\"B\"} ] ";
+    for step in 1usize..10 {
+        let mut input = Input(src, step, 0);
+        let mut s = stream::array(&mut input, 80);
+        let core::Result::Ok(first) = stream::next::<Row, Input>(&mut s) else {
+            assert(false);
+            return;
+        };
+        let core::Option::Some(a) = first else {
+            assert(false);
+            return;
+        };
+        let core::Result::Ok(second) = stream::next::<Row, Input>(&mut s) else {
+            assert(false);
+            return;
+        };
+        let core::Option::Some(b) = second else {
+            assert(false);
+            return;
+        };
+        assert(a.id == 1 && str::eq(a.name.as_bytes(), "😀\"],\\"));
+        assert(b.id == 2 && str::eq(b.name.as_bytes(), "B"));
+        let core::Result::Ok(end) = stream::next::<Row, Input>(&mut s) else {
+            assert(false);
+            return;
+        };
+        assert(end is core::Option::None);
+        assert(s.offset() == src.len());
+    }
+}
+
+#[test]
+fn values_and_offsets() {
+    let mut input = Input("42\n -3\r\n 999", 2, 0);
+    let mut s = stream::values(&mut input, 3);
+    let core::Result::Ok(x) = stream::next::<i8, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    assert(core::unwrap_or(x, 0) == 42);
+    let core::Result::Ok(y) = stream::next::<i8, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    assert(core::unwrap_or(y, 0) == -3);
+    let core::Result::Err(err) = stream::next::<i8, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    let stream::Cause::Json(code) = err.cause else {
+        assert(false);
+        return;
+    };
+    assert(code is json::Code::Range);
+    assert(err.offset == 9);
+    let core::Result::Ok(end) = stream::next::<i8, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    assert(end is core::Option::None);
+    let mut lines = Input("\"a\"\n\"b\"", 1, 0);
+    let mut docs = stream::values(&mut lines, 3);
+    let core::Result::Ok(doc) = docs.pull() else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(v) = doc else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(v.text(0), "a"));
+    assert(docs.offset() == 3);
+    let core::Result::Ok(rest) = stream::next::<mem::String, Input>(&mut docs) else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(b) = rest else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(b.as_bytes(), "b"));
+}
+
+fn malformed(src: &[u8], array: bool) -> bool {
+    let mut input = Input(src, 1, 0);
+    let mut s = if array {
+        stream::array(&mut input, 128)
+    } else {
+        stream::values(&mut input, 128)
+    };
+    while true {
+        let core::Result::Ok(value) = s.pull() else {
+            return true;
+        };
+        if value is core::Option::None {
+            return false;
+        }
+    }
+    false
+}
+
+#[test]
+fn separators_and_limits() {
+    assert(!malformed(" [] ", true));
+    assert(!malformed("[null,true,{},42,\"x\"]", true));
+    assert(!malformed("null true\n{} 42 \"x\"", false));
+    assert(malformed("[1,]", true));
+    assert(malformed("[1", true));
+    assert(malformed("[1 2]", true));
+    assert(malformed("[{\"a\":1}", true));
+    assert(malformed("[[1}]", true));
+    assert(malformed("[\"abc", true));
+    assert(malformed("[]x", true));
+    assert(malformed("[]\0", true));
+    assert(malformed("{}{}", false));
+    assert(malformed("true,false", false));
+    assert(malformed("1e", false));
+    let mut input = Input("[1,1234]", 1, 0);
+    let mut s = stream::array(&mut input, 3);
+    assert(s.pull() is core::Result::Ok(_));
+    let core::Result::Err(e) = s.pull() else {
+        assert(false);
+        return;
+    };
+    assert(e.cause is stream::Cause::TooLarge);
+    assert(e.offset == 6);
+    let mut other = Input("[123]", 1, 0);
+    let mut tiny = stream::array_in(mem::limited_allocator(1), &mut other, 32);
+    let core::Result::Err(oom) = tiny.pull() else {
+        assert(false);
+        return;
+    };
+    let stream::Cause::Json(code) = oom.cause else {
+        assert(false);
+        return;
+    };
+    assert(code is json::Code::Allocation);
+}
+
+struct Broken {
+    calls: usize
+}
+
+impl io::Read for Broken {
+    fn read(&mut self, dst: &mut [u8]) -> core::Result<usize, io::Error> {
+        self.calls += 1;
+        if self.calls == 1 {
+            return core::Result::Err(io::Error::Interrupted());
+        }
+        if self.calls == 2 {
+            dst[0] = 91;
+            dst[1] = 123;
+            dst[2] = 125;
+            return core::Result::Ok(3);
+        }
+        core::Result::Err(io::Error::Read(17))
+    }
+}
+
+#[test]
+fn lazy_and_io_failure() {
+    let mut input = Broken(0);
+    let mut s = stream::array(&mut input, 2);
+    assert(s.pull() is core::Result::Ok(_));
+    let core::Result::Err(e) = s.pull() else {
+        assert(false);
+        return;
+    };
+    let stream::Cause::Input(cause) = e.cause else {
+        assert(false);
+        return;
+    };
+    let io::Error::Read(code) = cause else {
+        assert(false);
+        return;
+    };
+    assert(code == 17 && e.offset == 3);
+}
+
+#[test]
+fn reused_buffer_and_large_item() {
+    let mut src = mem::string("[\"");
+    for i in 0usize..700 {
+        src.push_str("a");
+    }
+    src.push_str("\",\"b\"]");
+    let mut input = Input(src.as_bytes(), 4096, 0);
+    let mut s = stream::array(&mut input, 702);
+    let core::Result::Ok(first) = stream::next::<mem::String, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(a) = first else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(second) = stream::next::<mem::String, Input>(&mut s) else {
+        assert(false);
+        return;
+    };
+    let core::Option::Some(b) = second else {
+        assert(false);
+        return;
+    };
+    assert(a.len() == 700 && a.as_bytes()[699] == 97 && str::eq(b.as_bytes(), "b"));
+    let core::Result::Ok(end) = s.pull() else {
+        assert(false);
+        return;
+    };
+    assert(end is core::Option::None);
+}
+
+#[test]
+fn many_records_with_small_allocator() {
+    let mut src = mem::string("");
+    for i in 0usize..4096 {
+        src.push_str("42\n");
+    }
+    let mut input = Input(src.as_bytes(), 4096, 0);
+    let mut s = stream::values_in(mem::limited_allocator(1024), &mut input, 2);
+    let mut count = 0usize;
+    while true {
+        let core::Result::Ok(item) = stream::next::<u32, Input>(&mut s) else {
+            assert(false);
+            return;
+        };
+        let core::Option::Some(n) = item else {
+            break;
+        };
+        assert(n == 42);
+        count += 1;
+    }
+    assert(count == 4096);
+}

@@ -8,6 +8,26 @@ use crate::{
 };
 use expressions::*;
 
+fn string_bytes(text: &str) -> Vec<u8> {
+    let mut bytes = vec![];
+    let c_string = text.starts_with('c');
+    let mut input = text[1 + usize::from(c_string)..text.len() - 1].bytes();
+    while let Some(c) = input.next() {
+        bytes.push(if c == b'\\' {
+            match input.next().unwrap() {
+                b'n' => b'\n',
+                b'r' => b'\r',
+                b't' => b'\t',
+                b'0' => 0,
+                other => other,
+            }
+        } else {
+            c
+        });
+    }
+    bytes
+}
+
 type Ast = Expr<Name, Name, Height>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -322,8 +342,36 @@ pub fn parse(
             }
             p.need("{")?;
             let mut fields: Vec<(Name, Ty)> = vec![];
+            let mut renamed = false;
             while !p.eat("}") {
+                let rename = if p.eat("#") {
+                    for tok in ["[", "serde", "(", "rename", "="] {
+                        p.need(tok)?;
+                    }
+                    let literal = p.cur();
+                    if !literal.text.starts_with('"') {
+                        return Err(literal
+                            .span
+                            .error("E0606 serde rename requires a string literal"));
+                    }
+                    p.pos += 1;
+                    p.need(")")?;
+                    p.need("]")?;
+                    if p.at("#") {
+                        return Err(p.cur().span.error("E0606 duplicate field attribute"));
+                    }
+                    Some(string_bytes(literal.text))
+                } else {
+                    None
+                };
                 let n = p.name()?;
+                if let Some(bytes) = rename {
+                    renamed = true;
+                    p.types
+                        .serde_names
+                        .insert(n.1.start, p.types.literals.len());
+                    p.types.literals.push(bytes);
+                }
                 if fields.iter().any(|f| f.0.0 == n.0) {
                     return Err(n.1.error("E0107 duplicate field"));
                 }
@@ -332,6 +380,19 @@ pub fn parse(
                 if !p.eat(",") {
                     p.need("}")?;
                     break;
+                }
+            }
+            if renamed {
+                let mut keys = std::collections::HashSet::new();
+                for (field, _) in &fields {
+                    let key = p
+                        .types
+                        .serde_names
+                        .get(&field.1.start)
+                        .map_or(field.0.as_bytes(), |&id| p.types.literals[id].as_slice());
+                    if !keys.insert(key) {
+                        return Err(field.1.error("E0606 duplicate serialized field name"));
+                    }
                 }
             }
             if storage {
@@ -1508,22 +1569,8 @@ impl<'a> Parser<'a> {
             ));
         } else if t.text.starts_with('"') || t.text.starts_with("c\"") {
             self.pos += 1;
-            let mut bytes = vec![];
             let c_string = t.text.starts_with('c');
-            let mut input = t.text[1 + usize::from(c_string)..t.text.len() - 1].bytes();
-            while let Some(c) = input.next() {
-                bytes.push(if c == b'\\' {
-                    match input.next().unwrap() {
-                        b'n' => b'\n',
-                        b'r' => b'\r',
-                        b't' => b'\t',
-                        b'0' => 0,
-                        other => other,
-                    }
-                } else {
-                    c
-                });
-            }
+            let mut bytes = string_bytes(t.text);
             let id = self.types.literals.len();
             if c_string {
                 if bytes.contains(&0) {

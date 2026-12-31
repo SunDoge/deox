@@ -13,7 +13,7 @@ for file in lib/**/*.dx tests/stdlib.dx tests/std/*.dx; do
         "$compiler" test "$file" "${options[@]}" --cache-dir target/std-cache
     fi
 done
-for file in examples/json.dx examples/serde.dx examples/println.dx examples/net.dx examples/gui.dx examples/tokio/app.dx examples/async-http/app.dx; do
+for file in examples/json_stream.dx examples/json.dx examples/serde.dx examples/println.dx examples/net.dx examples/gui.dx examples/tokio/app.dx examples/async-http/app.dx; do
     "$compiler" check "$file" "${options[@]}" --all --strict --borrow
 done
 "$compiler" build examples/gui.dx "${options[@]}" --cache-dir target/std-cache -o target/std-gui

@@ -19,6 +19,18 @@ let core::Result::Ok(text) = json::encode(&search) else {
 
 输出为 `{"query":"Deox & Rust","page":3,"cursor":null}`。普通应用只需导入用到的格式模块。结构体无需额外标记，两个格式也不互相依赖。
 
+## 字段重命名
+
+```deox
+struct User {
+    #[serde(rename = "display-name")]
+    pub name: mem::String,
+    pub id: u32
+}
+```
+
+编码和解码都使用 `display-name`。JSON、表单和流式读取共享这个名字，代码里仍写 `user.name`。原名不会作为备用输入键。属性必须放在 `pub` 前面，只接受一个字符串字面量。两个字段的最终序列化名称相同会在编译时报告 E0606。字段可见性规则不变。
+
 ## 表单和查询参数
 
 `std::encoding::form` 处理 `application/x-www-form-urlencoded` 的键值部分。传入 URL 查询时去掉开头的问号和末尾的片段。与 JSON 一样，`encode(&value)` 和 `decode::<T>(bytes)` 都有首参数为分配器的 `encode_in` 和 `decode_in` 版本。返回的字符串和字段由调用方拥有。
@@ -53,4 +65,14 @@ let core::Result::Ok(text) = json::encode(&search) else {
 | 数组 | `array(i) -> Result<usize,E>` 返回首元素，`end(i) -> usize` 跳过整棵子树。空数组首元素等于结束位置 |
 | 错误 | `missing_error(parent)`、`range_error(i)`、`alloc_error(i)` 返回 E |
 
-E 必须满足 Copy，解码目标必须满足 Move。当前接口面向文本格式和可按编号访问的文档。暂未提供二进制数值事件、流式解码或字段重命名。
+E 必须满足 Copy，解码目标必须满足 Move。当前接口面向文本格式和可按编号访问的文档。暂未提供二进制数值事件。
+
+## 流式适配器
+
+使用 [JSON 记录流](json.md#逐条读取) 时直接调用 `stream::next`。新格式可用 `serde::deserialize_next::<S, D, T, E, F>(&mut source)` 复用类型映射。S 是记录流，D 是单条文档，T 是目标类型，E 和 F 分别是流错误和文档错误，两者都需要满足 Copy。
+
+- `pull(&mut self) -> core::Result<core::Option<D>, E>` 每次仅取一份文档，结束时返回 None。
+- `allocator(&self) -> mem::Allocator` 提供目标字符串和容器的分配器。
+- `fail(&mut self, error: F) -> E` 把类型转换错误映射到流中的位置，并更新流状态。
+
+每次调用返回 `core::Result<core::Option<T>, E>`。本次的临时文档随调用结束释放，已返回的值可以跨多次读取持有。

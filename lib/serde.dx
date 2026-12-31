@@ -34,7 +34,7 @@ pub fn serialize<S, T, E: Copy>(out: &mut S, v: &T) -> core::Result<(), E> {
     } else {
         out.begin_object()?;
         comptime for f in #fields(T) {
-            out.field(f.index, f.name)?;
+            out.field(f.index, f.serde_name)?;
             serialize::<S, #field_type(f), E>(&mut *out, #field_ref(f, v))?;
         }
         out.end_object()
@@ -174,7 +174,7 @@ fn read<D, T: Move, E: Copy>(a: mem::Allocator, doc: &D, i: usize, parent: usize
         } else {
             doc.object(i)?;
             core::Result::Ok(comptime init f in #fields(T) {
-                read::<D, #field_type(f), E>(a, doc, doc.member(i, f.name), i)?
+                read::<D, #field_type(f), E>(a, doc, doc.member(i, f.serde_name), i)?
             })
         }
     }
@@ -183,4 +183,26 @@ fn read<D, T: Move, E: Copy>(a: mem::Allocator, doc: &D, i: usize, parent: usize
 #[specialize]
 pub fn deserialize<D, T: Move, E: Copy>(a: mem::Allocator, doc: &D) -> core::Result<T, E> {
     read::<D, T, E>(a, doc, 0, 0)
+}
+
+// The source owns framing, buffering and the conversion from document-local
+// errors to stream errors. Drop each document before pulling another one.
+#[specialize]
+pub fn deserialize_next<S, D, T: Move, E: Copy, F: Copy>(source: &mut S) -> core::Result<
+    core::Option<T>,
+    E
+> {
+    let frame = source.pull()?;
+    let core::Option::Some(doc) = frame else {
+        return core::Result::Ok(core::Option::None());
+    };
+    let result = deserialize::<D, T, F>(source.allocator(), &doc);
+    if let core::Result::Err(ref e) = &result {
+        return core::Result::Err(source.fail(*e));
+    }
+    let core::Result::Ok(item) = result else {
+        assert(false);
+        return core::Result::Ok(core::Option::None());
+    };
+    core::Result::Ok(core::Option::Some(item))
 }

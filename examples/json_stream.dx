@@ -1,0 +1,29 @@
+import std::core;
+import std::encoding::json_stream as stream;
+import std::fs;
+import std::io;
+import std::memory as mem;
+
+struct User {
+    #[serde(rename = "display-name")]
+    pub name: mem::String,
+    pub id: u32
+}
+
+fn main() -> i32 {
+    let core::Result::Ok(file) = fs::File::open("examples/users.ndjson") else {
+        return 1;
+    };
+    let mut input = file;
+    let mut users = stream::values(&mut input, 65536);
+    while true {
+        let core::Result::Ok(item) = stream::next::<User, fs::File>(&mut users) else {
+            return 2;
+        };
+        let core::Option::Some(user) = item else {
+            break;
+        };
+        io::println("{} {}", user.id, user.name.as_bytes());
+    }
+    0
+}

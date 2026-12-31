@@ -20,7 +20,7 @@ pub trait Write {
     fn flush(&mut self)->core::Result<(),Error>;
 }
 
-fn read_some<R:Read>(input:&mut R,dst:&mut [u8])->core::Result<usize,Error> {
+pub fn read_some<R:Read>(input:&mut R,dst:&mut [u8])->core::Result<usize,Error> {
     let cap=dst.len();
     while true {
         let result=Read::read(&mut *input,&mut dst[0..cap]);
