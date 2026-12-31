@@ -428,20 +428,25 @@ impl<'a> Collector<'a> {
             }
             Kind::Builtin(Builtin::FieldName(t, slot), _) => {
                 let t = self.types.subst(*t, &inst.args);
-                let i = match *slot {
-                    FieldIndex::Known(i) => i,
+                let (i, attr) = match *slot {
+                    FieldIndex::Attribute(i, k) => (i, Some(k)),
+                    FieldIndex::Known(i) => (i, None),
                     FieldIndex::Slot(n) => {
                         let Ty::Const(Value::Int(i)) = inst.args[n] else {
                             unreachable!()
                         };
-                        i as usize
+                        (i as usize, None)
                     }
                 };
-                let bytes = self.types.reflected_fields(t, e.span)?[i]
-                    .0
-                    .0
-                    .as_bytes()
-                    .to_vec();
+                let field = &self.types.reflected_fields(t, e.span)?[i].0;
+                let bytes = if let Some(k) = attr {
+                    self.types.field_attrs[&field.1.start][k]
+                        .value
+                        .clone()
+                        .unwrap()
+                } else {
+                    field.0.as_bytes().to_vec()
+                };
                 let id = self.types.literals.len();
                 self.types.literals.push(bytes);
                 e.kind = Kind::Builtin(Builtin::Text(id), vec![]);

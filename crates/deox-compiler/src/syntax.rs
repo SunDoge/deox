@@ -274,14 +274,22 @@ impl<T: Clone + Eq + std::hash::Hash> Interner<T> {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct FieldAttribute {
+    pub namespace: String,
+    pub key: Option<String>,
+    pub value: Option<Vec<u8>>,
+    pub span: Span,
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 pub struct Types {
     // State needed to parse an edited function independently of its siblings.
     #[serde(skip)]
     pub(crate) specialized: std::collections::HashSet<usize>,
-    // Field declaration span -> literal. Only used by concrete field expansion.
+    // Compile-time only. Materialize queried strings during monomorphization.
     #[serde(skip)]
-    pub(crate) serde_names: std::collections::HashMap<usize, usize>,
+    pub(crate) field_attrs: std::collections::HashMap<usize, Vec<FieldAttribute>>,
     pub(crate) parser_extensions: bool,
     pub(crate) formats: crate::format::Forwards,
     pub(crate) body_literals: std::collections::HashMap<usize, std::ops::Range<usize>>,
@@ -493,6 +501,7 @@ pub enum Kind<L, D, T> {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldIndex {
+    Attribute(usize, usize),
     Slot(usize),
     Known(usize),
 }

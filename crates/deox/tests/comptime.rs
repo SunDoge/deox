@@ -481,24 +481,61 @@ fn specialized_fields_are_checked_after_substitution() {
 }
 
 #[test]
-fn serde_names_are_unique_after_renaming() {
+fn attribute_syntax_and_expansion_errors() {
     for fields in [
-        r#"#[serde(rename = "b")] a:i32, b:i32"#,
-        r#"a:i32, #[serde(rename = "a")] b:i32"#,
-        r#"#[serde(rename = "x")] a:i32, #[serde(rename = "x")] b:i32"#,
-        r#"#[serde(rename = "x")] #[serde(rename = "y")] a:i32"#,
-        r#"#[serde(rename = 12)] a:i32"#,
+        r#"#[db(column = "x")] #[db(column = "y")] a:i32"#,
+        r#"#[db(pk, pk)] a:i32"#,
+        r#"#[marker] #[marker] a:i32"#,
+        r#"#[db(column = 12)] a:i32"#,
     ] {
         let err = ir(&format!("struct A{{{fields}}} fn main()->i32{{0}}")).unwrap_err();
         assert!(err.contains("E0606"), "{err}");
     }
-    ir(r#"struct A {#[serde(rename = "wire-name")] x:i32}
-        #[specialize] fn inspect<T>(){
-            comptime for f in #fields(T){
-                assert(f.name.len()==1);
-                assert(f.serde_name.len()==9);
-            }
+    for (fields, query) in [
+        (
+            r#"#[db(column = "b")] a:i32, b:i32"#,
+            r#"#unique_attr(f,"db","column",f.name)"#,
+        ),
+        (r#"#[db(flag)] a:i32"#, r#"#attr(f,"db","flag")"#),
+        ("a:i32", r#"#attr(f,"db","column")"#),
+        ("a:i32", r#"#has_attr(f,f.name)"#),
+    ] {
+        let src = format!(
+            "struct A{{{fields}}} #[specialize] fn inspect<T>(){{comptime for f in #fields(T){{let v={query};}}}} fn main()->i32{{inspect::<A>();0}}"
+        );
+        let err = ir(&src).unwrap_err();
+        assert!(err.contains("E0606"), "{err}");
+    }
+}
+
+#[test]
+fn serde_checks_effective_names_at_instantiation() {
+    for fields in [
+        r#"#[serde(rename = "b")] pub a:i32, pub b:i32"#,
+        r#"pub a:i32, #[serde(rename = "a")] pub b:i32"#,
+        r#"#[serde(rename = "x")] pub a:i32, #[serde(rename = "x")] pub b:i32"#,
+        r#"#[serde(rename)] pub a:i32, pub b:i32"#,
+    ] {
+        for call in [r#"json::encode(&A(1,2))"#, r#"json::decode::<A>("{}")"#] {
+            let src = format!(
+                "import std::encoding::json;struct A{{{fields}}}fn main()->i32{{let v={call};0}}"
+            );
+            let err = ir(&src).unwrap_err();
+            assert!(err.contains("E0606"), "{err}");
         }
-        fn main()->i32{inspect::<A>();0}"#)
+    }
+}
+
+#[test]
+fn unqueried_field_metadata_is_not_emitted() {
+    let output = ir(r#"struct A {#[custom(label="unused")] x:i32}
+        #[specialize] fn inspect<T>()->i32{
+            comptime for f in #fields(T){
+                comptime if #has_attr(f,"custom","label"){assert(f.name.len()==1);}
+            }
+            42
+        }
+        fn main()->i32{inspect::<A>()}"#)
     .unwrap();
+    assert!(!output.contains(r"=E=;54"));
 }

@@ -259,6 +259,8 @@ target/tokens
 
 泛型负责类型抽象与约束。`comptime` 处理常见的宏任务，如编译期断言、分支裁剪和[按字段展开代码](spec/comptime.md#泛型和编译期展开)。`comptime fn` 允许函数在编译期执行，普通调用仍可传运行时参数。`comptime { ... }` 强制在编译期求值，`comptime if` 选择分支，`comptime for` 展开字段遍历。见[基础示例](examples/comptime.dx)。
 
+[自定义字段属性](spec/comptime.md#自定义字段属性) 可由 Deox 库通过 `#has_attr` 和 `#attr` 在编译期读取。[示例](examples/field_attrs.dx) 展示同一字段如何同时指定数据库列名和界面标签。
+
 普通函数在尖括号里声明类型和常量参数，圆括号只接收运行时参数。[混合特化示例](examples/specialize.dx) 演示数组长度推导、类型函数和字段反射。下面两次调用中 `DELTA` 都是 2，只生成一个 `adjust` 实例，运行时只传入 `x`。
 
 ```deox

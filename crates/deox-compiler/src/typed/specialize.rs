@@ -18,6 +18,7 @@ pub(super) struct Generated {
 pub(super) struct Special {
     pub args: Vec<Ty>,
     pub fields: HashMap<String, (Ty, usize)>,
+    unique: HashMap<String, std::collections::HashSet<(usize, Vec<u8>)>>,
     depth: usize,
 }
 pub(super) fn check_instances(
@@ -119,6 +120,13 @@ impl Checker<'_> {
         let Kind::Call(n, params, raw) = &operands[0].kind else {
             return Ok(None);
         };
+        if n.0 == "#has_attr" && raw.is_empty() {
+            let value = self.attribute(n, params, c.span)?;
+            let Kind::Lit(Value::Bool(b)) = value.kind else {
+                unreachable!()
+            };
+            return Ok(Some(b));
+        }
         if !n.0.starts_with('#') || !params.is_empty() {
             return Ok(None);
         }
@@ -246,6 +254,7 @@ impl Checker<'_> {
             }
         }
         self.scopes.pop();
+        self.special.unique.remove(&label.0);
         let tail = init.then(|| {
             Box::new(Expr {
                 kind: Kind::Construct(t.head().unwrap(), values),
@@ -261,6 +270,101 @@ impl Checker<'_> {
             }),
             span,
             info: if init { t } else { Ty::Unit },
+        })
+    }
+}
+
+impl Checker<'_> {
+    fn attr_literal(&self, arg: &Expr<Name, Name, Height>) -> Result<usize> {
+        if let Kind::Builtin(Builtin::Text(id), _) = arg.kind {
+            Ok(id)
+        } else {
+            Err(arg
+                .span
+                .error("E0606 attribute query requires string literals"))
+        }
+    }
+
+    pub(super) fn attribute(
+        &mut self,
+        n: &Name,
+        args: &[Expr<Name, Name, Height>],
+        span: Span,
+    ) -> Result<ExprT> {
+        let test = n.0 == "#has_attr";
+        if !(if test { 2..=3 } else { 3..=4 }).contains(&args.len()) {
+            return Err(span.error("E0606 incorrect attribute arguments"));
+        }
+        let Kind::Read(label) = &args[0].kind else {
+            return Err(span.error("E0606 expected field iterator"));
+        };
+        let (t, i) = self.field(label)?;
+        let field = &self.types.reflected_fields(t, span)?[i].0;
+        let namespace = &self.types.literals[self.attr_literal(&args[1])?];
+        let key = args
+            .get(2)
+            .map(|a| self.attr_literal(a))
+            .transpose()?
+            .map(|id| self.types.literals[id].as_slice());
+        let found = self
+            .types
+            .field_attrs
+            .get(&field.1.start)
+            .and_then(|attrs| {
+                attrs.iter().enumerate().find(|(_, a)| {
+                    a.namespace.as_bytes() == namespace
+                        && key.is_none_or(|k| a.key.as_ref().is_some_and(|s| s.as_bytes() == k))
+                })
+            });
+        if test {
+            return Ok(Expr {
+                kind: Kind::Lit(Value::Bool(found.is_some())),
+                info: Ty::Bool,
+                span,
+            });
+        }
+        let fallback = match args.get(3) {
+            Some(Expr {
+                kind: Kind::Field(base, name, _),
+                ..
+            }) if name == "name" && matches!(&base.kind,Kind::Read(x) if x.0==label.0) => Some((
+                Builtin::FieldName(t, FieldIndex::Known(i)),
+                field.0.as_bytes(),
+            )),
+            Some(a) => {
+                let id = self.attr_literal(a)?;
+                Some((Builtin::Text(id), self.types.literals[id].as_slice()))
+            }
+            None => None,
+        };
+        let (op, bytes) = if let Some((k, attr)) = found {
+            let bytes = attr.value.as_deref().ok_or_else(|| {
+                attr.span
+                    .error("E0606 expected a string-valued attribute, found flag")
+            })?;
+            (Builtin::FieldName(t, FieldIndex::Attribute(i, k)), bytes)
+        } else {
+            fallback.ok_or_else(|| field.1.error("E0606 missing field attribute"))?
+        };
+        // One uniqueness set per query site and field expansion, never shared
+        // between serializers, generic instances or nested field loops.
+        if n.0 == "#unique_attr"
+            && !self
+                .special
+                .unique
+                .entry(label.0.clone())
+                .or_default()
+                .insert((span.start, bytes.to_vec()))
+        {
+            return Err(field.1.error(format!(
+                "E0606 duplicate field key {:?}",
+                String::from_utf8_lossy(bytes)
+            )));
+        }
+        Ok(Expr {
+            kind: Kind::Builtin(op, vec![]),
+            info: Ty::Slice(self.types.intern(Ty::U8), false),
+            span,
         })
     }
 }

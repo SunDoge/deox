@@ -1669,6 +1669,11 @@ impl<'a> Checker<'a> {
                 return self.call(n, out, explicit, e.span, true, hint);
             }
             Kind::Call(mut n, args, explicit) => {
+                if matches!(n.0.as_str(), "#attr" | "#has_attr" | "#unique_attr")
+                    && explicit.is_empty()
+                {
+                    return self.attribute(&n, &args, e.span);
+                }
                 if n.0 == "#field_ref" && explicit.is_empty() {
                     return self.field_ref(args, e.span);
                 }
@@ -1931,19 +1936,10 @@ impl<'a> Checker<'a> {
                 {
                     let (kind, info) = match name.as_str() {
                         "index" => (Kind::Lit(Value::Int(i as i32)), Ty::I32),
-                        "name" | "serde_name" => {
-                            let mut op = Builtin::FieldName(t, FieldIndex::Known(i));
-                            if name == "serde_name" {
-                                let field = &self.types.reflected_fields(t, e.span)?[i].0;
-                                if let Some(&id) = self.types.serde_names.get(&field.1.start) {
-                                    op = Builtin::Text(id);
-                                }
-                            }
-                            (
-                                Kind::Builtin(op, vec![]),
-                                Ty::Slice(self.types.intern(Ty::U8), false),
-                            )
-                        }
+                        "name" => (
+                            Kind::Builtin(Builtin::FieldName(t, FieldIndex::Known(i)), vec![]),
+                            Ty::Slice(self.types.intern(Ty::U8), false),
+                        ),
                         "size" => (
                             Kind::Builtin(Builtin::Size(self.field_type(label)?), vec![]),
                             Ty::I32,

@@ -193,3 +193,41 @@ fn rename_across_formats() {
     assert(str::eq(text.as_bytes(), "{\"user-id\":7,\"display name\":\"Ada\"}"));
     assert(json::decode::<Renamed>("{\"display\":\"Ada\",\"user_id\":7}") is core::Result::Err(_));
 }
+
+struct Entity {
+    #[db(column = "account_id", primary_key)]
+    #[ui(label = "编号")]
+    #[serde(rename = "id")]
+    pub account: u32,
+    #[ui(label = "昵称")]
+    #[searchable]
+    pub name: mem::String
+}
+
+#[specialize]
+fn inspect_attrs<T>() {
+    comptime for f in #fields(T) {
+        assert(#has_attr(f, "ui"));
+        assert(!#has_attr(f, "other"));
+        comptime if #has_attr(f, "db", "primary_key") {
+            assert(str::eq(f.name, "account"));
+            assert(str::eq(#attr(f, "db", "column"), "account_id"));
+            assert(str::eq(#attr(f, "ui", "label"), "编号"));
+        } else {
+            assert(#has_attr(f, "searchable"));
+            assert(str::eq(#attr(f, "db", "column", f.name), "name"));
+            assert(str::eq(#attr(f, "db", "other", "default"), "default"));
+        }
+    }
+}
+
+#[test]
+fn independent_attributes() {
+    inspect_attrs::<Entity>();
+    let value = Entity(42, mem::string("Ada"));
+    let core::Result::Ok(s) = json::encode(&value) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(s.as_bytes(), "{\"id\":42,\"name\":\"Ada\"}"));
+}

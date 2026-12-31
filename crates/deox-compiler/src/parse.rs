@@ -342,35 +342,11 @@ pub fn parse(
             }
             p.need("{")?;
             let mut fields: Vec<(Name, Ty)> = vec![];
-            let mut renamed = false;
             while !p.eat("}") {
-                let rename = if p.eat("#") {
-                    for tok in ["[", "serde", "(", "rename", "="] {
-                        p.need(tok)?;
-                    }
-                    let literal = p.cur();
-                    if !literal.text.starts_with('"') {
-                        return Err(literal
-                            .span
-                            .error("E0606 serde rename requires a string literal"));
-                    }
-                    p.pos += 1;
-                    p.need(")")?;
-                    p.need("]")?;
-                    if p.at("#") {
-                        return Err(p.cur().span.error("E0606 duplicate field attribute"));
-                    }
-                    Some(string_bytes(literal.text))
-                } else {
-                    None
-                };
+                let attrs = p.field_attributes()?;
                 let n = p.name()?;
-                if let Some(bytes) = rename {
-                    renamed = true;
-                    p.types
-                        .serde_names
-                        .insert(n.1.start, p.types.literals.len());
-                    p.types.literals.push(bytes);
+                if !attrs.is_empty() {
+                    p.types.field_attrs.insert(n.1.start, attrs);
                 }
                 if fields.iter().any(|f| f.0.0 == n.0) {
                     return Err(n.1.error("E0107 duplicate field"));
@@ -380,19 +356,6 @@ pub fn parse(
                 if !p.eat(",") {
                     p.need("}")?;
                     break;
-                }
-            }
-            if renamed {
-                let mut keys = std::collections::HashSet::new();
-                for (field, _) in &fields {
-                    let key = p
-                        .types
-                        .serde_names
-                        .get(&field.1.start)
-                        .map_or(field.0.as_bytes(), |&id| p.types.literals[id].as_slice());
-                    if !keys.insert(key) {
-                        return Err(field.1.error("E0606 duplicate serialized field name"));
-                    }
                 }
             }
             if storage {
@@ -612,6 +575,52 @@ impl<'a> Parser<'a> {
             .span
             .after()
             .error("E0002 expected ';'"))
+    }
+
+    fn field_attributes(&mut self) -> Result<Vec<FieldAttribute>> {
+        let mut attrs: Vec<FieldAttribute> = vec![];
+        while self.eat("#") {
+            self.need("[")?;
+            let namespace = self.name()?;
+            // Attribute names are labels, even if a module defines a symbol of the same name.
+            let ns = namespace.0.rsplit('$').next().unwrap();
+            let list = self.eat("(");
+            loop {
+                let (key, span) = if list {
+                    let n = self.name()?;
+                    (Some(n.0.rsplit('$').next().unwrap().to_owned()), n.1)
+                } else {
+                    (None, namespace.1)
+                };
+                if attrs.iter().any(|a| a.namespace == ns && a.key == key) {
+                    return Err(span.error("E0606 duplicate field attribute key"));
+                }
+                let value = if list && self.eat("=") {
+                    let token = self.cur();
+                    if !token.text.starts_with('"') {
+                        return Err(token.span.error("E0606 expected string attribute value"));
+                    }
+                    self.pos += 1;
+                    Some(string_bytes(token.text))
+                } else {
+                    None
+                };
+                attrs.push(FieldAttribute {
+                    namespace: ns.to_owned(),
+                    key,
+                    value,
+                    span,
+                });
+                if !list || !self.eat(",") || self.at(")") {
+                    break;
+                }
+            }
+            if list {
+                self.need(")")?;
+            }
+            self.need("]")?;
+        }
+        Ok(attrs)
     }
 
     fn name(&mut self) -> Result<Name> {
@@ -1605,7 +1614,14 @@ impl<'a> Parser<'a> {
         } else {
             let mut n = if matches!(
                 t.text,
-                "#same_type" | "#same_head" | "#is_number" | "#is_float" | "#field_ref"
+                "#same_type"
+                    | "#same_head"
+                    | "#is_number"
+                    | "#is_float"
+                    | "#field_ref"
+                    | "#attr"
+                    | "#has_attr"
+                    | "#unique_attr"
             ) {
                 self.pos += 1;
                 Name(t.text.into(), t.span)

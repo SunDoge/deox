@@ -1,0 +1,28 @@
+import std::memory as mem;
+import std::io;
+
+struct Account {
+    #[db(column = "account_id", primary_key)]
+    #[ui(label = "编号")]
+    pub id: u64,
+    #[ui(label = "昵称")]
+    pub name: mem::String
+}
+
+#[specialize]
+fn describe<T>() {
+    comptime for f in #fields(T) {
+        let label = #attr(f, "ui", "label", f.name);
+        let column = #attr(f, "db", "column", f.name);
+        comptime if #has_attr(f, "db", "primary_key") {
+            io::println("{} -> {} (PK)", label, column);
+        } else {
+            io::println("{} -> {}", label, column);
+        }
+    }
+}
+
+fn main() -> i32 {
+    describe::<Account>();
+    0
+}

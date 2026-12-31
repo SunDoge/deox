@@ -113,6 +113,39 @@ fn main() -> i32 {
 - `comptime init f in #fields(T) { ... }` 按声明顺序生成各字段的初始化表达式。每次的结果必须匹配该字段类型。若后面的表达式通过 `?` 提前退出，已完成的字段按局部变量规则析构。仅支持可移动、没有自定义析构钩子的普通结构体。字段访问遵循函数定义处的可见性。
 - 单次编译最多生成 4096 个此类实例，实例依赖深度上限为 64，特化函数内的字段展开另有 4096 次预算。包含此类模板的程序暂时跳过前端逐函数检查点复用，仍可使用构建缓存。
 
-特化字段循环和初始化中的 `f.name` 始终是源码字段名，`f.serde_name` 返回 [Serde 重命名](serde.md#字段重命名) 后的名称，未指定时与 `f.name` 相同。
+## 自定义字段属性
 
-完整用例见 [JSON 编解码器](../lib/encoding/json.dx) 和 [用户结构体](../examples/json.dx)。
+字段可以同时携带多个库的属性，写在 `pub` 和字段名之前。命名空间和键是标识符，无需导入同名模块或注册到编译器。编译器支持标记 `#[searchable]`、开关和字符串字面量。一个字段上可以多次使用同一命名空间，但不能重复同一个键。库自行决定哪些键有意义。
+
+```deox
+struct Account {
+    #[db(column = "account_id", primary_key)]
+    #[ui(label = "编号")]
+    pub id: u64
+}
+
+#[specialize]
+fn describe<T>() {
+    comptime for f in #fields(T) {
+        let label = #attr(f, "ui", "label", f.name);
+        comptime if #has_attr(f, "db", "primary_key") {
+            let column = #attr(f, "db", "column");
+            io::println("{} -> {}", label, column);
+        }
+    }
+}
+```
+
+属性查询适用于 `#[specialize]` 中的 `comptime for` 和 `comptime init`，遵守字段可见性。查询的命名空间和键必须是字符串字面量。
+
+| 写法 | 行为 |
+| --- | --- |
+| `#has_attr(f, "ui")` | 检查标记或命名空间是否存在，返回 bool |
+| `#has_attr(f, "db", "primary_key")` | 检查指定的键或开关，可直接用于 `comptime if`，未选分支不参与类型检查 |
+| `#attr(f, "db", "column")` | 取字符串值，类型是 `&[u8]`。键不存在或只有开关时报告 E0606 |
+| `#attr(f, "db", "column", f.name)` | 缺少键时使用源码字段名，也可以传入字符串字面量作为默认值 |
+| `#unique_attr(f, "db", "column", f.name)` | 与 `#attr` 相同，另检查同一次字段展开中、同一查询位置返回的字段键是否唯一 |
+
+`f.name` 始终表示源码字段名。原先的 `f.serde_name` 已移除，读取序列化名称可用 `#attr(f, "serde", "rename", f.name)`。标准库在 [serde.dx](../lib/serde.dx) 中使用 `#unique_attr`，防止两个字段写入同一个键。未被查询的属性值不生成运行时元数据。
+
+完整用例见 [自定义字段属性](../examples/field_attrs.dx) 和 [JSON 用户结构体](../examples/json.dx)。
