@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "deox"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ar_archive_writer",
  "blake3",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "deox-abi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blake3",
  "serde",
@@ -117,11 +117,11 @@ dependencies = [
 
 [[package]]
 name = "deox-async"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "deox-bindgen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "deox-abi",
  "deox-compiler",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "deox-compiler"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bincode",
  "blake3",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "deox-ffi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "deox-async",
  "deox-macros",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "deox-fmt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "deox-lexer",
  "dprint-core",
@@ -164,14 +164,14 @@ dependencies = [
 
 [[package]]
 name = "deox-lexer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "deox-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "deox-abi",
  "proc-macro2",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "deox-std"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "dprint-core"
