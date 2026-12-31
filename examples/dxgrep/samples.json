@@ -1,0 +1,64 @@
+{
+  "cpus": [
+    2,
+    3,
+    4,
+    5
+  ],
+  "medians": {
+    "cold_ms": 72.38,
+    "debug_bytes": 213800,
+    "unchanged_ms": 16.54,
+    "edit_ms": 30.57,
+    "release_ms": 292.04,
+    "release_stripped_bytes": 35184,
+    "cache_bytes": 498181
+  },
+  "samples": [
+    {
+      "cold_ms": 72.28,
+      "debug_bytes": 213800,
+      "unchanged_ms": 16.95,
+      "edit_ms": 30.57,
+      "release_ms": 289.47,
+      "release_stripped_bytes": 35184,
+      "cache_bytes": 498181
+    },
+    {
+      "cold_ms": 72.28,
+      "debug_bytes": 213800,
+      "unchanged_ms": 16.53,
+      "edit_ms": 30.24,
+      "release_ms": 292.61,
+      "release_stripped_bytes": 35184,
+      "cache_bytes": 498181
+    },
+    {
+      "cold_ms": 73.58,
+      "debug_bytes": 213800,
+      "unchanged_ms": 16.72,
+      "edit_ms": 31.13,
+      "release_ms": 290.14,
+      "release_stripped_bytes": 35184,
+      "cache_bytes": 498181
+    },
+    {
+      "cold_ms": 72.48,
+      "debug_bytes": 213800,
+      "unchanged_ms": 16.38,
+      "edit_ms": 29.98,
+      "release_ms": 292.57,
+      "release_stripped_bytes": 35184,
+      "cache_bytes": 498181
+    },
+    {
+      "cold_ms": 72.38,
+      "debug_bytes": 213800,
+      "unchanged_ms": 16.54,
+      "edit_ms": 30.75,
+      "release_ms": 292.04,
+      "release_stripped_bytes": 35184,
+      "cache_bytes": 498181
+    }
+  ]
+}
