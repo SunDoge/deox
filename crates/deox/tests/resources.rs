@@ -623,3 +623,22 @@ fn select_diagnostics() {
             .contains("E0701")
     );
 }
+
+#[test]
+fn else_if_chains() {
+    run(
+        "else_if",
+        r#"
+enum E { A(i32), B }
+fn choose(x:E)->i32 {
+    if false { 0 } else if let E::A(n) = x { n } else if true { 2 } else { 3 }
+}
+fn main()->i32 {
+    let n = if true { 10 } else if true { 0 } else { 1 } + 2;
+    if let E::A(x) = E::B() { trace(x); } else if n == 12 { trace(n); }
+    n + choose(E::A(28)) + choose(E::B())
+}
+"#,
+        &[12],
+    );
+}

@@ -1206,6 +1206,46 @@ impl<'a> Parser<'a> {
         }
     }
 
+    // Parse only the nested conditional. Postfix and binary operators
+    // following its last block belong to the entire chain.
+    fn conditional(&mut self, d: usize) -> Result<Ast> {
+        let start = self.cur().span;
+        if d >= 96 {
+            return Err(start.error("E0002 expression too deep"));
+        }
+        if self.at("if") && self.tokens[self.pos + 1].text == "let" {
+            self.pos += 2;
+            return Ok(self.pattern_test(d, false)?.1);
+        }
+        let constant = self.eat("comptime");
+        self.need("if")?;
+        let mut cond = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
+        if constant {
+            let span = cond.span;
+            let h = cond.info + 1;
+            cond = node(Kind::Builtin(Builtin::Eval, vec![cond]), span, h);
+        }
+        let yes = self.block(d + 1)?;
+        let no = self.alternative(d, yes.end)?;
+        let height = 1 + cond.info.max(block_height(&yes)).max(block_height(&no));
+        let span = start.to(no.end);
+        Ok(node(Kind::If(Box::new(cond), yes, no), span, height))
+    }
+
+    fn alternative(&mut self, d: usize, end: Span) -> Result<Block<Name, Name, Height>> {
+        if !self.eat("else") {
+            return Ok(Block {
+                stmts: vec![],
+                tail: None,
+                end,
+            });
+        }
+        if self.at("if") {
+            return Ok(tail(self.conditional(d + 1)?));
+        }
+        self.block(d + 1)
+    }
+
     // Unparenthesized conditions leave their opening brace for the control block.
     fn expr_mode(&mut self, min: u8, d: usize, mode: ExprMode) -> Result<Ast> {
         let t = self.cur();
@@ -1409,32 +1449,10 @@ impl<'a> Parser<'a> {
                 }
             }
             Kind::Builtin(array, args)
-        } else if self.at("if") && self.tokens[self.pos + 1].text == "let" {
-            self.pos += 2;
-            let (_, v) = self.pattern_test(d, false)?;
-            height = v.info;
-            v.kind
         } else if self.at("if") || self.at("comptime") {
-            let constant = self.eat("comptime");
-            self.need("if")?;
-            let mut cond = self.expr_mode(0, d + 1, ExprMode::BeforeBlock)?;
-            if constant {
-                let span = cond.span;
-                let h = cond.info + 1;
-                cond = node(Kind::Builtin(Builtin::Eval, vec![cond]), span, h);
-            }
-            let yes = self.block(d + 1)?;
-            let no = if self.eat("else") {
-                self.block(d + 1)?
-            } else {
-                Block {
-                    stmts: vec![],
-                    tail: None,
-                    end: yes.end,
-                }
-            };
-            height += cond.info.max(block_height(&yes)).max(block_height(&no));
-            Kind::If(Box::new(cond), yes, no)
+            let branch = self.conditional(d)?;
+            height = branch.info;
+            branch.kind
         } else if self.eat("(") {
             if self.eat(")") {
                 Kind::Lit(Value::Unit)

@@ -280,15 +280,11 @@ impl Parser<'_> {
         } else {
             self.block(d + 1)?
         };
-        let no = if decl || self.at("else") {
+        let no = if decl {
             self.need("else")?;
             self.block(d + 1)?
         } else {
-            Block {
-                stmts: vec![],
-                tail: None,
-                end: yes.end,
-            }
+            self.alternative(d, yes.end)?
         };
         let span = name.1.to(no.end);
         let height = 1 + value.info.max(block_height(&yes)).max(block_height(&no));
