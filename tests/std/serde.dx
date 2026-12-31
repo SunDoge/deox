@@ -1,0 +1,163 @@
+import std::core;
+import std::encoding::form;
+import std::encoding::json;
+import std::memory as mem;
+import std::str;
+import std::serde;
+
+struct Query {
+    pub page: core::Option<u32>,
+    pub q: mem::String,
+    pub limit: u8,
+    pub active: bool,
+    pub tag: core::Option<mem::String>
+}
+
+#[test]
+fn transcode() {
+    let core::Result::Ok(query) =
+        json::decode::<Query>("{\"q\":\"猫 +&=\",\"limit\":7,\"active\":true,\"tag\":\"\"}") else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(s) = form::encode(&query) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(s.as_bytes(), "q=%E7%8C%AB+%2B%26%3D&limit=7&active=true&tag="));
+    let core::Result::Ok(copy) = form::decode::<Query>(s.as_bytes()) else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(text) = json::encode(&copy) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(
+        text.as_bytes(),
+        "{\"page\":null,\"q\":\"猫 +&=\",\"limit\":7,\"active\":true,\"tag\":\"\"}"
+    ));
+}
+
+struct Text {
+    pub value: mem::String
+}
+
+struct List {
+    pub values: mem::Vec<u8>
+}
+
+struct Nested {
+    pub data: Text
+}
+
+#[test]
+fn form_components() {
+    let core::Result::Ok(q) =
+        form::decode::<Query>("&&tag&limit=255&%71=A%2bb+C=2&active=false&page=3&extra=yes&") else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(q.q.as_bytes(), "A+b C=2"));
+    assert(!q.active && q.limit == 255 && core::unwrap_or(q.page, 0) == 3);
+    let core::Result::Ok(s) = form::encode(&q) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(s.as_bytes(), "page=3&q=A%2Bb+C%3D2&limit=255&active=false&tag="));
+}
+
+#[test]
+fn form_errors() {
+    let core::Result::Err(bad) = form::decode::<Text>("value=%41%FF") else {
+        assert(false);
+        return;
+    };
+    assert(bad.code is form::Code::Utf8);
+    assert(bad.offset == 9);
+    let core::Result::Err(short) = form::decode::<Text>("value=ab%") else {
+        assert(false);
+        return;
+    };
+    assert(short.code is form::Code::Escape);
+    assert(short.offset == 8);
+    assert(form::decode::<Text>("value=%2x") is core::Result::Err(_));
+    let core::Result::Err(dup) = form::decode::<Text>("value=a&%76alue=b") else {
+        assert(false);
+        return;
+    };
+    assert(dup.code is form::Code::Duplicate);
+    assert(dup.offset == 8);
+    let core::Result::Err(missing) = form::decode::<Text>("") else {
+        assert(false);
+        return;
+    };
+    assert(missing.code is form::Code::Missing);
+    let core::Result::Err(large) = form::decode::<Query>("q=abc&limit=256&active=true") else {
+        assert(false);
+        return;
+    };
+    assert(large.code is form::Code::Range);
+    assert(large.offset == 12);
+    assert(form::decode::<Query>("q=abc&limit=1&active=yes") is core::Result::Err(_));
+    let a = mem::limited_allocator(1);
+    let core::Result::Err(oom) = form::decode_in::<Text>(a, "value=hi") else {
+        assert(false);
+        return;
+    };
+    assert(oom.code is form::Code::Allocation);
+    let text = Text(mem::string("hi"));
+    assert(form::encode_in(a, &text) is core::Result::Err(_));
+}
+
+#[test]
+fn reject_nonflat() {
+    let values = List(mem::vec::<u8>());
+    assert(form::encode(&values) is core::Result::Err(_));
+    assert(form::decode::<List>("values=1") is core::Result::Err(_));
+    let nested = Nested(Text(mem::string("x")));
+    assert(form::encode(&nested) is core::Result::Err(_));
+    assert(form::decode::<Nested>("data=x") is core::Result::Err(_));
+}
+
+// A downstream adapter only needs the operations reached by its concrete type.
+struct Counter {
+    pub count: usize
+}
+
+impl Counter {
+    pub fn begin_object(&mut self) -> core::Result<(), bool> {
+        core::Result::Ok(())
+    }
+    pub fn field(&mut self, i: i32, name: &[u8]) -> core::Result<(), bool> {
+        self.count += name.len();
+        core::Result::Ok(())
+    }
+    pub fn string(&mut self, s: &[u8]) -> core::Result<(), bool> {
+        self.count += s.len();
+        core::Result::Ok(())
+    }
+    pub fn end_object(&mut self) -> core::Result<(), bool> {
+        core::Result::Ok(())
+    }
+}
+
+#[test]
+fn downstream_adapter() {
+    let mut c = Counter(0);
+    let value = Text(mem::string("xyz"));
+    assert(serde::serialize::<Counter, Text, bool>(&mut c, &value) is core::Result::Ok);
+    assert(c.count == 8);
+    let core::Result::Ok(doc) = json::parse("{\"value\":\"abc\"}") else {
+        assert(false);
+        return;
+    };
+    let core::Result::Ok(decoded) = serde::deserialize::<json::Value, Text, json::Error>(
+        mem::allocator(),
+        &doc
+    ) else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(decoded.value.as_bytes(), "abc"));
+}

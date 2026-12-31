@@ -414,6 +414,7 @@ match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 
 - [std::ascii](lib/ascii.dx) 提供单字节判断与大小写转换。[std::encoding::hex](lib/encoding/hex.dx) 直接读写调用者提供的缓冲区，错误时保持输出不变。
 - [std::encoding::json](spec/json.md) 支持动态文档和公开字段结构体的自动编解码。见 [JSON 示例](examples/json.dx)。
+- [std::serde](spec/serde.md) 让 JSON 和 [std::encoding::form](lib/encoding/form.dx) 共用字段映射。[表单示例](examples/serde.dx) 把 HTTP 查询参数解码到结构体，再输出 JSON。
 - [std::path](lib/path.dx) 只按 `/` 做路径分解与拼接，保留 `..`，不访问磁盘，也不解析 Windows 盘符。
 - [std::fs](lib/fs.dx) 提供同步文件读写、追加和带上限的读取。`File` 实现 `io::Read` 和 `io::Write`。写入时建议显式调用 `close()` 检查延迟错误。`fs::write` 会创建或截断文件。路径采用 C 运行库的窄字节表示，拒绝内部 NUL。见[下游项目测试](tests/fixtures/std_project.dx)。
 

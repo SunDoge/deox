@@ -1,0 +1,292 @@
+// Flat application/x-www-form-urlencoded records. Duplicate keys are errors.
+import std::core;
+import std::memory as mem;
+import std::str;
+import std::utf8;
+import std::ascii;
+import std::encoding::hex;
+import std::serde;
+
+pub enum Code {
+    Escape,
+    Utf8,
+    Duplicate,
+    Missing,
+    Type,
+    Range,
+    Allocation
+}
+
+impl Copy for Code {}
+
+pub struct Error {
+    pub code: Code,
+    pub offset: usize
+}
+
+impl Copy for Error {}
+
+fn put(out: &mut mem::String, bytes: &[u8]) -> core::Result<(), Error> {
+    if !out.try_push_str(bytes) {
+        return core::Result::Err(Error(Code::Allocation(), out.len()));
+    }
+    core::Result::Ok(())
+}
+
+fn escape(out: &mut mem::String, bytes: &[u8]) -> core::Result<(), Error> {
+    let digits = "0123456789ABCDEF";
+    let mut start = 0usize;
+    for i in 0usize..bytes.len() {
+        let b = bytes[i];
+        if !(ascii::is_alphanumeric(b) || b == 42 || b == 45 || b == 46 || b == 95) {
+            put(&mut *out, &bytes[start..i])?;
+            if b == 32 {
+                put(&mut *out, "+")?;
+            } else {
+                let mut buf = [37u8; 3];
+                buf[1] = digits[usize(b >> 4)];
+                buf[2] = digits[usize(b & 15)];
+                put(&mut *out, &buf[0..3])?;
+            }
+            start = i + 1;
+        }
+    }
+    put(out, &bytes[start..bytes.len()])
+}
+
+// Reflected names are static literals. Delay writing the key until a value
+// arrives so None can omit the entire pair, including its separator.
+struct Encoder {
+    out: &mut mem::String,
+    active: bool,
+    key: &[u8]
+}
+
+impl Encoder {
+    fn unsupported(&self) -> Error {
+        Error(Code::Type(), self.out.len())
+    }
+    pub fn begin_object(&mut self) -> core::Result<(), Error> {
+        if self.active {
+            return core::Result::Err(self.unsupported());
+        }
+        self.active = true;
+        core::Result::Ok(())
+    }
+    pub fn end_object(&mut self) -> core::Result<(), Error> {
+        core::Result::Ok(())
+    }
+    pub fn field(&mut self, i: i32, name: &[u8]) -> core::Result<(), Error> {
+        self.key = name;
+        core::Result::Ok(())
+    }
+    pub fn write_null(&mut self) -> core::Result<(), Error> {
+        if !self.active {
+            return core::Result::Err(self.unsupported());
+        }
+        core::Result::Ok(())
+    }
+    pub fn string(&mut self, s: &[u8]) -> core::Result<(), Error> {
+        if !self.active {
+            return core::Result::Err(self.unsupported());
+        }
+        if self.out.len() > 0 {
+            put(&mut *self.out, "&")?;
+        }
+        escape(&mut *self.out, self.key)?;
+        put(&mut *self.out, "=")?;
+        escape(&mut *self.out, s)
+    }
+    pub fn boolean(&mut self, x: bool) -> core::Result<(), Error> {
+        self.string(if x {
+            "true"
+        } else {
+            "false"
+        })
+    }
+    pub fn number(&mut self, s: &[u8]) -> core::Result<(), Error> {
+        self.string(s)
+    }
+    pub fn range_error(&self) -> Error {
+        Error(Code::Range(), self.out.len())
+    }
+    pub fn begin_array(&mut self) -> core::Result<(), Error> {
+        core::Result::Err(self.unsupported())
+    }
+    pub fn element(&mut self, i: usize) -> core::Result<(), Error> {
+        core::Result::Err(self.unsupported())
+    }
+    pub fn end_array(&mut self) -> core::Result<(), Error> {
+        core::Result::Err(self.unsupported())
+    }
+}
+
+#[specialize]
+pub fn encode_in<T>(a: mem::Allocator, v: &T) -> core::Result<mem::String, Error> {
+    let mut out = mem::String::new_in(a);
+    let mut encoder = Encoder(&mut out, false, "");
+    serde::serialize::<Encoder, T, Error>(&mut encoder, v)?;
+    core::Result::Ok(out)
+}
+
+#[specialize]
+pub fn encode<T>(v: &T) -> core::Result<mem::String, Error> {
+    encode_in(mem::allocator(), v)
+}
+
+// Node zero is the record. Members are one-based, with ~0 denoting absence.
+struct Pair {
+    key: mem::Vec<u8>,
+    value: mem::Vec<u8>,
+    pos: usize
+}
+
+struct Decoder {
+    pairs: mem::Vec<Pair>
+}
+
+impl Decoder {
+    pub fn member(&self, i: usize, name: &[u8]) -> usize {
+        for j in 0usize..self.pairs.len() {
+            if str::eq(self.pairs[j].key.as_slice(), name) {
+                return j + 1;
+            }
+        } ~0usize
+    }
+    fn offset(&self, i: usize) -> usize {
+        if i == 0 {
+            0usize
+        } else {
+            self.pairs[i - 1].pos
+        }
+    }
+    pub fn missing(&self, i: usize) -> bool {
+        i == ~0usize
+    }
+    pub fn is_null(&self, i: usize) -> bool {
+        false
+    }
+    pub fn missing_error(&self, i: usize) -> Error {
+        Error(Code::Missing(), self.offset(i))
+    }
+    pub fn range_error(&self, i: usize) -> Error {
+        Error(Code::Range(), self.offset(i))
+    }
+    pub fn alloc_error(&self, i: usize) -> Error {
+        Error(Code::Allocation(), self.offset(i))
+    }
+    pub fn object(&self, i: usize) -> core::Result<(), Error> {
+        if i != 0 {
+            return core::Result::Err(Error(Code::Type(), self.offset(i)));
+        }
+        core::Result::Ok(())
+    }
+    pub fn string(&self, i: usize) -> core::Result<&[u8], Error> {
+        if i == 0 {
+            return core::Result::Err(Error(Code::Type(), 0));
+        }
+        core::Result::Ok(self.pairs[i - 1].value.as_slice())
+    }
+    pub fn boolean(&self, i: usize) -> core::Result<bool, Error> {
+        let s = self.string(i)?;
+        if str::eq(s, "true") {
+            return core::Result::Ok(true);
+        }
+        if str::eq(s, "false") {
+            return core::Result::Ok(false);
+        }
+        core::Result::Err(Error(Code::Type(), self.offset(i)))
+    }
+    pub fn number(&self, i: usize) -> core::Result<&[u8], Error> {
+        self.string(i)
+    }
+    pub fn array(&self, i: usize) -> core::Result<usize, Error> {
+        core::Result::Err(Error(Code::Type(), self.offset(i)))
+    }
+    pub fn end(&self, i: usize) -> usize {
+        i
+    }
+}
+
+fn unescape(a: mem::Allocator, src: &[u8], start: usize, end: usize) -> core::Result<
+    mem::Vec<u8>,
+    Error
+> {
+    let mut bytes = mem::vec_in::<u8>(a);
+    let mut i = start;
+    while i < end {
+        let mut b = src[i];
+        if b == 37 {
+            let mut buf = [0u8; 1];
+            if end - i < 3 || hex::decode(
+                &src[i + 1..i + 3],
+                &mut buf[0..1]
+            ) is core::Result::Err(_) {
+                return core::Result::Err(Error(Code::Escape(), i));
+            }
+            b = buf[0];
+            i += 2;
+        } else if b == 43 {
+            b = 32;
+        }
+        if !bytes.try_push(b) {
+            return core::Result::Err(Error(Code::Allocation(), i));
+        }
+        i += 1;
+    }
+    if let core::Result::Err(e) = utf8::validate(bytes.as_slice()) {
+        let mut pos = start;
+        for j in 0usize..e.valid_up_to {
+            if src[pos] == 37 {
+                pos += 3;
+            } else {
+                pos += 1;
+            }
+        }
+        return core::Result::Err(Error(Code::Utf8(), pos));
+    }
+    core::Result::Ok(bytes)
+}
+
+fn parse(a: mem::Allocator, src: &[u8]) -> core::Result<Decoder, Error> {
+    let mut doc = Decoder(mem::vec_in::<Pair>(a));
+    let mut pos = 0usize;
+    while pos < src.len() {
+        let start = pos;
+        while pos < src.len() && src[pos] != 38 && src[pos] != 61 {
+            pos += 1;
+        }
+        if pos > start || (pos < src.len() && src[pos] == 61) {
+            let key = unescape(a, src, start, pos)?;
+            if !doc.missing(doc.member(0, key.as_slice())) {
+                return core::Result::Err(Error(Code::Duplicate(), start));
+            }
+            if pos < src.len() && src[pos] == 61 {
+                pos += 1;
+            }
+            let at = pos;
+            while pos < src.len() && src[pos] != 38 {
+                pos += 1;
+            }
+            let value = unescape(a, src, at, pos)?;
+            if !doc.pairs.try_push(Pair(key, value, at)) {
+                return core::Result::Err(Error(Code::Allocation(), start));
+            }
+        }
+        if pos < src.len() {
+            pos += 1;
+        }
+    }
+    core::Result::Ok(doc)
+}
+
+#[specialize]
+pub fn decode_in<T: Move>(a: mem::Allocator, src: &[u8]) -> core::Result<T, Error> {
+    let doc = parse(a, src)?;
+    serde::deserialize::<Decoder, T, Error>(a, &doc)
+}
+
+#[specialize]
+pub fn decode<T: Move>(src: &[u8]) -> core::Result<T, Error> {
+    decode_in::<T>(mem::allocator(), src)
+}

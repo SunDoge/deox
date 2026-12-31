@@ -5,8 +5,7 @@ import std::memory as mem;
 import std::ascii;
 import std::utf8;
 import std::str;
-import std::math;
-import std::render;
+import std::serde;
 
 pub enum Code {
     Syntax,
@@ -443,59 +442,65 @@ pub fn stringify(v: &Value) -> core::Result<mem::String, Error> {
     stringify_in(mem::allocator(), v)
 }
 
-#[specialize]
-fn emit<T>(out: &mut mem::String, v: &T) -> core::Result<(), Error> {
-    comptime if #same_type::<T, bool>() {
-        return put(
-            out,
-            if *v {
+struct Encoder {
+    out: &mut mem::String
+}
+
+impl Encoder {
+    pub fn boolean(&mut self, x: bool) -> core::Result<(), Error> {
+        put(
+            &mut *self.out,
+            if x {
                 "true"
             } else {
                 "false"
             }
-        );
-    } else comptime if #same_type::<T, mem::String>() {
-        quote(out, v.as_bytes())
-    } else comptime if #is_number::<T>() {
-        comptime if #is_float::<T>() {
-            if !math::is_finite(*v) {
-                return core::Result::Err(Error(Code::Range(), out.len()));
-            }
+        )
+    }
+    pub fn string(&mut self, s: &[u8]) -> core::Result<(), Error> {
+        quote(&mut *self.out, s)
+    }
+    pub fn number(&mut self, s: &[u8]) -> core::Result<(), Error> {
+        put(&mut *self.out, s)
+    }
+    pub fn range_error(&self) -> Error {
+        Error(Code::Range(), self.out.len())
+    }
+    pub fn write_null(&mut self) -> core::Result<(), Error> {
+        put(&mut *self.out, "null")
+    }
+    pub fn begin_array(&mut self) -> core::Result<(), Error> {
+        put(&mut *self.out, "[")
+    }
+    pub fn element(&mut self, i: usize) -> core::Result<(), Error> {
+        if i > 0 {
+            put(&mut *self.out, ",")?;
         }
-        let mut buf = [0u8; 384];
-        put(out, render::round_trip(&mut buf, *v))
-    } else comptime if #same_head::<T, mem::Vec<u8>>() {
-        put(&mut *out, "[")?;
-        for i in 0usize..v.len() {
-            if i > 0 {
-                put(&mut *out, ",")?;
-            }
-            emit(&mut *out, v.get(i))?;
+        core::Result::Ok(())
+    }
+    pub fn end_array(&mut self) -> core::Result<(), Error> {
+        put(&mut *self.out, "]")
+    }
+    pub fn begin_object(&mut self) -> core::Result<(), Error> {
+        put(&mut *self.out, "{")
+    }
+    pub fn field(&mut self, i: i32, name: &[u8]) -> core::Result<(), Error> {
+        if i > 0 {
+            put(&mut *self.out, ",")?;
         }
-        put(out, "]")
-    } else comptime if #same_head::<T, core::Option<u8>>() {
-        if let core::Option::Some(ref item) = v {
-            return emit(out, item);
-        }
-        put(out, "null")
-    } else {
-        put(&mut *out, "{")?;
-        comptime for f in #fields(T) {
-            if f.index > 0 {
-                put(&mut *out, ",")?;
-            }
-            quote(&mut *out, f.name)?;
-            put(&mut *out, ":")?;
-            emit(&mut *out, #field_ref(f, v))?;
-        }
-        put(out, "}")
+        quote(&mut *self.out, name)?;
+        put(&mut *self.out, ":")
+    }
+    pub fn end_object(&mut self) -> core::Result<(), Error> {
+        put(&mut *self.out, "}")
     }
 }
 
 #[specialize]
 pub fn encode_in<T>(a: mem::Allocator, v: &T) -> core::Result<mem::String, Error> {
     let mut out = mem::String::new_in(a);
-    emit(&mut out, v)?;
+    let mut encoder = Encoder(&mut out);
+    serde::serialize::<Encoder, T, Error>(&mut encoder, v)?;
     core::Result::Ok(out)
 }
 
@@ -504,165 +509,64 @@ pub fn encode<T>(v: &T) -> core::Result<mem::String, Error> {
     encode_in(mem::allocator(), v)
 }
 
-fn member(doc: &Value, index: usize, name: &[u8]) -> usize {
-    core::unwrap_or(doc.get(index, name), doc.nodes.len())
-}
-
-#[specialize]
-fn read_number<T: Move>(s: &[u8], pos: usize) -> core::Result<T, Error> {
-    let error = Error(Code::Range(), pos);
-    comptime if #same_type::<T, i8>() {
-        let core::Option::Some(n) = str::parse_i64(s) else {
-            return core::Result::Err(error);
-        };
-        if n < -128 || n > 127 {
-            return core::Result::Err(error);
-        }
-        core::Result::Ok(i8(n))
-    } else comptime if #same_type::<T, i16>() {
-        let core::Option::Some(n) = str::parse_i64(s) else {
-            return core::Result::Err(error);
-        };
-        if n < -32768 || n > 32767 {
-            return core::Result::Err(error);
-        }
-        core::Result::Ok(i16(n))
-    } else comptime if #same_type::<T, i32>() {
-        let core::Option::Some(n) = str::parse_i32(s) else {
-            return core::Result::Err(error);
-        };
-        core::Result::Ok(n)
-    } else comptime if #same_type::<T, i64>() {
-        let core::Option::Some(n) = str::parse_i64(s) else {
-            return core::Result::Err(error);
-        };
-        core::Result::Ok(n)
-    } else comptime if #same_type::<T, isize>() {
-        let core::Option::Some(n) = str::parse_i64(s) else {
-            return core::Result::Err(error);
-        };
-        if size_of::<isize>() == 4 && (n < -2147483648 || n > 2147483647) {
-            return core::Result::Err(error);
-        }
-        core::Result::Ok(isize(n))
-    } else comptime if #same_type::<T, u8>() {
-        let core::Option::Some(n) = str::parse_u8(s) else {
-            return core::Result::Err(error);
-        };
-        core::Result::Ok(n)
-    } else comptime if #same_type::<T, u16>() {
-        let core::Option::Some(n) = str::parse_u64(s) else {
-            return core::Result::Err(error);
-        };
-        if n > 65535 {
-            return core::Result::Err(error);
-        }
-        core::Result::Ok(u16(n))
-    } else comptime if #same_type::<T, u32>() {
-        let core::Option::Some(n) = str::parse_u32(s) else {
-            return core::Result::Err(error);
-        };
-        core::Result::Ok(n)
-    } else comptime if #same_type::<T, u64>() {
-        let core::Option::Some(n) = str::parse_u64(s) else {
-            return core::Result::Err(error);
-        };
-        core::Result::Ok(n)
-    } else comptime if #same_type::<T, usize>() {
-        let core::Option::Some(n) = str::parse_usize(s) else {
-            return core::Result::Err(error);
-        };
-        core::Result::Ok(n)
-    } else comptime if #same_type::<T, f32>() {
-        let core::Option::Some(n) = str::parse_f32(s) else {
-            return core::Result::Err(error);
-        };
-        if !math::is_finite(n) {
-            return core::Result::Err(error);
-        }
-        core::Result::Ok(n)
-    } else comptime if #same_type::<T, f64>() {
-        let core::Option::Some(n) = str::parse_f64(s) else {
-            return core::Result::Err(error);
-        };
-        if !math::is_finite(n) {
-            return core::Result::Err(error);
-        }
-        core::Result::Ok(n)
-    } else {
-        core::Result::Err(error)
+impl Value {
+    pub fn missing(&self, i: usize) -> bool {
+        i == self.nodes.len()
     }
-}
-
-#[specialize]
-fn read_vec<T: Move>(a: mem::Allocator, doc: &Value, i: usize) -> core::Result<mem::Vec<T>, Error> {
-    if !(doc.kind(i) is Kind::Array) {
-        return core::Result::Err(Error(Code::Type(), doc.offset(i)));
+    pub fn is_null(&self, i: usize) -> bool {
+        self.kind(i) is Kind::Null
     }
-    let mut items = mem::vec_in::<T>(a);
-    let mut j = i + 1;
-    while j < doc.end(i) {
-        let item = read::<T>(a, doc, j, doc.offset(i))?;
-        if !items.try_push(item) {
-            return core::Result::Err(Error(Code::Allocation(), doc.offset(j)));
-        }
-        j = doc.end(j);
+    pub fn missing_error(&self, i: usize) -> Error {
+        Error(Code::Missing(), self.offset(i))
     }
-    core::Result::Ok(items)
-}
-
-#[specialize]
-fn read<T: Move>(a: mem::Allocator, doc: &Value, i: usize, parent: usize) -> core::Result<
-    T,
-    Error
-> {
-    comptime if #same_head::<T, core::Option<u8>>() {
-        if i == doc.nodes.len() || doc.kind(i) is Kind::Null {
-            return core::Result::Ok(core::Option::None());
+    pub fn range_error(&self, i: usize) -> Error {
+        Error(Code::Range(), self.offset(i))
+    }
+    pub fn alloc_error(&self, i: usize) -> Error {
+        Error(Code::Allocation(), self.offset(i))
+    }
+    fn mismatch(&self, i: usize) -> Error {
+        Error(Code::Type(), self.offset(i))
+    }
+    pub fn boolean(&self, i: usize) -> core::Result<bool, Error> {
+        if !(self.kind(i) is Kind::Bool) {
+            return core::Result::Err(self.mismatch(i));
         }
-        let value = read::<#element_type(T)>(a, doc, i, parent)?;
-        core::Result::Ok(core::Option::Some(value))
-    } else {
-        if i == doc.nodes.len() {
-            return core::Result::Err(Error(Code::Missing(), parent));
+        core::Result::Ok(str::eq(self.text(i), "true"))
+    }
+    pub fn string(&self, i: usize) -> core::Result<&[u8], Error> {
+        if !(self.kind(i) is Kind::String) {
+            return core::Result::Err(self.mismatch(i));
         }
-        let pos = doc.offset(i);
-        let error = Error(Code::Type(), pos);
-        comptime if #same_type::<T, bool>() {
-            if !(doc.kind(i) is Kind::Bool) {
-                return core::Result::Err(error);
-            }
-            core::Result::Ok(str::eq(doc.text(i), "true"))
-        } else comptime if #same_type::<T, mem::String>() {
-            if !(doc.kind(i) is Kind::String) {
-                return core::Result::Err(error);
-            }
-            let core::Option::Some(s) = mem::try_string_in(a, doc.text(i)) else {
-                return core::Result::Err(Error(Code::Allocation(), pos));
-            };
-            core::Result::Ok(s)
-        } else comptime if #is_number::<T>() {
-            if !(doc.kind(i) is Kind::Number) {
-                return core::Result::Err(error);
-            }
-            read_number::<T>(doc.text(i), pos)
-        } else comptime if #same_head::<T, mem::Vec<u8>>() {
-            read_vec::<#element_type(T)>(a, doc, i)
-        } else {
-            if !(doc.kind(i) is Kind::Object) {
-                return core::Result::Err(error);
-            }
-            core::Result::Ok(comptime init f in #fields(T) {
-                read::<#field_type(f)>(a, doc, member(doc, i, f.name), pos)?
-            })
+        core::Result::Ok(self.text(i))
+    }
+    pub fn number(&self, i: usize) -> core::Result<&[u8], Error> {
+        if !(self.kind(i) is Kind::Number) {
+            return core::Result::Err(self.mismatch(i));
         }
+        core::Result::Ok(self.text(i))
+    }
+    pub fn array(&self, i: usize) -> core::Result<usize, Error> {
+        if !(self.kind(i) is Kind::Array) {
+            return core::Result::Err(self.mismatch(i));
+        }
+        core::Result::Ok(i + 1)
+    }
+    pub fn object(&self, i: usize) -> core::Result<(), Error> {
+        if !(self.kind(i) is Kind::Object) {
+            return core::Result::Err(self.mismatch(i));
+        }
+        core::Result::Ok(())
+    }
+    pub fn member(&self, i: usize, name: &[u8]) -> usize {
+        core::unwrap_or(self.get(i, name), self.nodes.len())
     }
 }
 
 #[specialize]
 pub fn decode_in<T: Move>(a: mem::Allocator, src: &[u8]) -> core::Result<T, Error> {
     let doc = parse_in(a, src)?;
-    read::<T>(a, &doc, 0, 0)
+    serde::deserialize::<Value, T, Error>(a, &doc)
 }
 
 #[specialize]

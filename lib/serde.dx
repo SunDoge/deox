@@ -1,0 +1,186 @@
+// Static dispatch. Only the operations reached by T are required of the codec.
+import std::core;
+import std::memory as mem;
+import std::math;
+import std::render;
+import std::str;
+
+#[specialize]
+pub fn serialize<S, T, E: Copy>(out: &mut S, v: &T) -> core::Result<(), E> {
+    comptime if #same_type::<T, bool>() {
+        out.boolean(*v)
+    } else comptime if #same_type::<T, mem::String>() {
+        out.string(v.as_bytes())
+    } else comptime if #is_number::<T>() {
+        comptime if #is_float::<T>() {
+            if !math::is_finite(*v) {
+                return core::Result::Err(out.range_error());
+            }
+        }
+        let mut buf = [0u8; 384];
+        out.number(render::round_trip(&mut buf, *v))
+    } else comptime if #same_head::<T, mem::Vec<u8>>() {
+        out.begin_array()?;
+        for i in 0usize..v.len() {
+            out.element(i)?;
+            serialize::<S, #element_type(T), E>(&mut *out, v.get(i))?;
+        }
+        out.end_array()
+    } else comptime if #same_head::<T, core::Option<u8>>() {
+        if let core::Option::Some(ref item) = v {
+            return serialize::<S, #element_type(T), E>(out, item);
+        }
+        out.write_null()
+    } else {
+        out.begin_object()?;
+        comptime for f in #fields(T) {
+            out.field(f.index, f.name)?;
+            serialize::<S, #field_type(f), E>(&mut *out, #field_ref(f, v))?;
+        }
+        out.end_object()
+    }
+}
+
+#[specialize]
+fn read_number<T: Move, E: Copy>(s: &[u8], error: E) -> core::Result<T, E> {
+    comptime if #same_type::<T, i8>() {
+        let core::Option::Some(n) = str::parse_i64(s) else {
+            return core::Result::Err(error);
+        };
+        if n < -128 || n > 127 {
+            return core::Result::Err(error);
+        }
+        core::Result::Ok(i8(n))
+    } else comptime if #same_type::<T, i16>() {
+        let core::Option::Some(n) = str::parse_i64(s) else {
+            return core::Result::Err(error);
+        };
+        if n < -32768 || n > 32767 {
+            return core::Result::Err(error);
+        }
+        core::Result::Ok(i16(n))
+    } else comptime if #same_type::<T, i32>() {
+        let core::Option::Some(n) = str::parse_i32(s) else {
+            return core::Result::Err(error);
+        };
+        core::Result::Ok(n)
+    } else comptime if #same_type::<T, i64>() {
+        let core::Option::Some(n) = str::parse_i64(s) else {
+            return core::Result::Err(error);
+        };
+        core::Result::Ok(n)
+    } else comptime if #same_type::<T, isize>() {
+        let core::Option::Some(n) = str::parse_i64(s) else {
+            return core::Result::Err(error);
+        };
+        if size_of::<isize>() == 4 && (n < -2147483648 || n > 2147483647) {
+            return core::Result::Err(error);
+        }
+        core::Result::Ok(isize(n))
+    } else comptime if #same_type::<T, u8>() {
+        let core::Option::Some(n) = str::parse_u8(s) else {
+            return core::Result::Err(error);
+        };
+        core::Result::Ok(n)
+    } else comptime if #same_type::<T, u16>() {
+        let core::Option::Some(n) = str::parse_u64(s) else {
+            return core::Result::Err(error);
+        };
+        if n > 65535 {
+            return core::Result::Err(error);
+        }
+        core::Result::Ok(u16(n))
+    } else comptime if #same_type::<T, u32>() {
+        let core::Option::Some(n) = str::parse_u32(s) else {
+            return core::Result::Err(error);
+        };
+        core::Result::Ok(n)
+    } else comptime if #same_type::<T, u64>() {
+        let core::Option::Some(n) = str::parse_u64(s) else {
+            return core::Result::Err(error);
+        };
+        core::Result::Ok(n)
+    } else comptime if #same_type::<T, usize>() {
+        let core::Option::Some(n) = str::parse_usize(s) else {
+            return core::Result::Err(error);
+        };
+        core::Result::Ok(n)
+    } else comptime if #same_type::<T, f32>() {
+        let core::Option::Some(n) = str::parse_f32(s) else {
+            return core::Result::Err(error);
+        };
+        if !math::is_finite(n) {
+            return core::Result::Err(error);
+        }
+        core::Result::Ok(n)
+    } else comptime if #same_type::<T, f64>() {
+        let core::Option::Some(n) = str::parse_f64(s) else {
+            return core::Result::Err(error);
+        };
+        if !math::is_finite(n) {
+            return core::Result::Err(error);
+        }
+        core::Result::Ok(n)
+    } else {
+        core::Result::Err(error)
+    }
+}
+
+#[specialize]
+fn read_vec<D, T: Move, E: Copy>(a: mem::Allocator, doc: &D, i: usize) -> core::Result<
+    mem::Vec<T>,
+    E
+> {
+    let mut j = doc.array(i)?;
+    let mut items = mem::vec_in::<T>(a);
+    while j < doc.end(i) {
+        let item = read::<D, T, E>(a, doc, j, i)?;
+        if !items.try_push(item) {
+            return core::Result::Err(doc.alloc_error(j));
+        }
+        j = doc.end(j);
+    }
+    core::Result::Ok(items)
+}
+
+#[specialize]
+fn read<D, T: Move, E: Copy>(a: mem::Allocator, doc: &D, i: usize, parent: usize) -> core::Result<
+    T,
+    E
+> {
+    comptime if #same_head::<T, core::Option<u8>>() {
+        if doc.missing(i) || doc.is_null(i) {
+            return core::Result::Ok(core::Option::None());
+        }
+        let value = read::<D, #element_type(T), E>(a, doc, i, parent)?;
+        core::Result::Ok(core::Option::Some(value))
+    } else {
+        if doc.missing(i) {
+            return core::Result::Err(doc.missing_error(parent));
+        }
+        comptime if #same_type::<T, bool>() {
+            doc.boolean(i)
+        } else comptime if #same_type::<T, mem::String>() {
+            let text = doc.string(i)?;
+            let core::Option::Some(s) = mem::try_string_in(a, text) else {
+                return core::Result::Err(doc.alloc_error(i));
+            };
+            core::Result::Ok(s)
+        } else comptime if #is_number::<T>() {
+            let text = doc.number(i)?;
+            read_number::<T, E>(text, doc.range_error(i))
+        } else comptime if #same_head::<T, mem::Vec<u8>>() {
+            read_vec::<D, #element_type(T), E>(a, doc, i)
+        } else {
+            doc.object(i)?;
+            core::Result::Ok(comptime init f in #fields(T) {
+                read::<D, #field_type(f), E>(a, doc, doc.member(i, f.name), i)?
+            })
+        }
+    }
+}
+
+#[specialize]
+pub fn deserialize<D, T: Move, E: Copy>(a: mem::Allocator, doc: &D) -> core::Result<T, E> {
+    read::<D, T, E>(a, doc, 0, 0)
+}

@@ -1,0 +1,22 @@
+import std::core;
+import std::encoding::form;
+import std::encoding::json;
+import std::io;
+import std::memory as mem;
+
+struct Search {
+    pub query: mem::String,
+    pub page: u32,
+    pub cursor: core::Option<mem::String>
+}
+
+fn main() -> i32 {
+    let core::Result::Ok(search) = form::decode::<Search>("page=3&query=Deox+%26+Rust") else {
+        return 1;
+    };
+    let core::Result::Ok(text) = json::encode(&search) else {
+        return 2;
+    };
+    io::println("{}", text.as_bytes());
+    0
+}
