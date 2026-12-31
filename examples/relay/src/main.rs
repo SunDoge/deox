@@ -482,7 +482,7 @@ impl TreeView for App {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = env::var_os("RELAY_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|| {

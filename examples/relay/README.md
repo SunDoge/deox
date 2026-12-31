@@ -6,7 +6,7 @@
 
 ## 启动
 
-在 Deox 仓库根目录执行。已在 Linux x86-64、Plico `1560e7b7` 验证。需要 Rust、Pixi、本地 Plico 源码及可用的 Vulkan 设备或软件驱动，详见 [Plico 环境](../../spec/plico.md)。
+在 Deox 仓库根目录执行。已在 Linux x86-64、Plico 0.13.0（`cbbd2b55`） 验证。需要 Rust、Pixi、本地 Plico 源码及可用的 Vulkan 设备或软件驱动，详见 [Plico 环境](../../spec/plico.md)。
 
 ```sh
 pixi install --locked
@@ -37,6 +37,25 @@ pixi run relay-check --release
 ```
 
 Release 可执行文件位于 `target/relay/release/relay`。检查任务执行 Deox 严格检查和借用检查，测试离线示例、保存与重启、错误处理、本机 HTTP 收发和取消，再通过 Plico 无窗口渲染生成 `target/relay/relay.png`。测试和截图使用临时数据目录。
+
+## Debug 迭代
+
+`pixi run relay --build-only` 生成 `target/relay/preview/relay`。运行时需要同目录的 `librelay_host.so`。第一次使用时，Cargo 编译 Plico Tree、网络和平台宿主。之后 Deox 在一次编译里输出静态库与 Rust 绑定。脚本检查绑定内容、平台源码和构建配置，宿主未变化时直接用 cc 和 LLD 链接。输入都没有改变时跳过链接。Release 仍由 Cargo 静态链接 Deox 业务代码和 Plico 宿主。
+
+在 Linux 上运行 `taskset -c 0-3 pixi run relay-bench` 可复测。基准先准备宿主，使用临时源码和独立的缓存根目录，每轮启动新的 Python 构建进程并检查可执行文件中的新文案。换目录时重新链接。计时不含启动 Pixi、首次构建 Rust 依赖和启动窗口。
+
+### 四核实测
+
+Linux x86-64、Core Ultra 9 285K、Plico 0.13.0，7 轮中位数，单位为毫秒。静态库列单独运行 release 版编译器的 `deox build main.dx --emit staticlib --timings`，不生成 Rust 绑定。可执行文件列使用上面的 `relay-bench`，包含生成绑定、检查宿主和按需链接。两列各自计时，不能相加。
+
+| Debug 场景 | 仅 Deox 静态库 | 生成可执行文件 |
+| --- | ---: | ---: |
+| Deox 两层缓存均空 | 31.90 | 76.51 |
+| 新目录、同一份源码，复用 96 / 96 个单元 | 9.58 | 53.28 |
+| 修改文案，复用 94 / 96 个单元 | 16.52 | 59.90 |
+| 未修改 | 2.58 | 30.18 |
+
+旧的 Cargo 路径在相同四核限制和 Plico 版本下，保留 Rust 依赖并修改文案的 5 轮中位数为 1057 毫秒。主要收益来自跳过 Rust 宿主重编译。首次安装后构建宿主仍需编译 Rust 依赖。
 
 ## 代码分工
 

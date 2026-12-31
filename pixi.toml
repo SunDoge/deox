@@ -45,6 +45,7 @@ native-bench = "cargo build --release --locked --bin deox && python -B scripts/n
 std-check = "bash scripts/std-check.sh"
 relay = "python -B scripts/relay.py"
 relay-check = "python -B scripts/relay.py --check"
+relay-bench = "python -B scripts/relay_bench.py"
 plico = "python -B scripts/plico.py dev"
 plico-build = "python -B scripts/plico.py build"
 plico-capture = "python -B scripts/plico.py capture"
