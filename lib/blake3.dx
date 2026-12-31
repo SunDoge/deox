@@ -1,0 +1,226 @@
+// Scalar BLAKE3. The reference implementation and vectors are available
+// under CC0 at https://github.com/BLAKE3-team/BLAKE3/tree/1.8.9.
+type CV = [u32;8];
+type Words = [u32;16];
+type Block = [u8;64];
+
+fn iv()->CV {
+    [0x6a09e667u32,0xbb67ae85u32,0x3c6ef372u32,0xa54ff53au32,
+     0x510e527fu32,0x9b05688cu32,0x1f83d9abu32,0x5be0cd19u32]
+}
+
+fn load(bytes:&[u8],i:usize)->u32 {
+    u32(bytes[i]) | (u32(bytes[i+1])<<8) |
+    (u32(bytes[i+2])<<16) | (u32(bytes[i+3])<<24)
+}
+
+fn mix(v:&mut Words,a:usize,b:usize,c:usize,d:usize,x:u32,y:u32) {
+    let mut p=v[a]+v[b]+x;
+    let mut s=v[d]^p;
+    s=(s>>16)|(s<<16);
+    let mut r=v[c]+s;
+    let mut q=v[b]^r;
+    q=(q>>12)|(q<<20);
+    p+=q+y;
+    s^=p;
+    s=(s>>8)|(s<<24);
+    r+=s;
+    q^=r;
+    v[a]=p;
+    v[b]=(q>>7)|(q<<25);
+    v[c]=r;
+    v[d]=s;
+}
+
+// Keep the last compression pending until we know whether it is the root.
+// The output block counter replaces the chunk counter for root output.
+struct Output { cv:CV, message:Words, counter:u64, len:u32, flags:u32 }
+
+fn compress(node:&Output,counter:u64,flags:u32)->Words {
+    let init=iv();
+    let mut v=[node.cv[0],node.cv[1],node.cv[2],node.cv[3],
+               node.cv[4],node.cv[5],node.cv[6],node.cv[7],
+               init[0],init[1],init[2],init[3],
+               u32(counter & 0xffff_ffff),u32(counter>>32),node.len,flags];
+    let mut m=node.message;
+    for round in 0..7 {
+        mix(&mut v,0,4,8,12,m[0],m[1]);
+        mix(&mut v,1,5,9,13,m[2],m[3]);
+        mix(&mut v,2,6,10,14,m[4],m[5]);
+        mix(&mut v,3,7,11,15,m[6],m[7]);
+        mix(&mut v,0,5,10,15,m[8],m[9]);
+        mix(&mut v,1,6,11,12,m[10],m[11]);
+        mix(&mut v,2,7,8,13,m[12],m[13]);
+        mix(&mut v,3,4,9,14,m[14],m[15]);
+        if round!=6 {
+            m=[m[2],m[6],m[3],m[10],m[7],m[0],m[4],m[13],
+               m[1],m[11],m[12],m[5],m[9],m[14],m[15],m[8]];
+        }
+    }
+    for i in 0usize..8 {
+        v[i]=v[i]^v[i+8];
+        v[i+8]=v[i+8]^node.cv[i];
+    }
+    v
+}
+
+fn chain(node:&Output)->CV {
+    let words=compress(node,node.counter,node.flags);
+    [words[0],words[1],words[2],words[3],words[4],words[5],words[6],words[7]]
+}
+
+fn parent(key:CV,left:CV,right:CV,mode:u32)->Output {
+    let mut m=[0u32;16];
+    for i in 0usize..8 {
+        m[i]=left[i];
+        m[i+8]=right[i];
+    }
+    Output(key,m,0,64,mode | 4) // PARENT
+}
+
+pub struct Hasher {
+    key:CV, mode:u32, cv:CV, chunks:u64, blocks:usize, block:Block, used:usize,
+    stack:[CV;54], depth:usize
+}
+
+fn init(key:CV,mode:u32)->Hasher {
+    Hasher(key,mode,key,0,0,[0u8;64],0,[[0u32;8];54],0)
+}
+
+fn pending(h:&Hasher,end:bool)->Output {
+    let mut flags=h.mode;
+    if h.blocks==0 {flags|=1;} // CHUNK_START
+    if end {flags|=2;} // CHUNK_END
+    let mut message=[0u32;16];
+    for i in 0usize..16 {message[i]=load(&h.block[0..64],i*4);}
+    Output(h.cv,message,h.chunks,u32(h.used),flags)
+}
+
+// Each set bit in the completed chunk count owns one subtree. Up to
+// 2^64-1 bytes need at most 54 entries, including the pending final chunk.
+fn advance(h:&mut Hasher) {
+    let full=h.blocks==15;
+    let node=pending(&*h,full);
+    let mut cv=chain(&node);
+    if full {
+        h.chunks+=1;
+        let mut count=h.chunks;
+        while (count & 1)==0 {
+            h.depth-=1;
+            let merged=parent(h.key,h.stack[h.depth],cv,h.mode);
+            cv=chain(&merged);
+            count>>=1;
+        }
+        h.stack[h.depth]=cv;
+        h.depth+=1;
+        h.cv=h.key;
+        h.blocks=0;
+    } else {
+        h.cv=cv;
+        h.blocks+=1;
+    }
+    h.used=0;
+    h.block=[0u8;64];
+}
+
+fn root(h:&Hasher)->Output {
+    let mut node=pending(h,true);
+    let mut i=h.depth;
+    while i>0 {
+        i-=1;
+        node=parent(h.key,h.stack[i],chain(&node),h.mode);
+    }
+    node
+}
+
+pub type Digest = [u8;32];
+pub struct OutputReader { node:Output, offset:u64 }
+
+impl OutputReader {
+    pub fn position(&self)->u64 {self.offset}
+    pub fn set_position(&mut self,pos:u64) {self.offset=pos;}
+    pub fn fill(&mut self,dst:&mut [u8]) {
+        assert(u64(dst.len())<=0xffff_ffff_ffff_ffffu64-self.offset);
+        let mut written=0usize;
+        while written<dst.len() {
+            let words=compress(&self.node,self.offset>>6,self.node.flags | 8); // ROOT
+            let first=usize(self.offset & 63);
+            let mut n=64usize-first;
+            if n>dst.len()-written {n=dst.len()-written;}
+            for i in 0usize..n {
+                let j=first+i;
+                dst[written+i]=u8((words[j/4]>>u32((j & 3)*8)) & 255);
+            }
+            written+=n;
+            self.offset+=u64(n);
+        }
+    }
+}
+
+impl Hasher {
+    pub fn new()->Hasher {init(iv(),0)}
+    pub fn new_keyed(key:&[u8;32])->Hasher {
+        let mut words=[0u32;8];
+        for i in 0usize..8 {words[i]=load(&key[0..32],i*4);}
+        init(words,16)
+    }
+    pub fn new_derive_key(context:&[u8])->Hasher {
+        let mut h=init(iv(),32);
+        h.update(context);
+        let out=root(&h);
+        let v=compress(&out,0,out.flags | 8);
+        init([v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]],64)
+    }
+    pub fn reset(&mut self) {
+        self.cv=self.key;
+        self.chunks=0;
+        self.blocks=0;
+        self.used=0;
+        self.block=[0u8;64];
+        self.depth=0;
+    }
+    pub fn update(&mut self,bytes:&[u8]) {
+        let mut at=0usize;
+        while at<bytes.len() {
+            // A full block is final until a subsequent byte arrives.
+            if self.used==64 {advance(&mut *self);}
+            let mut n=64usize-self.used;
+            if n>bytes.len()-at {n=bytes.len()-at;}
+            for i in 0usize..n {self.block[self.used+i]=bytes[at+i];}
+            self.used+=n;
+            at+=n;
+        }
+    }
+    pub fn finalize_xof(&self)->OutputReader {OutputReader(root(self),0)}
+    pub fn finalize(&self)->Digest {
+        let mut reader=self.finalize_xof();
+        let mut digest=[0u8;32];
+        reader.fill(&mut digest[0..32]);
+        digest
+    }
+}
+
+pub fn hash(bytes:&[u8])->Digest {
+    let mut h=Hasher::new();
+    h.update(bytes);
+    h.finalize()
+}
+pub fn keyed_hash(key:&[u8;32],bytes:&[u8])->Digest {
+    let mut h=Hasher::new_keyed(key);
+    h.update(bytes);
+    h.finalize()
+}
+pub fn derive_key(context:&[u8],material:&[u8])->Digest {
+    let mut h=Hasher::new_derive_key(context);
+    h.update(material);
+    h.finalize()
+}
+pub fn to_hex(digest:&Digest)->[u8;64] {
+    let alphabet="0123456789abcdef";
+    let mut hex=[0u8;64];
+    for i in 0usize..32 {
+        hex[2*i]=alphabet[usize(digest[i]>>4)];
+        hex[2*i+1]=alphabet[usize(digest[i] & 15)];
+    }
+    hex
+}

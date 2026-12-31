@@ -1,0 +1,59 @@
+import std::blake3;
+import std::str;
+
+fn expect(actual:blake3::Digest,expected:&[u8]) {
+    let hex=blake3::to_hex(&actual);
+    assert(str::eq(&hex[0..64],expected));
+}
+
+#[test]
+fn short_inputs() {
+    expect(blake3::hash(""),"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
+    expect(blake3::hash("abc"),"6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
+}
+
+#[test]
+fn streaming_tree() {
+    let mut input=[0u8;4097];
+    for i in 0usize..4097 {input[i]=u8(i%251);}
+    let mut h=blake3::Hasher::new();
+    h.update(&input[0..64]);
+    h.update("");
+    expect(h.finalize(),"4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98");
+    h.update(&input[64..1024]);
+    expect(h.finalize(),"42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7");
+    h.update(&input[1024..4096]);
+    expect(h.finalize(),"015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969");
+    h.update(&input[4096..4097]);
+    expect(h.finalize(),"9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995");
+}
+
+#[test]
+fn modes_and_reset() {
+    let mut key=[0u8;32];
+    let text="whats the Elvish word for friend";
+    for i in 0usize..32 {key[i]=text[i];}
+    let expected="92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26";
+    expect(blake3::keyed_hash(&key,""),expected);
+    let mut h=blake3::Hasher::new_keyed(&key);
+    h.update("discard me");
+    h.reset();
+    expect(h.finalize(),expected);
+    expect(blake3::derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context",""),
+           "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d");
+}
+
+#[test]
+fn seek_and_split_output() {
+    let mut h=blake3::Hasher::new();
+    h.update("abc");
+    let mut r=h.finalize_xof();
+    let mut all=[0u8;131];
+    r.fill(&mut all[0..131]);
+    r.set_position(63);
+    let mut part=[0u8;68];
+    r.fill(&mut part[0..1]);
+    r.fill(&mut part[1..68]);
+    assert(r.position()==131);
+    assert(str::eq(&part[0..68],&all[63..131]));
+}

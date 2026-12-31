@@ -1,0 +1,12 @@
+import std::blake3;
+import std::io;
+
+fn main()->i32 {
+    let mut h=blake3::Hasher::new();
+    h.update("a");
+    h.update("bc");
+    let digest=h.finalize();
+    let hex=blake3::to_hex(&digest);
+    io::println("{}", &hex[0..64]);
+    0
+}

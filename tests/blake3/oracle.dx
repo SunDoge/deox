@@ -1,0 +1,44 @@
+// The Rust test appends main with the case sizes read from test_vectors.json.
+// Only this test driver performs I/O.
+import std::blake3;
+extern "C" fn write(fd:i32,bytes:&[u8])->isize;
+
+fn emit(h:&mut blake3::Hasher,input:&[u8],stride:usize) {
+    let mut pos=0usize;
+    while pos<input.len() {
+        let mut end=pos+stride;
+        if end>input.len() {end=input.len();}
+        h.update(&input[pos..end]);
+        pos=end;
+    }
+    let mut out=[0u8;131];
+    let mut reader=h.finalize_xof();
+    reader.fill(&mut out[0..17]);
+    reader.fill(&mut out[17..128]);
+    reader.fill(&mut out[128..131]);
+    let digest=h.finalize();
+    for i in 0usize..32 {assert(out[i]==digest[i]);}
+    assert(write(1,&out[0..131])==131);
+    // A block counter above u32::MAX exercises both halves of the counter.
+    reader.set_position(0x40_0000_0001u64);
+    reader.fill(&mut out[0..65]);
+    assert(write(1,&out[0..65])==65);
+}
+
+fn run_case(n:usize,seed:u32,stride:usize) {
+    let mut data=[0u8;102400];
+    let mut x=seed;
+    for i in 0usize..n {
+        x=x*1664525+1013904223;
+        data[i]=if seed==0 {u8(i%251)} else {u8(x>>24)};
+    }
+    let key_string="whats the Elvish word for friend";
+    let mut key=[0u8;32];
+    for i in 0usize..32 {key[i]=key_string[i];}
+    let mut normal=blake3::Hasher::new();
+    let mut keyed=blake3::Hasher::new_keyed(&key);
+    let mut derived=blake3::Hasher::new_derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context");
+    emit(&mut normal,&data[0..n],stride);
+    emit(&mut keyed,&data[0..n],stride);
+    emit(&mut derived,&data[0..n],stride);
+}

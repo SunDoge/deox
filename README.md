@@ -394,6 +394,10 @@ match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 - 没有外层 try 块时，`?` 可从返回兼容类型的函数提前返回。闭包可在返回类型明确时使用 `?`，也可以使用自己的 try 块。协程可以在块内暂停和恢复。
 - 允许转移可移动资源的所有权。暂不支持带自定义析构钩子的外层枚举、自动错误转换或自定义 Try 实现。
 
+## BLAKE3
+
+`import std::blake3;` 提供纯 Deox 标量 BLAKE3，支持分段输入、带密钥哈希、密钥派生和可变长度输出。见[示例](examples/blake3.dx)和[接口、测试向量与开发循环基准](spec/blake3.md)。
+
 ## 分配器和容器
 
 `import std::collections as c;` 提供 `c::HashMap<K,V>`、`c::HashSet<K>` 和 `c::VecDeque<T>`。三者都支持 `::new()` 和 `::new_in(allocator)`。参见[事件队列示例](examples/collections.dx)和[容器接口](spec/collections.md)。
