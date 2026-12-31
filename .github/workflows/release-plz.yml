@@ -127,17 +127,16 @@ jobs:
             git push origin "HEAD:refs/heads/$BRANCH"
           fi
 
-  publish:
+  native:
     needs: release
     if: needs.release.outputs.revision != ''
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     env:
       TAG: ${{ needs.release.outputs.tag }}
       REVISION: ${{ needs.release.outputs.revision }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.revision }}
           persist-credentials: false
@@ -147,7 +146,8 @@ jobs:
           locked: true
           # Packaging reads the license files from Pixi's package cache.
           cache: false
-      - name: Install Anvix
+      - &install-anvix
+        name: Install Anvix
         working-directory: ${{ runner.temp }}
         run: |
           curl --proto '=https' -fsSL --retry 3 -o anvix.tar.gz \
@@ -161,6 +161,95 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$REVISION" ]]
           [[ "$(python3 -B scripts/dist/versions.py)" == "$TAG" ]]
           pixi run --locked release-check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist-native
+          path: target/dist/${{ env.TAG }}/
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  cross:
+    needs: release
+    if: needs.release.outputs.revision != ''
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix: &portable
+        include:
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, runner: macos-15 }
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+          - { target: x86_64-pc-windows-gnu, runner: windows-2025 }
+    steps:
+      - *checkout-tag
+      - *install-anvix
+      - name: Install cross toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          rustup target add '${{ matrix.target }}'
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-18
+          curl -fsSL --retry 3 -o zig.tar.xz \
+            https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          curl -fsSL --retry 3 -o cargo-zigbuild.tar.xz \
+            https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.24.1/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz
+          sha256sum --check <<'CHECKSUMS'
+          3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz
+          32581c8e13f27a807bb244aaaac870522f5b51263c766cf77b1a99771ce9fa5c  cargo-zigbuild.tar.xz
+          CHECKSUMS
+          tar -xf zig.tar.xz
+          tar -xf cargo-zigbuild.tar.xz
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/cargo-zigbuild-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+      - run: python3 -B scripts/dist/cross.py package ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist-${{ matrix.target }}
+          path: target/dist/deox-*-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  smoke:
+    needs: [release, cross]
+    strategy:
+      fail-fast: false
+      matrix: *portable
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *checkout-tag
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist-${{ matrix.target }}
+          path: bundle
+      - name: Install Clang on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang
+      - name: Run compiler and compile hello on the target host
+        run: python -B scripts/dist/cross.py smoke ${{ matrix.target }} bundle
+
+  publish:
+    needs: [release, native, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      REVISION: ${{ needs.release.outputs.revision }}
+    steps:
+      - *checkout-tag
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: dist-*
+          path: target/dist/${{ env.TAG }}
+          merge-multiple: true
+      - name: Assemble and verify all five host packages
+        run: python3 -B scripts/dist/cross.py assemble "target/dist/$TAG"
       - name: Verify uploaded assets and publish the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

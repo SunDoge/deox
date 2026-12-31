@@ -312,8 +312,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         PathBuf::from(match emit {
             Emit::Staticlib => "libdeox.a",
             Emit::Exe if target.is_some_and(|t| t.wasm()) => "a.wasm",
-            Emit::Exe if target.is_some_and(|t| t.windows()) => "a.exe",
-            Emit::Obj if target.is_some_and(|t| t.windows()) => "deox.obj",
+            Emit::Exe if target.unwrap_or(deox_compiler::target::HOST).windows() => "a.exe",
+            Emit::Obj if target.unwrap_or(deox_compiler::target::HOST).windows() => "deox.obj",
             Emit::Obj => "deox.o",
             _ => "a.out",
         })

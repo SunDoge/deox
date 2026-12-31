@@ -409,12 +409,14 @@ fn link_inputs(cc: &mut Command, ir: &Path, options: Link) -> Result<(), String>
             cc.arg("--sysroot=/");
         }
         options.append(cc);
-        if !options.inputs.link.is_empty() {
+        if cfg!(target_os = "linux") && !options.inputs.link.is_empty() {
             cc.args(["-ldl", "-lpthread", "-lm", "-lrt", "-lutil"]);
             return Ok(());
         }
     }
-    cc.arg("-lm");
+    if !cfg!(windows) {
+        cc.arg("-lm");
+    }
     Ok(())
 }
 

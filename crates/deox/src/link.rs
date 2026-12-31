@@ -4,7 +4,6 @@ use crate::cache;
 use std::{
     env, fs,
     io::Write,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -116,7 +115,7 @@ fn link_key(
     for arg in PLAN.lines() {
         if next || arg.starts_with("-L") && arg.len() > 2 {
             let path = if next { arg } else { &arg[2..] };
-            stamp(&mut h, Path::new(path))?;
+            cache::stamp(&mut h, Path::new(path))?;
         }
         next = arg == "-L";
     }
@@ -131,23 +130,10 @@ fn link_key(
         inputs: h.finalize(),
     })
 }
-fn stamp(h: &mut blake3::Hasher, p: &Path) -> Option<()> {
-    let m = p.metadata().ok()?;
-    for n in [
-        m.dev(),
-        m.ino(),
-        m.len(),
-        m.ctime() as u64,
-        m.ctime_nsec() as u64,
-    ] {
-        h.update(&n.to_le_bytes());
-    }
-    Some(())
-}
 fn fingerprint(deps: &[u8]) -> Option<blake3::Hash> {
     let mut h = blake3::Hasher::new();
     for path in std::str::from_utf8(deps).ok()?.lines() {
-        stamp(&mut h, Path::new(path))?;
+        cache::stamp(&mut h, Path::new(path))?;
     }
     Some(h.finalize())
 }
@@ -159,12 +145,13 @@ fn restore(k: &cache::Snapshot, out: &Path) -> Option<()> {
     if digest != fingerprint(&rest[..end])?.as_bytes() || !elf.starts_with(b"\x7fELF") {
         return None;
     }
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o777)
-        .open(out)
-        .ok()?;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o777);
+    }
+    let mut f = options.write(true).create_new(true).open(out).ok()?;
     if f.write_all(elf).is_err() {
         let _ = fs::remove_file(out);
         return None;

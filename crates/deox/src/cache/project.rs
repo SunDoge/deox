@@ -4,7 +4,6 @@ use crate::cli;
 use deox_compiler::{Package, Sources};
 use std::{
     fs, io,
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
 };
 
@@ -49,11 +48,7 @@ impl cli::Cache {
             && let Some(dir) = sources.project_dir().and_then(directory)
         {
             // Fall back to normal compilation if storage is unavailable.
-            match fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&dir)
-            {
+            match super::private_dir(&dir) {
                 Ok(()) if !dir.is_symlink() => {
                     if timings {
                         eprintln!("automatic cache: {}", dir.display());

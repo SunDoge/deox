@@ -12,9 +12,18 @@ use std::{
     ffi::OsStr,
     fs,
     io::{self, Read, Write},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
+
+fn private_dir(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.recursive(true).create(path)
+}
 
 pub fn default_dir() -> Option<PathBuf> {
     env::var_os("XDG_CACHE_HOME")
@@ -35,13 +44,33 @@ fn resolve(exe: &OsStr) -> Option<PathBuf> {
     }
     env::split_paths(&env::var_os("PATH")?)
         .map(|dir| dir.join(path))
+        .map(|p| {
+            if cfg!(windows) && p.extension().is_none() {
+                p.with_extension("exe")
+            } else {
+                p
+            }
+        })
         .find(|p| p.is_file())?
         .canonicalize()
         .ok()
 }
 pub fn file_identity(hash: &mut blake3::Hasher, path: &Path) -> Option<()> {
-    let metadata = path.metadata().ok()?;
     hash.update(path.as_os_str().as_encoded_bytes());
+    stamp(hash, path)
+}
+
+#[cfg(not(unix))]
+pub fn stamp(hash: &mut blake3::Hasher, path: &Path) -> Option<()> {
+    // No Unix inode/ctime pair. Hash the file rather than trusting mtime.
+    hash.update_reader(fs::File::open(path).ok()?).ok()?;
+    Some(())
+}
+
+#[cfg(unix)]
+pub fn stamp(hash: &mut blake3::Hasher, path: &Path) -> Option<()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = path.metadata().ok()?;
     for number in [
         metadata.dev(),
         metadata.ino(),
@@ -145,9 +174,26 @@ fn read_prefixed(entry: &Path, prefix: &[u8]) -> Option<Vec<u8>> {
     file.read_to_end(&mut data).ok()?;
     (checksum(entry, prefix, &data).as_bytes() == digest).then_some(data)
 }
+// Cache keys already include the host OS and architecture. Reject entries
+// that do not contain the object format expected by the native linker.
+pub fn native_object(bytes: &[u8]) -> bool {
+    if cfg!(windows) {
+        matches!(
+            object::FileKind::parse(bytes),
+            Ok(object::FileKind::Coff | object::FileKind::CoffBig)
+        )
+    } else if cfg!(target_os = "macos") {
+        matches!(
+            object::FileKind::parse(bytes),
+            Ok(object::FileKind::MachO64)
+        )
+    } else {
+        bytes.starts_with(b"\x7fELF")
+    }
+}
+
 pub fn restore(entry: &Path, obj: &Path) -> bool {
-    read_entry(entry)
-        .is_some_and(|data| data.starts_with(b"\x7fELF") && fs::write(obj, data).is_ok())
+    read_entry(entry).is_some_and(|data| native_object(&data) && fs::write(obj, data).is_ok())
 }
 pub fn publish(entry: &Path, data: &[u8]) -> io::Result<()> {
     publish_prefixed(entry, &[], data)
@@ -216,19 +262,10 @@ pub fn source_key(
     trace: bool,
     backend: &str,
 ) -> Option<blake3::Hash> {
-    let meta = fs::metadata("/proc/self/exe").ok()?;
     let mut hash = blake3::Hasher::new();
     hash.update(b"deox-sources-v2");
     hash.update(backend.as_bytes());
-    for n in [
-        meta.dev(),
-        meta.ino(),
-        meta.size(),
-        meta.ctime() as u64,
-        meta.ctime_nsec() as u64,
-    ] {
-        hash.update(&n.to_le_bytes());
-    }
+    stamp(&mut hash, &env::current_exe().ok()?)?;
     hash.update(&[trace as u8]);
     hash.update(sources.fingerprint().as_bytes());
     Some(hash.finalize())

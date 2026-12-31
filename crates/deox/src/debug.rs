@@ -131,7 +131,7 @@ impl Codegen<'_> {
             inputs: if extension == "dxm" {
                 let mut key = blake3::Hasher::new();
                 key.update(b"deox-frontend-v1");
-                cache::file_identity(&mut key, Path::new("/proc/self/exe"))?;
+                cache::file_identity(&mut key, &std::env::current_exe().ok()?)?;
                 key.finalize()
             } else {
                 cache::source_key(sources, self.trace, kind)?
@@ -150,7 +150,7 @@ impl Codegen<'_> {
         let obj = ir.with_extension("o");
         let key = self.snapshot(sources, "dxs");
         if let Some(bytes) = key.as_ref().and_then(cache::Snapshot::read)
-            && bytes.starts_with(b"\x7fELF")
+            && cache::native_object(&bytes)
         {
             fs::write(&obj, bytes).map_err(|e| e.to_string())?;
             timer.mark("source + object cache hit");

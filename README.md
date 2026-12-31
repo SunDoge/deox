@@ -1,10 +1,12 @@
 # Deox
 
-Deox 是一门面向原生应用的编译型语言。编译器用稳定版 Rust 实现，运行在 Linux x86-64 上，支持交叉编译到 Linux、Windows、macOS 和 WebAssembly。标准库用 Deox 编写，内置在编译器中。项目目前处于预览阶段，采用 [Apache-2.0](LICENSE) 许可。参见[版本说明和已知限制](CHANGELOG.md)。
+Deox 是一门面向原生应用的编译型语言。编译器用稳定版 Rust 实现，支持原生和交叉编译到 Linux、Windows、macOS 和 WebAssembly。标准库用 Deox 编写，内置在编译器中。项目目前处于预览阶段，采用 [Apache-2.0](LICENSE) 许可。参见[版本说明和已知限制](CHANGELOG.md)。
 
 ## 从二进制包开始
 
-准备好系统 Clang 和 C 开发环境。在包含同一版本的二进制包及校验文件的目录中运行以下命令。
+发布工作流为 Linux x86-64 和 ARM64、macOS x86-64 和 ARM64、Windows x86-64 打包。Linux x86-64 包含 LLVM Debug worker，[其他四个包](scripts/dist/CROSS.md) 使用系统 Clang 生成目标文件，暂不支持该 worker 的函数级增量缓存。具体可用平台以各版本的发布附件为准。
+
+准备好系统 Clang 和 C 开发环境。以下以 Linux x86-64 为例，在包含同一版本的二进制包及校验文件的目录中运行。
 
 ```sh
 sha256sum -c deox-*-x86_64-unknown-linux-gnu.tar.gz.sha256

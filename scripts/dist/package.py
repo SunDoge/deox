@@ -21,7 +21,7 @@ ARCHIVE = f"deox-{VERSION}-{HOST}.tar.gz"
 RUNTIME = ("wasm-runtime.o", "crt1-command.o", "libc.a", "libzigc.a", "libcompiler_rt.a")
 
 
-def notices(crates, out, *, wasm=False):
+def notices(crates, out, *, wasm=False, llvm=True):
     seen = set()
 
     def add(label, path):
@@ -30,8 +30,9 @@ def notices(crates, out, *, wasm=False):
             out.write(f"\n--- {label} / {path.name} ---\n{data}\n")
             seen.add(data)
 
-    conda = Path(os.environ["CONDA_PREFIX"]) / "conda-meta"
-    for name in (("llvmdev", "lld", "zig") if wasm else ("llvmdev",)):
+    packages = ("llvmdev", "lld", "zig") if wasm else ("llvmdev",)
+    for name in packages if llvm else ():
+        conda = Path(os.environ["CONDA_PREFIX"]) / "conda-meta"
         record, = conda.glob(f"{name}-[0-9]*.json")
         meta = json.loads(record.read_text())
         folder = Path(meta["link"]["source"]) / "info/licenses"
@@ -103,9 +104,10 @@ def copy_runtime(src, dest):
             sys.exit(f"WebAssembly objects changed while repacking {src.name}")
 
 
-def prepare(stage):
+def prepare(stage, target=None):
+    cmd = ["cargo", "zigbuild", "--target", target] if target else ["cargo", "build"]
     build = sp.check_output(
-        ["cargo", "build", "--locked", "--release", "-p", "deox", "-p", "deox-bindgen",
+        [*cmd, "--locked", "--release", "-p", "deox", "-p", "deox-bindgen",
          "--target-dir", TARGET / "dist-build", "--message-format=json-render-diagnostics"],
         cwd=ROOT, env=build_env(), text=True)
     crates = set()
@@ -113,25 +115,35 @@ def prepare(stage):
     for msg in map(json.loads, build.splitlines()):
         if msg["reason"] == "compiler-artifact":
             if msg["executable"]:
-                sp.run(["llvm-strip", "--strip-unneeded", msg["executable"],
-                        "-o", stage / msg["target"]["name"]], check=True)
+                binary = Path(msg["executable"])
+                dest = stage / binary.name
+                if target and target.endswith("-apple-darwin"):
+                    # Preserve the ad hoc signature produced by the Mach-O linker.
+                    shutil.copy(binary, dest)
+                else:
+                    sp.run(["llvm-strip", "--strip-unneeded", binary, "-o", dest], check=True)
             if msg["package_id"].startswith("registry+"):
                 crates.add(Path(msg["manifest_path"]))
         if msg["reason"] == "build-script-executed":
             env = dict(msg["env"])
             if env.get("DEOX_DEBUG_WORKER") == "deox-llc":
                 workers = Path(msg["out_dir"])
-    if workers is None:
-        sys.exit("Missing native worker. Run pixi run llvm-check.")
-    shutil.copy(workers / "deox-llc", stage / "deox-llc")
-    for name in ("BUILD.ts", "README.md"):
-        shutil.copy(HERE / name, stage / name)
+    if target:
+        if workers is not None:
+            sys.exit("Cross package must not contain the Linux x86-64 worker")
+        shutil.copy(HERE / "CROSS.md", stage / "README.md")
+    else:
+        if workers is None:
+            sys.exit("Missing native worker. Run pixi run llvm-check.")
+        shutil.copy(workers / "deox-llc", stage / "deox-llc")
+        for name in ("BUILD.ts", "README.md"):
+            shutil.copy(HERE / name, stage / name)
     for name in ("LICENSE", "CHANGELOG.md"):
         shutil.copy(ROOT / name, stage / name)
     shutil.copy(ROOT / "examples/hello.dx", stage / "hello.dx")
     (stage / "VERSION").write_text(f"{VERSION}\n")
     with (stage / "THIRD_PARTY.txt").open("w") as out:
-        notices(crates, out)
+        notices(crates, out, llvm=target is None)
 
 
 def check_digest(archive):

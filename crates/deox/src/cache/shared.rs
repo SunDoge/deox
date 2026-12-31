@@ -3,9 +3,8 @@
 use super::{Entries, default_dir, file_identity, publish, read_entry};
 use blake3::Hash;
 use std::{
-    fs::{DirBuilder, File},
+    fs::File,
     io,
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -18,11 +17,7 @@ pub struct Store {
 }
 
 fn directory(path: &Path) -> Option<()> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-        .ok()?;
+    super::private_dir(path).ok()?;
     path.symlink_metadata().ok()?.is_dir().then_some(())
 }
 
@@ -41,7 +36,7 @@ impl Store {
     pub fn open(worker: &Path, kind: &str) -> Option<Self> {
         let base = default_dir().filter(|d| d.is_absolute())?.join("shared-v1");
         let mut prefix = Entries::new(&base, kind, worker.as_os_str(), "-O0")?.prefix;
-        file_identity(&mut prefix, Path::new("/proc/self/exe"))?;
+        file_identity(&mut prefix, &std::env::current_exe().ok()?)?;
         directory(&base)?;
         directory(&base.join("actions"))?;
         directory(&base.join("cas"))?;

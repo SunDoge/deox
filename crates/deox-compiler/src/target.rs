@@ -22,13 +22,55 @@ pub struct Target {
     pub llvm: &'static str,
 }
 
-pub const HOST: Target = Target {
+const LINUX_X64: Target = Target {
     zig: "x86_64-linux-gnu",
     rust: "x86_64-unknown-linux-gnu",
     llvm: "x86_64-unknown-linux-gnu",
 };
+const LINUX_ARM64: Target = Target {
+    zig: "aarch64-linux-gnu",
+    rust: "aarch64-unknown-linux-gnu",
+    llvm: "aarch64-unknown-linux-gnu",
+};
+const WINDOWS_X64: Target = Target {
+    zig: "x86_64-windows-gnu",
+    rust: "x86_64-pc-windows-gnu",
+    llvm: "x86_64-w64-windows-gnu",
+};
+const WINDOWS_ARM64: Target = Target {
+    zig: "aarch64-windows-gnu",
+    rust: "aarch64-pc-windows-gnullvm",
+    llvm: "aarch64-w64-windows-gnu",
+};
+const MACOS_X64: Target = Target {
+    zig: "x86_64-macos",
+    rust: "x86_64-apple-darwin",
+    llvm: "x86_64-apple-macosx",
+};
+const MACOS_ARM64: Target = Target {
+    zig: "aarch64-macos",
+    rust: "aarch64-apple-darwin",
+    llvm: "arm64-apple-macosx",
+};
+
+// The compiler's Rust target is the native Deox target, including when
+// cargo-zigbuild built the driver on a different machine.
+pub const HOST: Target = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    LINUX_ARM64
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    MACOS_ARM64
+} else if cfg!(target_os = "macos") {
+    MACOS_X64
+} else if cfg!(all(target_os = "windows", target_arch = "aarch64")) {
+    WINDOWS_ARM64
+} else if cfg!(target_os = "windows") {
+    WINDOWS_X64
+} else {
+    LINUX_X64
+};
+
 pub const TARGETS: &[Target] = &[
-    HOST,
+    LINUX_X64,
     Target {
         zig: "wasm32-wasi",
         rust: "wasm32-wasip1",
@@ -44,11 +86,7 @@ pub const TARGETS: &[Target] = &[
         rust: "x86_64-unknown-linux-musl",
         llvm: "x86_64-unknown-linux-musl",
     },
-    Target {
-        zig: "aarch64-linux-gnu",
-        rust: "aarch64-unknown-linux-gnu",
-        llvm: "aarch64-unknown-linux-gnu",
-    },
+    LINUX_ARM64,
     Target {
         zig: "aarch64-linux-musl",
         rust: "aarch64-unknown-linux-musl",
@@ -64,26 +102,10 @@ pub const TARGETS: &[Target] = &[
         rust: "riscv64gc-unknown-linux-musl",
         llvm: "riscv64-unknown-linux-musl",
     },
-    Target {
-        zig: "x86_64-windows-gnu",
-        rust: "x86_64-pc-windows-gnu",
-        llvm: "x86_64-w64-windows-gnu",
-    },
-    Target {
-        zig: "aarch64-windows-gnu",
-        rust: "aarch64-pc-windows-gnullvm",
-        llvm: "aarch64-w64-windows-gnu",
-    },
-    Target {
-        zig: "x86_64-macos",
-        rust: "x86_64-apple-darwin",
-        llvm: "x86_64-apple-macosx",
-    },
-    Target {
-        zig: "aarch64-macos",
-        rust: "aarch64-apple-darwin",
-        llvm: "arm64-apple-macosx",
-    },
+    WINDOWS_X64,
+    WINDOWS_ARM64,
+    MACOS_X64,
+    MACOS_ARM64,
 ];
 
 impl Target {
