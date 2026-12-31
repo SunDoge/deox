@@ -94,6 +94,16 @@ pub struct Plan {
     conditional: Vec<bool>,
 }
 pub fn analyze(m: &Mir, src: &str) -> Result<Plan> {
+    analyze_inner(m, Some(src))
+}
+
+// Speculative edits use a separate span namespace. Errors are reported
+// by the normal pass with the current source and its original spans.
+pub(crate) fn analyze_cached(m: &Mir) -> Result<Plan> {
+    analyze_inner(m, None)
+}
+
+fn analyze_inner(m: &Mir, src: Option<&str>) -> Result<Plan> {
     let mut entry = vec![VACANT; m.locals.len()];
     entry[1..=m.sig.params.len()].fill(FULL);
     // In a straight chain of calls each block has exactly one predecessor.
@@ -128,7 +138,7 @@ pub fn analyze(m: &Mir, src: &str) -> Result<Plan> {
                     "E0201 use after move"
                 }
                 .to_string();
-                if let Some(s) = slot.origin {
+                if let (Some(s), Some(src)) = (slot.origin, src) {
                     let before = &src[..s.start];
                     let line = before.lines().count()
                         + usize::from(before.ends_with('\n') || before.is_empty());

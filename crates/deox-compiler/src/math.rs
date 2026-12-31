@@ -3,7 +3,7 @@
 //! share evaluation, including domain failures that must trap at runtime.
 use crate::syntax::{Ty, Types, Value};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Math {
     Abs,
     Round,

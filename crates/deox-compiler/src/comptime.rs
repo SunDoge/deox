@@ -20,7 +20,7 @@ struct Eval<'a> {
 pub struct State {
     cache: HashMap<Key, Value>,
     active: HashSet<Key>,
-    steps: usize,
+    pub(crate) steps: usize,
     hits: usize,
     layouts: HashMap<Ty, (usize, usize)>,
     visiting: HashSet<Ty>,

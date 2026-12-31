@@ -1,0 +1,760 @@
+{
+  "module": {
+    "cold-O0": {
+      "before": [
+        35.426571,
+        33.804964,
+        34.670078
+      ],
+      "deox": [
+        33.836485,
+        35.47212,
+        35.033006
+      ]
+    },
+    "first": {
+      "before": [
+        34.399286,
+        35.941671,
+        36.935455
+      ],
+      "deox": [
+        33.037486,
+        34.493623,
+        34.497945
+      ]
+    },
+    "repeat": {
+      "before": [
+        22.999255,
+        22.506566,
+        21.775994
+      ],
+      "deox": [
+        21.022125,
+        22.728075,
+        22.341297
+      ]
+    },
+    "edit": {
+      "before": [
+        28.910848,
+        29.014168,
+        30.054292
+      ],
+      "deox": [
+        27.381707,
+        29.299322,
+        29.672288
+      ]
+    },
+    "cold-O2": {
+      "before": [
+        72.013688,
+        72.855933,
+        73.12842
+      ],
+      "deox": [
+        73.432705,
+        72.56364,
+        72.97779
+      ]
+    },
+    "1": {
+      "before": [
+        67.916361,
+        70.42971,
+        73.578692,
+        71.575637,
+        73.191772,
+        69.272104,
+        68.821578
+      ],
+      "deox": [
+        67.764139,
+        68.187846,
+        72.242759,
+        67.331496,
+        68.094114,
+        68.940332,
+        70.264789
+      ],
+      "checksums": [
+        "6ac709b4",
+        "ce1919a9",
+        "d908e7b4",
+        "14311336",
+        "59f01c0b",
+        "646c3dd5",
+        "492de357"
+      ]
+    },
+    "8": {
+      "before": [
+        53.265982,
+        51.647597,
+        51.748406,
+        50.819185,
+        51.735724,
+        51.720766,
+        53.260429
+      ],
+      "deox": [
+        56.108387,
+        51.064389,
+        51.199461,
+        51.629823,
+        51.801164,
+        51.275414,
+        51.098979
+      ],
+      "checksums": [
+        "9a41b1ba",
+        "fb9fe571",
+        "a40d0e43",
+        "bbb9b27b",
+        "08eb7c4b",
+        "720460fa",
+        "691e9db6"
+      ]
+    },
+    "64": {
+      "before": [
+        29.193912,
+        29.517534,
+        29.56118,
+        29.461485,
+        29.490941,
+        29.464332,
+        29.189131
+      ],
+      "deox": [
+        29.080824,
+        29.622642,
+        30.12227,
+        29.347641,
+        29.505372,
+        29.208704,
+        29.309746
+      ],
+      "checksums": [
+        "a7f8ee45",
+        "73c6d01a",
+        "ca6a61c4",
+        "08f12b46",
+        "966f286e",
+        "2531c760",
+        "8da9f350"
+      ]
+    },
+    "frontend_bytes": [
+      27691,
+      27691,
+      27691
+    ],
+    "before_stages": [
+      {
+        "parse": 0.744,
+        "resolve + type": 0.216,
+        "monomorphization + comptime": 0.073,
+        "layout validation": 0.005,
+        "MIR": 0.132,
+        "Move analysis": 0.17,
+        "Drop elaboration": 0.019,
+        "MIR verify": 0.048,
+        "MIR simplify": 0.013,
+        "LLVM IR": 0.252,
+        "function cache lookup": 0.25,
+        "LLVM debug codegen": 4.968,
+        "function archive": 0.117,
+        "link": 20.914
+      },
+      {
+        "parse": 0.741,
+        "resolve + type": 0.207,
+        "monomorphization + comptime": 0.068,
+        "layout validation": 0.004,
+        "MIR": 0.082,
+        "Move analysis": 0.166,
+        "Drop elaboration": 0.02,
+        "MIR verify": 0.049,
+        "MIR simplify": 0.012,
+        "LLVM IR": 0.27,
+        "function cache lookup": 0.245,
+        "LLVM debug codegen": 4.689,
+        "function archive": 0.119,
+        "link": 21.334
+      },
+      {
+        "parse": 0.735,
+        "resolve + type": 0.211,
+        "monomorphization + comptime": 0.07,
+        "layout validation": 0.004,
+        "MIR": 0.085,
+        "Move analysis": 0.16,
+        "Drop elaboration": 0.02,
+        "MIR verify": 0.048,
+        "MIR simplify": 0.014,
+        "LLVM IR": 0.282,
+        "function cache lookup": 0.245,
+        "LLVM debug codegen": 5.067,
+        "function archive": 0.107,
+        "link": 22.078
+      }
+    ],
+    "deox_stages": [
+      {
+        "module cache": 0.492,
+        "incremental type check": 0.075,
+        "MIR cache load": 0.052,
+        "incremental MIR": 0.088,
+        "MIR simplify": 0.023,
+        "LLVM IR": 0.263,
+        "function cache lookup": 0.249,
+        "LLVM debug codegen": 4.513,
+        "function archive": 0.118,
+        "link": 20.585
+      },
+      {
+        "module cache": 0.515,
+        "incremental type check": 0.077,
+        "MIR cache load": 0.054,
+        "incremental MIR": 0.09,
+        "MIR simplify": 0.024,
+        "LLVM IR": 0.26,
+        "function cache lookup": 0.246,
+        "LLVM debug codegen": 4.995,
+        "function archive": 0.13,
+        "link": 21.797
+      },
+      {
+        "module cache": 0.501,
+        "incremental type check": 0.074,
+        "MIR cache load": 0.054,
+        "incremental MIR": 0.088,
+        "MIR simplify": 0.023,
+        "LLVM IR": 0.257,
+        "function cache lookup": 0.238,
+        "LLVM debug codegen": 4.886,
+        "function archive": 0.133,
+        "link": 22.304
+      }
+    ],
+    "hits": [
+      "3 modules reused, 1 changed; 28 typed bodies reused, 1 checked; 25 MIR reused, 1 lowered",
+      "3 modules reused, 1 changed; 28 typed bodies reused, 1 checked; 25 MIR reused, 1 lowered",
+      "3 modules reused, 1 changed; 28 typed bodies reused, 1 checked; 25 MIR reused, 1 lowered"
+    ]
+  },
+  "metadata": {
+    "affinity": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "platform": "Linux-6.12.116+deb13-amd64-x86_64-with-glibc2.41",
+    "cpus": 4,
+    "rust": "rustc 1.101.0 (4fe83d837 2026-12-22)\nbinary: rustc\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\ncommit-date: 2026-12-22\nhost: x86_64-unknown-linux-gnu\nrelease: 1.101.0\nLLVM version: 23.1.8\n",
+    "rounds": 3,
+    "deox": {
+      "deox": "f3bbec9fce715c88947af16f89e209926df7fd4dc905e86845f0b99a1180fc74",
+      "before": "163af84ae20ae651ca2073571f99497a17dcf8244b5d1fc84ed73ecdb311d9c5"
+    },
+    "runs": 7
+  },
+  "linux": {
+    "cold-O0": {
+      "before": [
+        739.912464,
+        745.351808,
+        746.880946
+      ],
+      "deox": [
+        765.778477,
+        739.221319,
+        758.586035
+      ]
+    },
+    "first": {
+      "before": [
+        746.318471,
+        749.616955,
+        740.119829
+      ],
+      "deox": [
+        776.737344,
+        774.768518,
+        773.771579
+      ]
+    },
+    "repeat": {
+      "before": [
+        50.235706,
+        51.245579,
+        51.756568
+      ],
+      "deox": [
+        50.670785,
+        53.979305,
+        51.849375
+      ]
+    },
+    "edit": {
+      "before": [
+        446.320604,
+        449.549109,
+        456.623156
+      ],
+      "deox": [
+        220.060369,
+        223.152194,
+        224.081689
+      ]
+    },
+    "cold-O2": {
+      "before": [
+        2075.902663,
+        2093.25731,
+        2071.653767
+      ],
+      "deox": [
+        2079.063423,
+        2096.967144,
+        2074.540196
+      ]
+    },
+    "1": {
+      "before": [
+        120.336228,
+        136.546343,
+        139.13139,
+        138.160549,
+        115.939251,
+        121.042853,
+        137.483374
+      ],
+      "deox": [
+        120.364869,
+        140.092149,
+        141.379657,
+        144.230424,
+        118.679779,
+        119.389248,
+        136.927624
+      ],
+      "checksums": [
+        "5f27778b",
+        "5f7f5a13",
+        "60636de5",
+        "ebb6823b",
+        "b21d73db",
+        "3d7e896d",
+        "ebb6823b"
+      ]
+    },
+    "8": {
+      "before": [
+        87.147677,
+        109.899329,
+        112.192064,
+        119.661303,
+        89.245569,
+        87.819026,
+        109.447611
+      ],
+      "deox": [
+        88.493953,
+        108.727811,
+        111.573022,
+        113.281888,
+        87.434605,
+        88.219819,
+        110.293219
+      ],
+      "checksums": [
+        "470e6247",
+        "37f77989",
+        "216ad361",
+        "c6b57400",
+        "a2544bc1",
+        "8f999c90",
+        "c6b57400"
+      ]
+    },
+    "64": {
+      "before": [
+        62.654126,
+        77.236453,
+        78.275391,
+        78.509934,
+        62.829242,
+        64.688077,
+        77.051926
+      ],
+      "deox": [
+        62.916656,
+        76.681984,
+        77.196487,
+        76.612072,
+        61.913491,
+        64.605472,
+        78.38643
+      ],
+      "checksums": [
+        "cf906a33",
+        "8ef31d52",
+        "6b8aa73d",
+        "e430369b",
+        "86d30322",
+        "7d4a33c6",
+        "e430369b"
+      ]
+    },
+    "frontend_bytes": [
+      7156875,
+      7156875,
+      7156875
+    ],
+    "before_stages": [
+      {
+        "parse": 115.142,
+        "resolve + type": 36.737,
+        "monomorphization + comptime": 30.191,
+        "layout validation": 0.431,
+        "MIR": 23.768,
+        "Move analysis": 15.652,
+        "Drop elaboration": 13.179,
+        "MIR verify": 14.512,
+        "MIR simplify": 3.707,
+        "LLVM IR": 70.509,
+        "function cache lookup": 47.841,
+        "LLVM debug codegen": 27.529,
+        "function archive": 6.023,
+        "link": 34.353
+      },
+      {
+        "parse": 110.894,
+        "resolve + type": 39.122,
+        "monomorphization + comptime": 31.739,
+        "layout validation": 0.428,
+        "MIR": 22.085,
+        "Move analysis": 16.227,
+        "Drop elaboration": 15.263,
+        "MIR verify": 17.224,
+        "MIR simplify": 4.03,
+        "LLVM IR": 72.059,
+        "function cache lookup": 45.123,
+        "LLVM debug codegen": 26.792,
+        "function archive": 6.221,
+        "link": 36.242
+      },
+      {
+        "parse": 119.817,
+        "resolve + type": 37.898,
+        "monomorphization + comptime": 32.208,
+        "layout validation": 0.434,
+        "MIR": 23.79,
+        "Move analysis": 16.602,
+        "Drop elaboration": 12.915,
+        "MIR verify": 16.688,
+        "MIR simplify": 3.99,
+        "LLVM IR": 70.18,
+        "function cache lookup": 44.121,
+        "LLVM debug codegen": 27.651,
+        "function archive": 6.656,
+        "link": 36.002
+      }
+    ],
+    "deox_stages": [
+      {
+        "module cache": 22.654,
+        "incremental type check": 2.463,
+        "MIR cache load": 13.859,
+        "incremental MIR": 8.828,
+        "MIR simplify": 3.589,
+        "LLVM IR": 63.369,
+        "function cache lookup": 30.17,
+        "LLVM debug codegen": 28.191,
+        "function archive": 7.306,
+        "link": 36.635
+      },
+      {
+        "module cache": 23.31,
+        "incremental type check": 2.586,
+        "MIR cache load": 13.475,
+        "incremental MIR": 7.906,
+        "MIR simplify": 3.337,
+        "LLVM IR": 64.456,
+        "function cache lookup": 35.05,
+        "LLVM debug codegen": 27.115,
+        "function archive": 7.492,
+        "link": 35.266
+      },
+      {
+        "module cache": 23.226,
+        "incremental type check": 2.788,
+        "MIR cache load": 14.192,
+        "incremental MIR": 6.671,
+        "MIR simplify": 2.764,
+        "LLVM IR": 64.107,
+        "function cache lookup": 33.783,
+        "LLVM debug codegen": 27.789,
+        "function archive": 7.836,
+        "link": 36.421
+      }
+    ],
+    "hits": [
+      "318 modules reused, 1 changed; 4885 typed bodies reused, 1 checked; 5329 MIR reused, 1 lowered",
+      "318 modules reused, 1 changed; 4885 typed bodies reused, 1 checked; 5329 MIR reused, 1 lowered",
+      "318 modules reused, 1 changed; 4885 typed bodies reused, 1 checked; 5329 MIR reused, 1 lowered"
+    ]
+  },
+  "all": {
+    "cold-O0": {
+      "before": [
+        1302.57955,
+        1298.462076,
+        1288.378338
+      ],
+      "deox": [
+        1328.362453,
+        1290.333539,
+        1305.817744
+      ]
+    },
+    "first": {
+      "before": [
+        1330.227888,
+        1301.558041,
+        1350.979489
+      ],
+      "deox": [
+        1344.135693,
+        1336.286442,
+        1386.682575
+      ]
+    },
+    "repeat": {
+      "before": [
+        71.373759,
+        67.509508,
+        68.878685
+      ],
+      "deox": [
+        71.574961,
+        70.204434,
+        70.092332
+      ]
+    },
+    "edit": {
+      "before": [
+        777.674076,
+        746.116477,
+        769.833698
+      ],
+      "deox": [
+        379.014486,
+        361.895007,
+        367.600107
+      ]
+    },
+    "cold-O2": {
+      "before": [
+        3868.52395,
+        3855.916495,
+        3886.558708
+      ],
+      "deox": [
+        3856.724606,
+        3854.44124,
+        3872.853323
+      ]
+    },
+    "1": {
+      "before": [
+        197.12125,
+        195.616248,
+        209.384632,
+        198.940697,
+        200.251301,
+        195.276552,
+        207.758816
+      ],
+      "deox": [
+        202.952817,
+        200.003641,
+        209.458931,
+        199.570605,
+        198.903822,
+        199.484599,
+        201.314882
+      ],
+      "checksums": [
+        "b972bc4c",
+        "6ec694c9",
+        "cd19ffb0",
+        "a9ee23ae",
+        "680e89d5",
+        "3eec4f3b",
+        "533a1d62"
+      ]
+    },
+    "8": {
+      "before": [
+        167.35804,
+        167.154061,
+        171.344934,
+        167.461754,
+        169.492394,
+        168.254104,
+        174.414671
+      ],
+      "deox": [
+        168.64939,
+        167.094827,
+        166.748988,
+        169.215903,
+        170.916907,
+        165.909346,
+        168.195857
+      ],
+      "checksums": [
+        "716859cf",
+        "7a01e0db",
+        "47527428",
+        "bba56302",
+        "54ce690b",
+        "facd2a76",
+        "216e32ea"
+      ]
+    },
+    "64": {
+      "before": [
+        139.786642,
+        137.675023,
+        141.432374,
+        138.970319,
+        139.039815,
+        138.305246,
+        137.869283
+      ],
+      "deox": [
+        139.79981,
+        137.529685,
+        138.919824,
+        139.260615,
+        138.472267,
+        140.152792,
+        139.928308
+      ],
+      "checksums": [
+        "4396b443",
+        "86bffe3e",
+        "3add9c77",
+        "2c190486",
+        "77ccf1ff",
+        "117bb12f",
+        "570ac163"
+      ]
+    },
+    "frontend_bytes": [
+      12122527,
+      12122527,
+      12122527
+    ],
+    "before_stages": [
+      {
+        "parse": 200.864,
+        "resolve + type": 73.052,
+        "monomorphization + comptime": 58.444,
+        "layout validation": 0.726,
+        "MIR": 39.357,
+        "Move analysis": 30.353,
+        "Drop elaboration": 20.532,
+        "MIR verify": 29.755,
+        "MIR simplify": 7.01,
+        "LLVM IR": 133.765,
+        "function cache lookup": 76.11,
+        "LLVM debug codegen": 49.142,
+        "function archive": 10.471,
+        "link": 39.353
+      },
+      {
+        "parse": 188.741,
+        "resolve + type": 60.917,
+        "monomorphization + comptime": 53.837,
+        "layout validation": 0.633,
+        "MIR": 40.565,
+        "Move analysis": 27.904,
+        "Drop elaboration": 20.043,
+        "MIR verify": 26.092,
+        "MIR simplify": 6.522,
+        "LLVM IR": 134.666,
+        "function cache lookup": 79.446,
+        "LLVM debug codegen": 48.896,
+        "function archive": 9.999,
+        "link": 40.373
+      },
+      {
+        "parse": 193.141,
+        "resolve + type": 66.252,
+        "monomorphization + comptime": 55.513,
+        "layout validation": 0.715,
+        "MIR": 40.737,
+        "Move analysis": 27.397,
+        "Drop elaboration": 21.403,
+        "MIR verify": 26.597,
+        "MIR simplify": 6.652,
+        "LLVM IR": 134.833,
+        "function cache lookup": 79.102,
+        "LLVM debug codegen": 55.733,
+        "function archive": 10.629,
+        "link": 41.471
+      }
+    ],
+    "deox_stages": [
+      {
+        "module cache": 38.873,
+        "incremental type check": 4.488,
+        "MIR cache load": 26.155,
+        "incremental MIR": 18.599,
+        "MIR simplify": 6.958,
+        "LLVM IR": 112.82,
+        "function cache lookup": 64.145,
+        "LLVM debug codegen": 49.528,
+        "function archive": 12.919,
+        "link": 40.432
+      },
+      {
+        "module cache": 38.073,
+        "incremental type check": 4.465,
+        "MIR cache load": 24.135,
+        "incremental MIR": 15.302,
+        "MIR simplify": 5.422,
+        "LLVM IR": 110.662,
+        "function cache lookup": 56.823,
+        "LLVM debug codegen": 49.011,
+        "function archive": 12.504,
+        "link": 39.857
+      },
+      {
+        "module cache": 37.237,
+        "incremental type check": 3.682,
+        "MIR cache load": 23.016,
+        "incremental MIR": 17.064,
+        "MIR simplify": 6.094,
+        "LLVM IR": 109.961,
+        "function cache lookup": 60.647,
+        "LLVM debug codegen": 50.306,
+        "function archive": 12.958,
+        "link": 40.63
+      }
+    ],
+    "hits": [
+      "560 modules reused, 1 changed; 7316 typed bodies reused, 1 checked; 7878 MIR reused, 1 lowered",
+      "560 modules reused, 1 changed; 7316 typed bodies reused, 1 checked; 7878 MIR reused, 1 lowered",
+      "560 modules reused, 1 changed; 7316 typed bodies reused, 1 checked; 7878 MIR reused, 1 lowered"
+    ]
+  }
+}

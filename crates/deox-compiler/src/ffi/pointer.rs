@@ -3,7 +3,7 @@
 use super::{Ty, Types, layout};
 use crate::syntax::{Result, Span};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Pointer {
     Address,
     AsPtr(bool),

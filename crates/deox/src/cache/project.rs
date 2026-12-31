@@ -81,7 +81,7 @@ impl cli::Cache {
 fn is_snapshot(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|s| s.to_str()),
-        Some("dxf" | "dxe" | "dxr" | "dxs")
+        Some("dxf" | "dxe" | "dxr" | "dxs" | "dxm")
     ) && path.file_stem().is_some_and(|s| {
         let name = s.as_encoded_bytes();
         name.len() == 64 && name.iter().all(u8::is_ascii_hexdigit)

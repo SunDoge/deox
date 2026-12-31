@@ -5,14 +5,14 @@ use crate::{
 
 pub type Bb = usize;
 
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Mir {
     pub sig: Sig,
     pub locals: Vec<Ty>,
     pub blocks: Vec<Basic>,
 }
 
-#[derive(Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default)]
 pub struct Basic {
     /// Reverse lexical drop order if the call suspends, with liveness bits
     /// assigned during drop elaboration.
@@ -21,10 +21,10 @@ pub struct Basic {
     pub term: Option<Term>,
 }
 
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Assign(pub Local, pub Rvalue);
 
-#[derive(Debug, Copy, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Copy, Clone)]
 pub enum Operand {
     Const(Value),
     Copy(Local),
@@ -32,7 +32,7 @@ pub enum Operand {
     Inspect(Local, Span),
 }
 
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub enum Rvalue {
     Builtin(Builtin, Vec<Operand>, Span),
     Address(Operand, Vec<usize>, bool, bool),
@@ -48,7 +48,7 @@ pub enum Rvalue {
     Eq(Operand, Operand),
 }
 
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub enum Term {
     Goto(Bb),
     Branch(Operand, Bb, Bb),

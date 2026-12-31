@@ -1,4 +1,6 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
+)]
 pub struct Span {
     pub file: u32,
     pub start: usize,
@@ -29,7 +31,7 @@ pub struct Error(pub Span, pub String);
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Hash, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Hash, Eq)]
 pub enum Ty {
     I8,
     I16,
@@ -62,7 +64,7 @@ pub enum Ty {
     Array(usize, Length),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     Div,
     Rem,
@@ -81,7 +83,7 @@ pub enum Op {
     Eq,
 }
 
-#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Hash, Eq, PartialEq)]
 pub enum Value {
     Unit,
     I8(i8),
@@ -229,7 +231,7 @@ pub enum Capture {
     Borrow(bool),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Callable {
     pub mutable: bool,
     pub params: Vec<Ty>,
@@ -248,7 +250,7 @@ pub struct Closure {
 
 /// One specialization of a native import. Its callable parameters are
 /// lowered to environment/trampoline pairs only at the C boundary.
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct CallbackImport {
     pub symbol: String,
     pub functions: std::collections::BTreeMap<usize, usize>,
@@ -257,9 +259,11 @@ pub struct CallbackImport {
 // Keep IDs in discovery order. Tiny modules can use the dense array alone.
 // For larger programs, bound lookup cost for both element types and lists
 // of type arguments without changing IDs when the index is populated.
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
+#[serde(bound(deserialize = "T: serde::Deserialize<'de>"))]
 pub struct Interner<T> {
     values: std::cell::RefCell<Vec<T>>,
+    #[serde(skip)]
     index: std::cell::RefCell<std::collections::HashMap<T, usize>>,
 }
 
@@ -290,6 +294,9 @@ impl<T: Clone + Eq + std::hash::Hash> Interner<T> {
             values.len() - 1
         })
     }
+    pub(crate) fn prefix_of(&self, other: &Self) -> bool {
+        other.values.borrow().starts_with(&self.values.borrow())
+    }
     pub fn get(&self, id: usize) -> T {
         self.values.borrow()[id].clone()
     }
@@ -298,11 +305,17 @@ impl<T: Clone + Eq + std::hash::Hash> Interner<T> {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 pub struct Types {
+    // State needed to parse an edited function independently of its siblings.
+    pub(crate) parser_extensions: bool,
+    pub(crate) formats: crate::format::Forwards,
+    pub(crate) body_literals: std::collections::HashMap<usize, std::ops::Range<usize>>,
     pub visibility: crate::imports::Visibility,
     pub deferred: std::collections::HashSet<usize>,
+    #[serde(skip)]
     pub target: Option<crate::target::Target>,
+    #[serde(skip)]
     pub closures: Vec<Closure>,
     pub closure_base: usize,
     pub callable_params: std::collections::HashMap<usize, Callable>,
@@ -340,7 +353,7 @@ pub struct Types {
     pub trace: bool,
     pub lifetime: bool,
 }
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Record {
     pub enumeration: bool,
     pub arity: usize,
@@ -441,7 +454,7 @@ pub struct SiteAttr {
     pub mapper: Option<Name>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Name(pub String, pub Span);
 
 #[derive(Clone)]
@@ -502,7 +515,7 @@ pub enum Kind<L, D, T> {
     If(Box<Expr<L, D, T>>, Block<L, D, T>, Block<L, D, T>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     // Context-sensitive syntax eliminated during type checking.
     Closure(usize),
@@ -549,7 +562,7 @@ pub enum Builtin {
     Assert,
     Arithmetic(Op),
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Storage {
     Allocation,
     Box,
@@ -557,7 +570,7 @@ pub enum Storage {
     String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heap {
     Alloc,
     AllocBox,
@@ -600,7 +613,7 @@ impl Ty {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Property {
     Copy,
     Move,
@@ -608,7 +621,7 @@ pub enum Property {
     Fields,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Length {
     Fixed(u64),
     Param(usize),
@@ -628,7 +641,7 @@ impl Length {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Generic {
     pub name: Name,
     pub bounds: Vec<Name>,
@@ -640,17 +653,17 @@ impl Generic {
         self.name.0.starts_with("$impl")
     }
 }
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Trait {
     pub span: Span,
     pub methods: std::collections::BTreeMap<String, Prototype>,
 }
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Prototype {
     pub params: Vec<Ty>,
     pub ret: Ty,
 }
-#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Implementation {
     pub span: Span,
     pub generics: Generics,

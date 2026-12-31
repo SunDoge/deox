@@ -376,3 +376,125 @@ fn home_fallback_skips_a_symlinked_cache_and_never_cleans_its_target() {
     fs::rename(&saved, &dir).unwrap();
     assert!(success(cmd(&build)).contains(HIT));
 }
+
+#[test]
+fn frontend_reuses_verified_siblings_and_rechecks_every_dirty_module() {
+    let p = Project::new("frontend");
+    let main = "import app::helper; import app::other; fn main()->i32{helper::add()+other::n()}";
+    let helper = "fn one()->i32{1} pub fn add()->i32{one()+1}";
+    p.write("src/main.dx", main);
+    p.write("src/helper.dx", helper);
+    p.write("src/other.dx", "pub fn n()->i32{3}");
+    let cold = p.build(&[], 5);
+    assert!(cold.contains("frontend cache save:"), "{cold}");
+    let checkpoint = fs::read_dir(p.cache())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|path| path.extension().is_some_and(|s| s == "dxm"))
+        .unwrap();
+    let original = fs::read(&checkpoint).unwrap();
+    p.write(
+        "src/helper.dx",
+        &helper.replace("{1}", "{10+7}").replace("+1}", "+4}"),
+    );
+    let log = p.build(&[], 24);
+    assert!(
+        log.contains(
+            "2 modules reused, 1 changed; 2 typed bodies reused, 2 checked; 2 MIR reused, 2 lowered"
+        ),
+        "{log}"
+    );
+    assert!(p.build(&[], 24).contains(HIT));
+    p.write("src/other.dx", "pub fn n()->i32{10}");
+    let log = p.build(&[], 31);
+    assert!(
+        log.contains("1 modules reused, 2 changed") && log.contains("3 lowered"),
+        "{log}"
+    );
+    assert_eq!(fs::read(&checkpoint).unwrap(), original);
+    assert!(!p.build(&["--no-cache"], 31).contains("frontend cache"));
+    p.write("src/helper.dx", helper);
+    assert!(p.build(&[], 12).contains("1 lowered"));
+    fs::write(&checkpoint, &original[..original.len() / 2]).unwrap();
+    p.write("src/other.dx", "pub fn n()->i32{11}");
+    assert!(p.build(&[], 13).contains("frontend cache save:"));
+    p.run(&["clean", "src/main.dx"]);
+    assert!(!checkpoint.exists());
+}
+
+#[test]
+fn frontend_invalidates_declarations_dependencies_and_bad_bodies() {
+    let p = Project::new("frontend-invalid");
+    p.write(
+        "src/main.dx",
+        "import app::helper; fn main()->i32{helper::n()}",
+    );
+    let src = "fn a()->i32{3} fn b()->i32{4} pub fn n()->i32{a()}";
+    p.write("src/helper.dx", src);
+    p.build(&[], 3);
+    p.write("src/helper.dx", &src.replace("{a()}", "{b()}"));
+    let log = p.build(&[], 4);
+    assert!(log.contains("frontend cache save:"), "{log}");
+    for bad in ["true", "missing", "5+", "let x = ; 1"] {
+        p.write(
+            "src/helper.dx",
+            &src.replace("{3}", "{9}")
+                .replace("{4}", &format!("{{{bad}}}"))
+                .replace("{a()}", "{b()}"),
+        );
+        let build = |args: &[&str]| {
+            let r = p
+                .cmd(&["build", "src/main.dx", "-o", "app"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(!r.status.success());
+            String::from_utf8(r.stderr).unwrap()
+        };
+        let log = build(&[]);
+        assert!(log.contains("helper.dx:1:"), "{log}");
+        assert_eq!(log, build(&["--no-cache"]));
+    }
+    p.write("src/helper.dx", "pub fn n()->bool{true}");
+    let bad = p.cmd(&["build", "src/main.dx"]).output().unwrap();
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("main.dx:"));
+    p.write(
+        "src/helper.dx",
+        "fn id<T:Copy>(x:T)->T{x} pub fn n()->i32{id(8)}",
+    );
+    assert!(p.build(&[], 8).contains("frontend cache save:"));
+    p.write(
+        "src/helper.dx",
+        "fn id<T:Copy>(x:T)->T{x} pub fn n()->i32{id(5+4)}",
+    );
+    assert!(p.build(&[], 9).contains("1 lowered"));
+}
+
+#[test]
+fn frontend_replays_format_literals_without_shifting_another_module() {
+    let p = Project::new("frontend-format");
+    p.write(
+        "src/main.dx",
+        r#"import app::helper; import std::io;
+fn main()->i32 {io::println("start"); helper::say(); io::println("end"); 0}"#,
+    );
+    for (i, msg) in ["initial", "longer string", "新标题"].iter().enumerate() {
+        p.write(
+            "src/helper.dx",
+            &format!(
+                r#"import std::io;
+pub fn say() {{io::println("{msg} {{}}", 42);}}"#
+            ),
+        );
+        let log = p.build(&[], 0);
+        if i > 0 {
+            assert!(log.contains("1 lowered"), "{log}");
+        }
+        let out = Command::new(p.0.join("app")).output().unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("start\n{msg} 42\nend\n")
+        );
+    }
+}

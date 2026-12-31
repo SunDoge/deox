@@ -110,7 +110,11 @@ def run(args, work):
     if args.dist:
         dx["dist"] = args.dist.resolve()
     drivers = [*dx, "rustc"]
-    if args.size == "module":
+    if args.before:
+        # Use the same Rust oracle, but time two versions of Deox.
+        dx["before"] = args.before.resolve()
+        drivers = ["before", "deox"]
+    elif args.size == "module":
         drivers.append("cargo")
     report = {
         "size": args.size,
@@ -217,6 +221,16 @@ def run(args, work):
                         if case == "repeat":
                             assert "source + object cache hit" in row["log"], row
                         if edited:
+                            if args.before:
+                                row["frontend_bytes"] = sum(
+                                    f.stat().st_size
+                                    for f in (root / "cache").rglob("*.dxm")
+                                )
+                                if driver == "deox":
+                                    assert row["frontend_bytes"] > 0 and re.search(
+                                        r"frontend cache: .*?, 1 checked; \d+ MIR reused, 1 lowered\b",
+                                        row["log"],
+                                    ), row
                             assert re.search(
                                 r"debug units: [1-9]\d* reused, [1-9]\d* compiled",
                                 row["log"],
@@ -264,7 +278,13 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--deox", type=Path, default=ROOT / "target/release/deox")
-    parser.add_argument("--dist", type=Path)
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--dist", type=Path)
+    comparison.add_argument(
+        "--before",
+        type=Path,
+        help="compare against a previous Deox compiler and verify incremental frontend hits",
+    )
     parser.add_argument("--out", type=Path, default=ROOT / "target/wgpu-range.json")
     args = parser.parse_args()
     cores = sorted(os.sched_getaffinity(0))[:4]

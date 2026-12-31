@@ -8,6 +8,8 @@ mod ffi;
 mod flow;
 mod format;
 mod imports;
+mod incremental;
+pub use incremental::FrontendCache;
 mod lex;
 mod llvm;
 mod lower;
@@ -154,6 +156,21 @@ impl Sources {
             bindings,
         )
     }
+    pub fn supports_frontend_cache(&self) -> bool {
+        self.debug
+            && !self.all
+            && self.target.is_none()
+            && self.tests.is_empty()
+            && self.files.len() > 1
+    }
+    pub fn incremental_ir(
+        &self,
+        timer: &mut Timer,
+        store: &dyn FrontendCache,
+    ) -> Result<String, String> {
+        let cache = self.supports_frontend_cache().then_some(store);
+        pipeline_cached(self, Output::Exe, timer, false, None, cache)
+    }
     pub fn native_ir(
         &self,
         timer: &mut Timer,
@@ -205,6 +222,17 @@ fn pipeline_with_bindings(
     trace: bool,
     bindings: Option<&mut String>,
 ) -> Result<String, String> {
+    pipeline_cached(sources, output, timer, trace, bindings, None)
+}
+
+fn pipeline_cached(
+    sources: &Sources,
+    output: Output,
+    timer: &mut Timer,
+    trace: bool,
+    bindings: Option<&mut String>,
+    cache: Option<&dyn FrontendCache>,
+) -> Result<String, String> {
     // Debug builds have large unoptimized parser and checker frames. Give
     // library clients the same stack budget regardless of the caller thread.
     #[cfg(debug_assertions)]
@@ -213,7 +241,7 @@ fn pipeline_with_bindings(
             std::thread::Builder::new()
                 .stack_size(16 * 1024 * 1024)
                 .spawn_scoped(scope, || {
-                    compile_module(sources, output, timer, trace, bindings)
+                    compile_module(sources, output, timer, trace, bindings, cache)
                 })
                 .map_err(|err| err.to_string())?
                 .join()
@@ -221,7 +249,7 @@ fn pipeline_with_bindings(
         })
     }
     #[cfg(not(debug_assertions))]
-    compile_module(sources, output, timer, trace, bindings)
+    compile_module(sources, output, timer, trace, bindings, cache)
 }
 
 fn diagnostic(path: &str, src: &str, offset: usize, message: &str) -> String {
@@ -241,8 +269,14 @@ fn compile_module(
     timer: &mut Timer,
     trace: bool,
     bindings: Option<&mut String>,
+    cache: Option<&dyn FrontendCache>,
 ) -> Result<String, String> {
     sources.validate_abi()?;
+    if let Some(data) = cache.and_then(FrontendCache::load)
+        && let Some((types, module)) = incremental::restore(sources, &data, timer)
+    {
+        return emit(sources, output, timer, types, module);
+    }
     let src = sources.text.as_str();
     let report = |syntax::Error(span, msg): syntax::Error| {
         let (path, src, offset) = sources.location(span.start);
@@ -294,8 +328,9 @@ fn compile_module(
         return Err("E0504 library requires #[export] fn and no main".into());
     }
     let solver = traits::Solver::default();
+    let mut pending = cache.and_then(|_| incremental::Pending::new(&types, &ast.functions));
     let templates =
-        typed::check(ast.functions, &types, &solver, &sources.scopes).map_err(report)?;
+        typed::check(ast.functions, &types, &solver, &sources.scopes, None).map_err(report)?;
     for t in templates
         .iter()
         .filter(|f| f.generic && !types.externals.contains(&f.sig.name))
@@ -306,7 +341,23 @@ fn compile_module(
     }
     types.env.borrow_mut().clear();
     timer.mark("resolve + type");
-    let hir = mono::collect(&templates, &mut types, sources.all, timer.enabled).map_err(report)?;
+    if let Some(p) = &mut pending {
+        use bincode::Options;
+        if bincode::options()
+            .serialize_into(&mut p.checked, &types)
+            .is_err()
+        {
+            pending = None;
+        }
+    }
+    let hir = mono::collect(
+        &templates,
+        &mut types,
+        sources.all,
+        timer.enabled,
+        pending.as_mut().map(|p| &mut p.universe),
+    )
+    .map_err(report)?;
     if timer.enabled {
         eprintln!(
             "constraint queries: {}\ncache hits: {}\ngeneric bodies checked: {}\ninstances: {}",
@@ -366,6 +417,20 @@ fn compile_module(
     if output == Output::Mir {
         return Ok(format!("{module:#?}\n"));
     }
+    if let (Some(p), Some(store)) = (pending, cache) {
+        p.save(sources, &types, &module, store);
+        timer.mark("frontend cache save");
+    }
+    emit(sources, output, timer, types, module)
+}
+
+fn emit(
+    sources: &Sources,
+    output: Output,
+    timer: &mut Timer,
+    types: syntax::Types,
+    mut module: Vec<mir::Mir>,
+) -> Result<String, String> {
     let live = if matches!(
         output,
         Output::Build | Output::Exe | Output::Library | Output::Lifetime

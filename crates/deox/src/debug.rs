@@ -86,6 +86,12 @@ impl Codegen<'_> {
     }
     fn ir(&mut self, sources: &Sources, timer: &mut Timer) -> Result<String, String> {
         if self.emit == Emit::Exe {
+            if !self.trace
+                && sources.supports_frontend_cache()
+                && let Some(snapshot) = self.snapshot(sources, "dxm")
+            {
+                return sources.incremental_ir(timer, &snapshot);
+            }
             sources.native_ir(timer, self.trace, false)
         } else {
             sources.library_ir(
@@ -116,7 +122,14 @@ impl Codegen<'_> {
         Some(cache::Snapshot {
             path: cache::entry(self.dir?, kind, tool.as_os_str(), "-O0", &slot)?
                 .with_extension(extension),
-            inputs: cache::source_key(sources, self.trace, kind)?,
+            inputs: if extension == "dxm" {
+                let mut key = blake3::Hasher::new();
+                key.update(b"deox-frontend-v1");
+                cache::file_identity(&mut key, Path::new("/proc/self/exe"))?;
+                key.finalize()
+            } else {
+                cache::source_key(sources, self.trace, kind)?
+            },
         })
     }
 
@@ -242,5 +255,16 @@ impl Codegen<'_> {
             _ => fs::rename(obj, output).map_err(|e| e.to_string())?,
         }
         Ok(())
+    }
+}
+
+impl deox_compiler::FrontendCache for cache::Snapshot {
+    fn load(&self) -> Option<Vec<u8>> {
+        self.read()
+    }
+    fn publish(&self, data: &[u8]) {
+        if let Err(e) = self.save(data) {
+            eprintln!("frontend cache write skipped: {e}");
+        }
     }
 }

@@ -270,3 +270,48 @@ fn deep_well_typed_expression() {
     let nested = "if true {".repeat(90) + "0" + &"}else{0}".repeat(90);
     assert!(ir(&format!("fn main()->i32{{{nested}}}")).is_ok());
 }
+
+#[test]
+fn incremental_ir_matches_fresh_ir_and_falls_back_on_semantic_changes() {
+    use deox_compiler::{FrontendCache, Sources};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Store(Mutex<Option<Vec<u8>>>);
+    impl FrontendCache for Store {
+        fn load(&self) -> Option<Vec<u8>> {
+            self.0.lock().unwrap().clone()
+        }
+        fn publish(&self, data: &[u8]) {
+            *self.0.lock().unwrap() = Some(data.to_vec());
+        }
+    }
+    let cache = Store::default();
+    let baseline = "import std::memory as mem;
+fn twice(x:i32)->i32{x*2}
+fn main()->i32{
+    let mut v=mem::Vec::<i32>::new();
+    v.push(twice(21));
+    v[0]
+}";
+    let compare = |src: &str| {
+        let sources = Sources::configured("incremental.dx", src, true, false).unwrap();
+        let clean = sources.native_ir(&mut Timer::new(false), false, false);
+        let reused = sources.incremental_ir(&mut Timer::new(false), &cache);
+        assert_eq!(clean, reused);
+        clean
+    };
+    let original = compare(baseline).unwrap();
+    let snapshot = cache.load().unwrap();
+    for edit in ["x*3", "x+100", "if x>1 {x} else {0}"] {
+        let updated = compare(&baseline.replace("x*2", edit)).unwrap();
+        assert_ne!(original, updated);
+        assert_eq!(cache.load().unwrap(), snapshot);
+    }
+    let moved = baseline.replace("v[0]", "let consumed=v; v[0]");
+    assert!(compare(&moved).unwrap_err().contains("E0201"));
+    assert_eq!(cache.load().unwrap(), snapshot);
+    let changed = baseline.replace("twice", "double");
+    compare(&changed).unwrap();
+    assert_ne!(cache.load().unwrap(), snapshot);
+}

@@ -54,7 +54,7 @@ pub struct Sources {
     pub(crate) all: bool,
     pub(crate) target: Option<crate::target::Target>,
     pub(crate) text: String,
-    files: Vec<(usize, String)>,
+    pub(crate) files: Vec<(usize, String)>,
     pub(crate) packages: Vec<usize>,
     completed: usize,
     active: Vec<PathBuf>,
@@ -279,6 +279,9 @@ impl Sources {
     /// Hash precisely the snapshot seen by parsing and orphan checking,
     /// including file boundaries and package ownership and alias bindings.
     pub fn fingerprint(&self) -> blake3::Hash {
+        self.input_key(true)
+    }
+    pub(crate) fn input_key(&self, include_text: bool) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
         h.update(&[self.debug as u8, self.all as u8, self.testing as u8]);
         if let Some(target) = self.target {
@@ -293,12 +296,23 @@ impl Sources {
         }
         h.update(&self.files.len().to_le_bytes());
         for ((offset, path), owner) in self.files.iter().zip(&self.packages) {
-            h.update(&offset.to_le_bytes());
+            if include_text {
+                h.update(&offset.to_le_bytes());
+            }
             h.update(&owner.to_le_bytes());
             h.update(&path.len().to_le_bytes());
             h.update(path.as_bytes());
         }
         for scope in &self.scopes {
+            h.update(&scope.order.to_le_bytes());
+            h.update(&[scope.testing as u8, scope.standard as u8]);
+            let mut declared = scope.declared.iter().collect::<Vec<_>>();
+            declared.sort_unstable();
+            h.update(&declared.len().to_le_bytes());
+            for name in declared {
+                h.update(&name.len().to_le_bytes());
+                h.update(name.as_bytes());
+            }
             h.update(&scope.module.len().to_le_bytes());
             h.update(scope.module.as_bytes());
             let mut aliases = scope.aliases.iter().collect::<Vec<_>>();
@@ -310,7 +324,9 @@ impl Sources {
                 h.update(&id.to_le_bytes());
             }
         }
-        h.update(self.text.as_bytes());
+        if include_text {
+            h.update(self.text.as_bytes());
+        }
         h.finalize()
     }
     pub fn location(&self, at: usize) -> (&str, &str, usize) {

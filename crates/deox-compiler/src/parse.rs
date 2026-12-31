@@ -449,6 +449,8 @@ pub fn parse(
         return Err(f.name.1.error("E0107 duplicate function"));
     }
     let mut types = p.types;
+    types.parser_extensions = !p.type_fns.is_empty() || !p.aliases.is_empty();
+    types.formats = p.formats;
     types.closure_base = types.records.len();
     for c in &types.closures {
         let arity = c.generics + c.captures.len();
@@ -1030,6 +1032,7 @@ impl<'a> Parser<'a> {
                 .error("E0801 expected ordinary function or inherent method"));
         }
         self.factory = (ret == Ty::Never).then_some(name.1.start);
+        let first_literal = self.types.literals.len();
         let mut body = if let Some(&end) = self.deferred.get(&self.pos) {
             self.types.deferred.insert(name.1.start);
             self.pos = end + 1;
@@ -1041,6 +1044,11 @@ impl<'a> Parser<'a> {
         } else {
             self.block(0)?
         };
+        if first_literal != self.types.literals.len() {
+            self.types
+                .body_literals
+                .insert(body.end.start, first_literal..self.types.literals.len());
+        }
         self.factory = None;
         if let Some(spec) = self.types.callable_returns.get(&name.1.start) {
             if body.tail.is_none()
@@ -1751,4 +1759,26 @@ fn block_height(block: &Block<Name, Name, Height>) -> Height {
         .chain(block.tail.iter().map(|e| e.info))
         .max()
         .unwrap_or(0)
+}
+
+// Reparse one runtime body against the original declarations. The caller
+// supplies a balanced, resolved token range followed by an EOF sentinel.
+pub(crate) fn body(tokens: Vec<Token<'_>>, types: &mut Types) -> Result<Block<Name, Name, Height>> {
+    let mut parser = Parser {
+        deferred: Default::default(),
+        formats: types.formats.clone(),
+        factory: None,
+        tokens,
+        pos: 0,
+        type_fns: Default::default(),
+        ct: Default::default(),
+        aliases: Default::default(),
+        expanding: vec![],
+        generics: vec![],
+        types: std::mem::take(types),
+    };
+    let block = parser.block(0)?;
+    parser.need("")?;
+    *types = parser.types;
+    Ok(block)
 }

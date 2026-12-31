@@ -5,17 +5,17 @@ mod sites;
 use crate::{syntax::*, traits::Solver};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy)]
 pub struct Local(pub usize);
 
-#[derive(Debug, Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy)]
 pub struct Def(pub usize);
 
 pub type Body = Block<Local, Def, Ty>;
 
 pub type ExprT = Expr<Local, Def, Ty>;
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Sig {
     pub name: String,
     pub params: Vec<Ty>,
@@ -135,6 +135,7 @@ pub fn check(
     types: &Types,
     solver: &Solver,
     scopes: &[crate::imports::Scope],
+    dirty: Option<&std::collections::HashSet<usize>>,
 ) -> Result<Vec<Typed>> {
     types.validate_impls(&items)?;
     let mut marks = vec![0; types.records.len()];
@@ -219,14 +220,15 @@ pub fn check(
             // ordinary argument, never part of a specialization key.
             f.params.push((Name("$site".into(), f.name.1), Ty::U64));
         }
-        if types.deferred.contains(&f.name.1.start) {
+        let cached = dirty.is_some_and(|set| !set.contains(&templates.len()));
+        if cached || types.deferred.contains(&f.name.1.start) {
             templates.push(Typed {
                 span: f.name.1,
                 constant: f.constant,
                 attrs: vec![],
                 sites: vec![],
+                generic: cached && !f.generics.is_empty(),
                 env: f.generics,
-                generic: false,
                 hook: false,
                 locals: vec![],
                 sig: Sig {

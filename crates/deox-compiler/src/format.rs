@@ -3,7 +3,7 @@
 //! calls in typed/format.rs. No format string or varargs cross the ABI.
 use crate::syntax::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sink {
     Stream(i32),
     Discard,
@@ -11,7 +11,7 @@ pub enum Sink {
     StringIn,
     Append,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
     Display,
     Radix(u64, bool),
@@ -22,8 +22,9 @@ type Ast = Expr<Name, Name, Height>;
 // A forwarding function splices its argument into one literal at the call
 // site. It carries no runtime representation and never needs a temporary
 // String. Empty declarations suppress evaluation (e.g. release logging).
-#[derive(Default)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone)]
 pub(crate) struct Forwards(std::collections::HashMap<String, Forward>);
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 struct Forward {
     sink: Sink,
     before: Vec<u8>,

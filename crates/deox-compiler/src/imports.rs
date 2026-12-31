@@ -17,7 +17,7 @@ pub struct Scope {
     pub aliases: HashMap<String, usize>,
     // A dotted access must not load an unused module, even when a local has
     // the same name. Keep aliases for diagnostics on unresolved locals.
-    declared: HashSet<String>,
+    pub(crate) declared: HashSet<String>,
     names: HashMap<String, Symbol>,
 }
 struct Symbol {
@@ -223,7 +223,7 @@ pub fn scan(
     Ok((scope, imports))
 }
 
-#[derive(Default, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug)]
 pub struct Visibility {
     pub public: HashSet<usize>,
     pub qualified: HashSet<usize>,

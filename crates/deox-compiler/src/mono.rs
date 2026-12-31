@@ -21,26 +21,20 @@ struct Collector<'a> {
     expansions: usize,
     ct: crate::comptime::State,
 }
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+pub(crate) struct Universe {
+    layouts: HashMap<Ty, usize>,
+    functions: HashMap<(usize, Vec<Ty>), Def>,
+}
+
 pub fn collect(
     templates: &[Typed],
     types: &mut Types,
     all: bool,
     timings: bool,
+    snapshot: Option<&mut Universe>,
 ) -> Result<Vec<Typed>> {
-    let mut cx = Collector {
-        types,
-        templates,
-        layouts: HashMap::new(),
-        fresh: vec![],
-        bad_array: None,
-        layout_depth: 0,
-        limit: None,
-        bad_move: None,
-        functions: HashMap::new(),
-        queue: VecDeque::new(),
-        expansions: 0,
-        ct: Default::default(),
-    };
+    let mut cx = Collector::new(types, templates, Universe::default());
     for (i, t) in templates.iter().enumerate() {
         // Start with externally visible and implicit entries. Explicit calls
         // are requested after resolving the trait and selecting comptime arms.
@@ -94,33 +88,7 @@ pub fn collect(
             cx.types.callback_imports.insert(f.sig.name.clone(), import);
             cx.types.externals.insert(f.sig.name.clone());
         }
-        for t in f
-            .locals
-            .iter_mut()
-            .chain(&mut f.sig.params)
-            .chain([&mut f.sig.ret])
-        {
-            *t = cx.concrete(*t, &instance.args)
-        }
-        for attr in &template.attrs {
-            if cx
-                .ct
-                .constant(cx.types, templates, &template.sites, &instance.args, attr)?
-                != Value::Bool(true)
-            {
-                return Err(attr.span.error("E0601 compile-time assertion failed"));
-            }
-        }
-        cx.block(&mut f.body, &template.sites, &instance)?;
-        if let Some(span) = cx.bad_move {
-            return Err(span.error("E0402 record argument requires Move"));
-        }
-        if let Some(span) = cx.limit {
-            return Err(span.error("E0404 layout expansion limit"));
-        }
-        if let Some(span) = cx.bad_array {
-            return Err(span.error("E0301 array elements must be Copy"));
-        }
+        cx.specialize_body(&mut f, template, &instance)?;
         // Layout IDs are allocated in discovery order. Only visit new ones.
         let mut fresh = std::mem::take(&mut cx.fresh);
         for (t, layout) in fresh.drain(..) {
@@ -140,9 +108,104 @@ pub fn collect(
     if timings {
         cx.ct.report()
     }
+    if let Some(slot) = snapshot {
+        slot.layouts = cx.layouts;
+        slot.functions = cx.functions;
+    }
     Ok(out)
 }
-impl Collector<'_> {
+
+// Only reuse a closed set of specializations. New requests, layouts and
+// compile-time evaluation require the original templates and a fresh build.
+impl Universe {
+    pub(crate) fn specialize(
+        self,
+        types: &mut Types,
+        templates: &[Typed],
+        dirty: &std::collections::HashSet<usize>,
+    ) -> Option<Vec<(usize, Typed)>> {
+        let mut cx = Collector::new(types, templates, self);
+        let mut out = vec![];
+        for &def in dirty {
+            let id = cx.functions.get(&(def, vec![]))?.0;
+            let instance = Instance {
+                def: Def(def),
+                args: vec![],
+                depth: 0,
+            };
+            let template = &templates[def];
+            let mut f = template.instantiate();
+            cx.specialize_body(&mut f, template, &instance).ok()?;
+            if !cx.fresh.is_empty()
+                || !cx.queue.is_empty()
+                || cx.expansions != 0
+                || cx.ct.steps != 0
+            {
+                return None;
+            }
+            out.push((id, f));
+        }
+        Some(out)
+    }
+}
+impl<'a> Collector<'a> {
+    fn new(types: &'a mut Types, templates: &'a [Typed], universe: Universe) -> Self {
+        Self {
+            types,
+            templates,
+            layouts: universe.layouts,
+            fresh: vec![],
+            bad_array: None,
+            layout_depth: 0,
+            limit: None,
+            bad_move: None,
+            functions: universe.functions,
+            queue: VecDeque::new(),
+            expansions: 0,
+            ct: Default::default(),
+        }
+    }
+
+    fn specialize_body(
+        &mut self,
+        f: &mut Typed,
+        template: &Typed,
+        instance: &Instance,
+    ) -> Result<()> {
+        for t in f
+            .locals
+            .iter_mut()
+            .chain(&mut f.sig.params)
+            .chain([&mut f.sig.ret])
+        {
+            *t = self.concrete(*t, &instance.args)
+        }
+        for attr in &template.attrs {
+            if self.ct.constant(
+                self.types,
+                self.templates,
+                &template.sites,
+                &instance.args,
+                attr,
+            )? != Value::Bool(true)
+            {
+                return Err(attr.span.error("E0601 compile-time assertion failed"));
+            }
+        }
+        self.block(&mut f.body, &template.sites, instance)?;
+        if let Some(span) = self.bad_move {
+            return Err(span.error("E0402 record argument requires Move"));
+        }
+        if let Some(span) = self.limit {
+            return Err(span.error("E0404 layout expansion limit"));
+        }
+        if let Some(span) = self.bad_array {
+            return Err(span.error("E0301 array elements must be Copy"));
+        }
+
+        Ok(())
+    }
+
     fn request(&mut self, def: Def, args: Vec<Ty>, depth: usize) -> Result<Def> {
         if self
             .types
