@@ -684,6 +684,7 @@ pub struct Trait {
 }
 #[derive(serde::Serialize, serde::Deserialize, Debug)]
 pub struct Prototype {
+    pub default: Option<usize>,
     pub params: Vec<Ty>,
     pub ret: Ty,
 }

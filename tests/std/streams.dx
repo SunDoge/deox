@@ -16,7 +16,6 @@ impl io::Read for Input {
 }
 struct Sink { bytes:mem::Vec<u8>, step:usize }
 impl io::Write for Sink {
-    fn flush(&mut self)->core::Result<(),io::Error> { core::Result::Ok(()) }
     fn write(&mut self,src:&[u8])->core::Result<usize,io::Error> {
         let n=if src.len()<self.step {src.len()} else {self.step};
         if !self.bytes.try_extend_from_slice(&src[0..n]) {return core::Result::Err(io::Error::Write(7));}
@@ -39,6 +38,7 @@ fn split_reads()->core::Result<(),io::Error> {
     let mut copy=Input(raw,3,0);
     let mut sink=Sink(mem::vec::<u8>(),2);
     assert(io::copy(&mut copy,&mut sink)?==u64(raw.len()));
+    sink.flush()?;
     assert(str::eq(sink.bytes.as_slice(),raw));
     let mut exact=Input("abc",1,0);
     let mut buf=[0u8;4];
@@ -108,7 +108,6 @@ impl io::Write for Fault {
         if self.retry {self.retry=false;return core::Result::Err(io::Error::Interrupted());}
         core::Result::Ok(self.count)
     }
-    fn flush(&mut self)->core::Result<(),io::Error> {core::Result::Ok(())}
 }
 
 #[test]

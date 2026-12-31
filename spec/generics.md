@@ -20,3 +20,20 @@
 函数可用内建约束 Number 和 Float。Number 接受所有整数和浮点数，Float 只接受 f32 和 f64。Float 蕴含 Number，Number 蕴含 Copy 和 Move。两者允许同型的比较和基本算术，不开放整数专用的位运算。数值字面量在特化时按目标类型检查范围。对于所有参数都是同一个数值类型参数的函数，已知类型的实参也能为前面的字面量提供类型信息。
 
 [math.dx](../lib/math.dx) 用普通泛型函数提供 min、max、clamp 和 lerp。同一个 comptime fn 可以接收运行时参数，也可以在 comptime 中调用。内建操作保留绝对值、取整、平方根和位转换。[render.dx](../lib/render.dx) 使用编译期分支选择具体的数字格式化算法。
+
+## where 与 Trait 默认方法
+
+普通函数可以在返回类型后写 `where T: Read + Move, U: Write`。实现块在目标类型后写 `impl<T> Score for Wrap<T> where T: Score`。这些约束与参数列表里的约束合并，使用同一个求解器。仅接受已声明的命名类型参数。重复约束和对编译期值参数添加约束均报 E0401。
+
+```deox
+trait Score {
+    fn raw(&self) -> i32;
+    fn score(&self) -> i32 { self.raw() + 1 }
+}
+
+fn read<T>(value: &T) -> i32 where T: Score {
+    value.score()
+}
+```
+
+有方法体的声明提供默认实现，可调用同一个 Trait 的其他方法。每个实现可以按原签名覆盖。默认方法共享一份带 `Self: Score` 约束的泛型定义，按需特化。[Write::flush](../lib/io.dx) 默认直接返回成功，缓冲写入器应覆盖它。

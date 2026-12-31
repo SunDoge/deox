@@ -1,0 +1,77 @@
+import std::iter;
+import std::core;
+import std::memory as mem;
+
+#[test]
+fn range_and_fold() {
+    let mut it = iter::range(40, 42);
+    assert(core::unwrap_or(it(), 0) == 40);
+    assert(core::unwrap_or(it(), 0) == 41);
+    assert(it() is core::Option::None);
+    let doubles = iter::map(iter::range(1, 7)) [] |n| { n * 2 };
+    let total = iter::fold(doubles, 0) [] |a, b| { a + b };
+    assert(total == 42);
+}
+
+#[test]
+fn filter_take_and_visit() {
+    let evens = iter::filter(iter::range(1, 20)) [] |n| { *n % 2 == 0 };
+    let mut total = 0;
+    iter::for_each(iter::take(evens, 3)) [&mut total] |n| {
+        total += n;
+    }
+    assert(total == 12);
+}
+
+#[test]
+fn owned_and_short_circuit() {
+    let mut values = mem::vec::<mem::String>();
+    values.push(mem::string("A"));
+    values.push(mem::string("BB"));
+    values.push(mem::string("CCC"));
+    let next = iter::from_vec(values);
+    let sizes = iter::map(next) [] |s| { s.len() };
+    let mut first = iter::take(sizes, 2);
+    assert(core::unwrap_or(first(), 0usize) == 1);
+    assert(core::unwrap_or(first(), 0usize) == 2);
+    assert(first() is core::Option::None);
+    assert(first() is core::Option::None);
+}
+
+#[test]
+fn empty_and_lazy() {
+    let mut empty = iter::range(3, 2);
+    assert(empty() is core::Option::None);
+    let mut zero = iter::take(iter::map(iter::range(0, 1), [] |n| { assert(false); n }), 0);
+    assert(zero() is core::Option::None);
+}
+
+#[test]
+fn loop_uses_iterator_once() {
+    let mut total = 0;
+    for (i, n) in iter::range(1, 20).enumerate() {
+        assert(i32(i) + 1 == n);
+        if n == 2 { continue; }
+        if n == 5 { break; }
+        total += n;
+    }
+    assert(total == 8);
+    for unused in iter::range(0, 0) { assert(false); }
+    let mut values = mem::vec::<mem::String>();
+    values.push(mem::string("a"));
+    values.push(mem::string("b"));
+    for word in iter::from_vec(values) {
+        assert(word.len() == 1);
+    }
+}
+
+#[test]
+fn early_exit_drops_owned_items() {
+    let mut values = mem::vec::<mem::String>();
+    values.push(mem::string("first"));
+    values.push(mem::string("unused"));
+    for word in iter::from_vec(values) {
+        assert(word.len() == 5);
+        break;
+    }
+}

@@ -35,3 +35,17 @@ fn main()->i32 {
 - 两个 Vec 分别保存逆序的前半段和正序的后半段。一端空时从另一端分来约一半，通常两端操作均摊 O(1)。分配失败时退回保序删除，单次 O(n)。
 
 [完整示例](../examples/collections.dx)展示用队列处理事件、集合去重、映射更新计数。[对照测试](../crates/deox/tests/modern.rs)用相同序列驱动 Rust 和 Deox 容器。[资源测试](../tests/memory/collections.dx)覆盖全部键碰撞、堆所有者移动和分配失败。
+
+## 惰性迭代
+
+[std::iter](../lib/iter.dx) 用无参数的 `impl FnMut() -> core::Option<T>` 表示迭代器。每次调用取一个值，第一次返回 None 时结束。自定义闭包也能直接放入 `for`。表达式只求值一次，循环接管迭代器，支持 `.enumerate()`、`break` 和 `continue`。
+
+```deox
+let evens = iter::filter(iter::range(1, 100)) [] |n| { *n % 2 == 0 };
+let squares = iter::map(evens) [] |n| { n * n };
+for (i, n) in iter::take(squares, 3).enumerate() {
+    io::println("{} = {}", i, n);
+}
+```
+
+`range` 生成左闭右开的 i32 区间。`from_vec` 接管向量，先原地反转，再从尾部弹出，以原始顺序交付元素。提前退出会析构剩余元素。借用遍历可直接写 `for item in &values`。`filter` 的谓词借用元素，`map`、`fold` 和 `for_each` 的回调接收元素所有权。见[示例](../examples/iter.dx)和[测试](../tests/std/iter.dx)。

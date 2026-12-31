@@ -1,0 +1,18 @@
+import std::core;
+import std::memory as mem;
+
+enum Failure { Input(i32) }
+
+fn load(value: core::Result<mem::String, i32>) -> core::Result<usize, Failure> {
+    let text = core::map_err(value, [] |code| { Failure::Input(code) })?;
+    core::Result::Ok(text.len())
+}
+
+#[test]
+fn convert_before_propagating() {
+    let core::Result::Ok(n) = load(core::Result::Ok(mem::string("abc"))) else { assert(false); return; };
+    assert(n == 3);
+    let core::Result::Err(err) = load(core::Result::Err(42)) else { assert(false); return; };
+    let Failure::Input(code) = err else { assert(false); return; };
+    assert(code == 42);
+}

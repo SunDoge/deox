@@ -69,6 +69,14 @@ impl Checker<'_> {
             (lo, hi)
         } else {
             let mut source = self.expr(start)?;
+            if let Some(spec) = self.callable(source.info) {
+                if !spec.params.is_empty() || self.types.core_option_payload(spec.ret).is_none() {
+                    return Err(s.error(
+                        "E0205 iterator must return std::core::Option<T> and take no arguments",
+                    ));
+                }
+                return self.pull_loop(source, name, indexed, raw, s);
+            }
             let mut by_ref = None;
             if let Ty::Ref(i, m) = source.info {
                 let t = self.types.elem(i);
@@ -155,5 +163,82 @@ impl Checker<'_> {
             node(s, Ty::Bool, Kind::Lit(Value::Bool(true))),
             prefix,
         ))
+    }
+
+    // Evaluate the iterator once. Reuse normal closure calls and the same
+    // pattern/cleanup paths as "let Some(item) = next() else { break; }".
+    fn pull_loop(
+        &mut self,
+        source: ExprT,
+        name: Name,
+        indexed: Option<Name>,
+        mut raw: Block<Name, Name, Height>,
+        s: Span,
+    ) -> Result<ExprT> {
+        let next = Name("$for.next".into(), s);
+        let local = self.bind(next.clone(), true, source.info)?;
+        let mut prefix = vec![Stmt::Let(local, true, source)];
+        let expr = |kind| Expr {
+            kind,
+            span: s,
+            info: 1,
+        };
+        let read = |n| expr(Kind::Read(n));
+        let call = expr(Kind::Call(
+            Name("$invoke".into(), s),
+            vec![read(next)],
+            vec![],
+        ));
+        let item = Name("$for.value".into(), s);
+        let some = Arm {
+            name: Name("std$core$Option::Some".into(), s),
+            index: 0,
+            borrow: false,
+            binding: Some(item.clone()),
+            body: Block {
+                stmts: vec![],
+                tail: Some(Box::new(read(item))),
+                end: s,
+            },
+        };
+        let done = Arm {
+            name: Name("$diverge".into(), s),
+            index: 0,
+            borrow: false,
+            binding: None,
+            body: Block {
+                stmts: vec![Stmt::Jump(true, s)],
+                tail: None,
+                end: s,
+            },
+        };
+        let value = expr(Kind::Match(Box::new(call), vec![some, done]));
+        let mut each = vec![Stmt::Let(name, false, value)];
+        if let Some(index) = indexed {
+            let pos = Name("$for.pos".into(), s);
+            let cursor = self.bind(pos.clone(), true, Ty::Usize)?;
+            prefix.push(Stmt::Let(
+                cursor,
+                true,
+                node(s, Ty::Usize, Kind::Lit(Value::Usize(0))),
+            ));
+            let current = read(pos.clone());
+            each.push(Stmt::Let(index, false, current.clone()));
+            let one = expr(Kind::Lit(Value::Usize(1)));
+            each.push(Stmt::Set(
+                pos,
+                expr(Kind::Binary(Op::Add, Box::new(current), Box::new(one))),
+            ));
+        }
+        each.append(&mut raw.stmts);
+        raw.stmts = each;
+        self.scopes.push(HashMap::new());
+        self.loops += 1;
+        let (block, _) = self.block(raw)?;
+        self.loops -= 1;
+        let yes = node(s, Ty::Bool, Kind::Lit(Value::Bool(true)));
+        prefix.push(Stmt::While(yes.clone(), block));
+        self.scopes.pop();
+        Ok(conditional(s, yes, prefix))
     }
 }

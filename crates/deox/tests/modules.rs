@@ -54,6 +54,20 @@ fn payloads() {
     )
 }
 #[test]
+fn owned_match_transfers_one_payload_and_drops_the_rest() {
+    run(
+        "owned-match",
+        r#"struct R { n:i32 }
+        impl Drop for R {fn drop(self){trace(self.n);}}
+        enum E {A(R), B(R)}
+        fn read(e:E)->i32 {
+            match e {E::A(r)=>{trace(1);r.n},E::B(_)=>0}
+        }
+        fn main()->i32 {read(E::B(R(7)))+read(E::A(R(42)))}"#,
+        "7\n1\n42\n",
+    )
+}
+#[test]
 fn diagnostics() {
     for (s, code) in [
         ("enum E{A,B} fn main()->i32{match E::A(){E::A=>0}}", "E0502"),
@@ -62,7 +76,7 @@ fn diagnostics() {
             "E0501",
         ),
         (
-            "struct R{} enum E{A(R)} fn main()->i32{match E::A(R()){E::A(x)=>0}}",
+            "struct R{} enum E{A(R)} fn main()->i32{let e=E::A(R());match &e{E::A(x)=>0}}",
             "E0503",
         ),
         (

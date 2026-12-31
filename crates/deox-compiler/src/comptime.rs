@@ -230,7 +230,14 @@ impl Eval<'_> {
                     .types
                     .implementation(name, t)
                     .ok_or_else(|| s.error("E0402 missing implementation"))?;
-                (Def(imp.methods[method]), args)
+                if let Some(&id) = imp.methods.get(method) {
+                    (Def(id), args)
+                } else {
+                    let id = self.types.traits[name].methods[method]
+                        .default
+                        .ok_or_else(|| s.error("E0402 missing method"))?;
+                    (Def(id), vec![t])
+                }
             }
         })
     }

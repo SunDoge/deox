@@ -291,7 +291,7 @@ pub fn parse(
             // The receiver is already parameter zero in trait prototypes.
             p.generics.push(Generic {
                 name: Name("Self".into(), name.1),
-                bounds: vec![],
+                bounds: vec![name.clone()],
                 value: None,
             });
             let mut methods = std::collections::BTreeMap::new();
@@ -299,14 +299,36 @@ pub fn parse(
                 p.need("fn")?;
                 let method = p.name()?;
                 let (params, ret) = p.signature(Some(Ty::Param(0)), false, false, None)?;
+                let signature = params.iter().map(|a| a.1).collect();
+                let default = if p.at("{") {
+                    // One generic template, instantiated only for receivers
+                    // which don't override this method.
+                    let id = functions.len();
+                    let body = p.function_body(method.1)?;
+                    functions.push(Function {
+                        name: Name(format!("default.{}.{}", name.0, method.0), method.1),
+                        params,
+                        ret,
+                        body,
+                        generics: p.generics.clone(),
+                        constant: false,
+                        site: None,
+                        trailing: false,
+                        attrs: vec![],
+                    });
+                    Some(id)
+                } else {
+                    p.terminator()?;
+                    None
+                };
                 let proto = Prototype {
-                    params: params.into_iter().map(|a| a.1).collect(),
+                    default,
+                    params: signature,
                     ret,
                 };
                 if methods.insert(method.0, proto).is_some() {
                     return Err(method.1.error("E0401 duplicate method"));
                 }
-                p.terminator()?;
             }
             if matches!(
                 name.0.as_str(),
@@ -404,6 +426,7 @@ pub fn parse(
             if permutation.len() != p.generics.len() {
                 return Err(span.error("E0401 unused implementation parameter"));
             }
+            p.where_clause()?;
             let mut imp = Implementation {
                 span,
                 generics: p.generics.clone(),
@@ -1013,6 +1036,57 @@ impl<'a> Parser<'a> {
         };
         Ok((params, ret))
     }
+    fn function_body(&mut self, span: Span) -> Result<Block<Name, Name, Height>> {
+        let first_literal = self.types.literals.len();
+        let body = if let Some(&end) = self.deferred.get(&self.pos) {
+            self.types.deferred.insert(span.start);
+            self.pos = end + 1;
+            Block {
+                stmts: vec![],
+                tail: None,
+                end: self.tokens[end].span,
+            }
+        } else {
+            self.block(0)?
+        };
+        if first_literal != self.types.literals.len() {
+            self.types
+                .body_literals
+                .insert(body.end.start, first_literal..self.types.literals.len());
+        }
+        Ok(body)
+    }
+
+    // Lower where clauses to ordinary bounds, before building any signatures
+    // for the solver. No new kind of predicate or inference step is needed.
+    fn where_clause(&mut self) -> Result<()> {
+        if !self.eat("where") {
+            return Ok(());
+        }
+        loop {
+            let name = self.name()?;
+            self.need(":")?;
+            let bounds = self.bounds()?;
+            let param = self
+                .generics
+                .iter_mut()
+                .find(|g| g.name.0 == name.0 && g.value.is_none() && !g.inferred())
+                .ok_or_else(|| {
+                    name.1
+                        .error("E0401 expected a named type parameter in where clause")
+                })?;
+            for bound in bounds {
+                if param.bounds.iter().any(|b| b.0 == bound.0) {
+                    return Err(bound.1.error("E0401 duplicate where bound"));
+                }
+                param.bounds.push(bound);
+            }
+            if !self.eat(",") || self.at("{") {
+                return Ok(());
+            }
+        }
+    }
+
     fn function(&mut self, owner: Option<Ty>, hook: bool, inherent: bool) -> Result<Function> {
         let mut attrs = vec![];
         let mut saved = vec![];
@@ -1089,6 +1163,9 @@ impl<'a> Parser<'a> {
             inherent,
             owner.is_none().then_some(name.1),
         )?;
+        if owner.is_none() {
+            self.where_clause()?;
+        }
         if specialize {
             if constant
                 || owner.is_some()
@@ -1140,23 +1217,7 @@ impl<'a> Parser<'a> {
                 .error("E0801 expected ordinary function or inherent method"));
         }
         self.factory = (ret == Ty::Never).then_some(name.1.start);
-        let first_literal = self.types.literals.len();
-        let mut body = if let Some(&end) = self.deferred.get(&self.pos) {
-            self.types.deferred.insert(name.1.start);
-            self.pos = end + 1;
-            Block {
-                stmts: vec![],
-                tail: None,
-                end: self.tokens[end].span,
-            }
-        } else {
-            self.block(0)?
-        };
-        if first_literal != self.types.literals.len() {
-            self.types
-                .body_literals
-                .insert(body.end.start, first_literal..self.types.literals.len());
-        }
+        let mut body = self.function_body(name.1)?;
         self.factory = None;
         if let Some(spec) = self.types.callable_returns.get(&name.1.start) {
             if body.tail.is_none()

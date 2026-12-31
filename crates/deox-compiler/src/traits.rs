@@ -146,14 +146,16 @@ impl Types {
                 }
                 ty => ty,
             };
-            if imp.methods.len() != tr.methods.len() {
+            if imp.methods.keys().any(|m| !tr.methods.contains_key(m)) {
                 return Err(imp.span.error("E0401 missing or extra method"));
             }
             for (method, proto) in &tr.methods {
-                let index = imp
-                    .methods
-                    .get(method)
-                    .ok_or_else(|| imp.span.error(format!("E0401 missing method {method}")))?;
+                let Some(index) = imp.methods.get(method) else {
+                    if proto.default.is_some() {
+                        continue;
+                    }
+                    return Err(imp.span.error(format!("E0401 missing method {method}")));
+                };
                 let f = &items[*index];
                 if !proto
                     .params

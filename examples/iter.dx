@@ -1,0 +1,11 @@
+import std::iter;
+import std::io;
+
+fn main() -> i32 {
+    let evens = iter::filter(iter::range(1, 100)) [] |n| { *n % 2 == 0 };
+    let squares = iter::map(evens) [] |n| { n * n };
+    for (i, n) in iter::take(squares, 3).enumerate() {
+        io::println("{} = {}", i, n);
+    }
+    0
+}

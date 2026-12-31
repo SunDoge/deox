@@ -271,7 +271,6 @@ impl io::Write for TcpStream {
         }
         core::Result::Ok(usize(n))
     }
-    fn flush(&mut self)->core::Result<(),io::Error> {core::Result::Ok(())}
 }
 
 #[repr(C)]

@@ -1,0 +1,66 @@
+import std::core;
+import std::memory as mem;
+
+// Pull one item per call. None marks exhaustion.
+pub fn range(start: i32, end: i32) -> impl FnMut() -> core::Option<i32> {
+    [mut start, end] || {
+        if start < end {
+            let value = start;
+            start += 1;
+            core::Option::Some(value)
+        } else {
+            core::Option::None()
+        }
+    }
+}
+
+#[trailing]
+pub fn map<T, U>(next: impl FnMut() -> core::Option<T>, transform: impl FnMut(T) -> U) -> impl FnMut() -> core::Option<U> {
+    [mut next, mut transform] || {
+        let core::Option::Some(item) = next() else { return core::Option::<U>::None(); };
+        core::Option::Some(transform(item))
+    }
+}
+
+#[trailing]
+pub fn fold<T, A>(next: impl FnMut() -> core::Option<T>, initial: A, combine: impl FnMut(A, T) -> A) -> A {
+    let mut acc = initial;
+    while true {
+        let core::Option::Some(item) = next() else { break; };
+        acc = combine(acc, item);
+    }
+    acc
+}
+
+pub fn from_vec<T: Move>(values: mem::Vec<T>) -> impl FnMut() -> core::Option<T> {
+    let mut items = values;
+    items.reverse();
+    [mut items] || { items.pop() }
+}
+
+#[trailing]
+pub fn filter<T>(next: impl FnMut() -> core::Option<T>, keep: impl FnMut(&T) -> bool) -> impl FnMut() -> core::Option<T> {
+    [mut next, mut keep] || {
+        while true {
+            let core::Option::Some(item) = next() else { break; };
+            if keep(&item) { return core::Option::Some(item); }
+        }
+        core::Option::<T>::None()
+    }
+}
+
+pub fn take<T>(next: impl FnMut() -> core::Option<T>, limit: usize) -> impl FnMut() -> core::Option<T> {
+    [mut next, mut limit] || {
+        if limit == 0 { return core::Option::<T>::None(); }
+        limit -= 1;
+        next()
+    }
+}
+
+#[trailing]
+pub fn for_each<T>(next: impl FnMut() -> core::Option<T>, action: impl FnMut(T)) {
+    while true {
+        let core::Option::Some(item) = next() else { break; };
+        action(item);
+    }
+}

@@ -17,7 +17,8 @@ pub trait Read {
 }
 pub trait Write {
     fn write(&mut self,src:&[u8])->core::Result<usize,Error>;
-    fn flush(&mut self)->core::Result<(),Error>;
+    // Unbuffered writers need no extra work.
+    fn flush(&mut self)->core::Result<(),Error> { core::Result::Ok(()) }
 }
 
 pub fn read_some<R:Read>(input:&mut R,dst:&mut [u8])->core::Result<usize,Error> {

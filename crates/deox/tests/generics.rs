@@ -418,3 +418,41 @@ fn await_is_only_a_postfix_operator() {
             .contains("E0701")
     );
 }
+
+#[test]
+fn default_methods_and_where_clauses() {
+    run(
+        "defaults",
+        r#"
+        trait Score {
+            fn raw(&self)->i32;
+            fn score(&self)->i32 { self.raw()+1 }
+        }
+        struct A { x:i32 }
+        impl Score for A {fn raw(&self)->i32 {self.x}}
+        struct B { x:i32 }
+        impl Score for B {
+            fn raw(&self)->i32 {self.x}
+            fn score(&self)->i32 {self.x+2}
+        }
+        struct Wrap<T> {x:T}
+        impl<T> Score for Wrap<T> where T:Score {
+            fn raw(&self)->i32 {self.x.score()}
+        }
+        fn sum<T,U>(a:&T,b:&U)->i32 where T:Score, U:Score, {
+            a.score()+b.score()
+        }
+        fn main()->i32 {let x=Wrap::<A>(A(18));let y=B(20);sum(&x,&y)}
+    "#,
+    );
+    for src in [
+        "fn f<T>(x:T) where U:Copy {}",
+        "fn f<T:Copy>(x:T) where T:Copy {}",
+        "fn f<comptime N:usize>() where N:Copy {}",
+        "trait A{fn n(&self)->i32;fn m(&self)->i32{1}} struct B{} impl A for B{}",
+        "trait A{fn m(&self)->i32{1}} struct B{} impl A for B{fn m(&self)->bool{true}}",
+    ] {
+        let err = ir(&format!("{src} fn main()->i32{{0}}")).unwrap_err();
+        assert!(err.contains("E0401"), "{err}");
+    }
+}

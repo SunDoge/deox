@@ -968,6 +968,26 @@ impl<'a> Checker<'a> {
         Ok(Explicit { args, constants })
     }
 
+    fn infer_callable(
+        &self,
+        spec: &Callable,
+        actual: Callable,
+        vars: &mut [Option<Ty>],
+        span: Span,
+    ) -> Result<()> {
+        for (pattern, got) in spec
+            .params
+            .iter()
+            .zip(actual.params)
+            .chain([(&spec.ret, actual.ret)])
+        {
+            if !self.types.infer(*pattern, got, vars) {
+                return Err(span.error("E0803 incompatible closure signature"));
+            }
+        }
+        Ok(())
+    }
+
     fn call(
         &mut self,
         n: Name,
@@ -1150,16 +1170,7 @@ impl<'a> Checker<'a> {
                     if let Some(spec) = self.types.callable_params.get(&g.name.1.start)
                         && let Some(actual) = vars[i].and_then(|t| self.callable(t))
                     {
-                        for (pattern, got) in spec
-                            .params
-                            .iter()
-                            .zip(actual.params)
-                            .chain([(&spec.ret, actual.ret)])
-                        {
-                            if !self.types.infer(*pattern, got, &mut vars) {
-                                return Err(n.1.error("E0803 incompatible closure signature"));
-                            }
-                        }
+                        self.infer_callable(spec, actual, &mut vars, n.1)?;
                     }
                 }
             }
@@ -1284,6 +1295,12 @@ impl<'a> Checker<'a> {
                     self.locals[0]
                 };
                 let (outer, expected) = self.types.try_parts(target, e.span)?;
+                if id == outer
+                    && args[1..] != expected[1..]
+                    && self.types.records[id].name.0 == "std$core$Result"
+                {
+                    return Err(e.span.error("E0901 incompatible ? error type. Convert it with core::map_err(value, [] |e| { ... })?"));
+                }
                 if id != outer || args[1..] != expected[1..] {
                     return Err(e.span.error("E0901 incompatible ? carrier or error type"));
                 }
@@ -1349,7 +1366,6 @@ impl<'a> Checker<'a> {
                 let mut seen = vec![false; record.fields.len()];
                 let mut result = Ty::Never;
                 let mut resolved = vec![];
-                let conditional = arms.last().is_some_and(|a| a.name.0.starts_with('$'));
                 for arm in arms {
                     if arm.name.0.starts_with('$') {
                         self.scopes.push(HashMap::new());
@@ -1389,9 +1405,7 @@ impl<'a> Checker<'a> {
                             } else {
                                 if !arm.borrow
                                     && !self.types.copy(field)
-                                    && (!conditional
-                                        || record.hook.is_some()
-                                        || !self.types.movable(field))
+                                    && (record.hook.is_some() || !self.types.movable(field))
                                 {
                                     return Err(n.1.error("E0503 bind resource by ref"));
                                 }
@@ -2313,6 +2327,14 @@ impl Checker<'_> {
                 && !vars.is_empty()
             {
                 self.types.infer(t, v.info, &mut vars);
+                // A producer's output supplies the next closure's parameter
+                // type before the closure body is checked.
+                if let (Some(s), Ty::Param(k)) = (sig, t)
+                    && let Some(spec) = self.types.callable_params.get(&s.generics[k].name.1.start)
+                    && let Some(actual) = self.callable(v.info)
+                {
+                    self.infer_callable(spec, actual, &mut vars, v.span)?;
+                }
             }
             out.push(v);
         }
