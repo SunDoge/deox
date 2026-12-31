@@ -194,6 +194,17 @@ def smoke(archive, tmp):
     run("build", hello, "-O2", "--codegen-units=3", "-o", "optimized", path=os.environ["PATH"])
     if sp.check_output([tmp / "optimized"], cwd=tmp, env={}) != b"Hello, Deox! 42\n":
         sys.exit("Optimized hello example produced unexpected output")
+    # Track application size independently of the compiler and its LLVM worker.
+    for name, limit in (("hello", 32 * 1024), ("json_stream", 64 * 1024)):
+        exe = tmp / f"{name}.size"
+        src = hello if name == "hello" else ROOT / "examples/json_stream.dx"
+        run("build", src, "-O2", "-o", exe, path="/usr/bin:/bin")
+        run("size", exe)
+        sp.run(["/usr/bin/strip", exe], check=True)
+        size = exe.stat().st_size
+        print(f"{name} stripped: {size} bytes (budget {limit})", flush=True)
+        if size > limit:
+            sys.exit(f"Application size budget exceeded for {name}")
     run("check", ROOT / "examples/gui.dx")
     run("build", ROOT / "examples/pick.dx", "--emit", "obj", "-o", "pick.o")
     run("build", ROOT / "examples/ffi/math.dx", "--emit", "staticlib", "--function-cache",
