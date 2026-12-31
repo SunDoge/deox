@@ -278,7 +278,7 @@ fn main() -> i32 {
 
 **准备本地发布包**　从 Git 仓库运行 `pixi run --locked release-check`。脚本要求已跟踪的文件与 HEAD 一致，只用该提交生成源码包，在独立目录中解包、构建、跑工作区测试和标准库测试，再从这份源码打包并验证二进制。产物位于 `target/dist/v<版本>/`，进入该目录后运行 `sha256sum -c SHA256SUMS`。清单 `release.json` 记录提交、主机、工具版本和归档摘要。该命令不创建标签、不上传文件。
 
-**版本管理**　[release-plz 配置](release-plz.toml) 使用 [Git 标签模式](https://release-plz.dev/docs/config#the-git_only-field)。所有 workspace 成员共用 `Cargo.toml` 中的版本和根目录的更新日志，发布时只为 Deox 创建一个 `v<版本>` 标签。各 crate 均保持 `publish = false`。详见[首发、升版和草稿验证](scripts/dist/RELEASING.md)。
+**版本管理**　[release-plz 配置](release-plz.toml) 使用 [Git 标签模式](https://release-plz.dev/docs/config#the-git_only-field)。所有 workspace 成员共用 `Cargo.toml` 中的版本和根目录的更新日志，发布时只为 Deox 创建一个 `v<版本>` 标签。各 crate 均保持 `publish = false`。详见[首发、自动发布和失败重试](scripts/dist/RELEASING.md)。
 
 原生 `-O2` 可执行文件按调用关系分组，默认每 MiB LLVM IR 约一组，上限取可用 CPU 数和 12 中的较小值。`--codegen-units 1` 保留整模块优化，适合对比程序体积和运行时间。可以显式指定 1 到 24 组。指定 `--cache-dir` 时，编辑后按组复用目标文件。此选项不用于静态库、交叉编译和运行时诊断。
 

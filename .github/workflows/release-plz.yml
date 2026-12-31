@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Workspace version to stage as a GitHub draft (without v)
+        description: Publish this workspace version or retry its draft (without v)
         required: true
         type: string
 
@@ -14,12 +14,87 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-plz-${{ github.event_name }}
+  group: release-plz-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      revision: ${{ steps.select.outputs.revision }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Validate version and allow explicit first release
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          tag=$(python3 -B scripts/dist/versions.py)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$tag" == "v$REQUESTED" ]] || { echo "::error::Expected $tag"; exit 1; }
+            if git rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null; then
+              echo "retry=true" >> "$GITHUB_OUTPUT"
+            else
+              sed 's/^release_always = false$/release_always = true/' release-plz.toml > "$RUNNER_TEMP/manual.toml"
+              grep -Fx 'release_always = true' "$RUNNER_TEMP/manual.toml"
+            fi
+          fi
+      - name: Create the release draft
+        if: steps.version.outputs.retry != 'true'
+        id: draft
+        uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release
+          version: 0.5.1
+          config: ${{ github.event_name == 'workflow_dispatch' && format('{0}/manual.toml', runner.temp) || 'release-plz.toml' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select the draft for this commit
+        id: select
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          CREATED: ${{ steps.draft.outputs.releases_created }}
+        run: |
+          if [[ "$CREATED" == true ]]; then
+            git fetch --no-tags origin "refs/tags/$TAG"
+            revision=$(git rev-parse 'FETCH_HEAD^{commit}')
+          elif ! revision=$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}"); then
+            [[ "$GITHUB_EVENT_NAME" == push ]] || { echo "::error::No draft for $TAG"; exit 1; }
+            exit 0
+          fi
+          # A merge can tag the PR tip instead of the merge commit.
+          parent=$(git rev-parse --verify --quiet "$GITHUB_SHA^2" || true)
+          if [[ "$revision" != "$GITHUB_SHA" && "$revision" != "$parent" ]]; then
+            if [[ "$CREATED" == true || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "::error::$TAG belongs to another commit. Retry the original run."
+              exit 1
+            fi
+            exit 0
+          fi
+          git diff --exit-code "$revision" "$GITHUB_SHA"
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          if [[ "$draft" == true ]]; then
+            echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          elif [[ "$CREATED" == true || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "::error::$TAG is not a draft"
+            exit 1
+          fi
+
   release-pr:
-    if: github.event_name == 'push'
+    needs: release
+    if: github.event_name == 'push' && needs.release.outputs.revision == ''
+    concurrency:
+      group: deox-release-pr
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -52,28 +127,20 @@ jobs:
             git push origin "HEAD:refs/heads/$BRANCH"
           fi
 
-  draft:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+  publish:
+    needs: release
+    if: needs.release.outputs.revision != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      pull-requests: read
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      REVISION: ${{ needs.release.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - name: Check the requested version
-        env:
-          VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag=$(python3 -B scripts/dist/versions.py)
-          [[ "$tag" == "v$VERSION" ]]
-          echo "TAG=$tag" >> "$GITHUB_ENV"
-          if git rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null; then
-            git diff --exit-code "refs/tags/$tag" HEAD
-            [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]
-          fi
+          ref: ${{ needs.release.outputs.revision }}
+          persist-credentials: false
       - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
           pixi-version: v0.85.0
@@ -89,29 +156,29 @@ jobs:
           mkdir -p tools
           tar -xzf anvix.tar.gz -C tools anvix
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
-      - name: Verify the source and binary distributions before tagging
-        run: pixi run --locked release-check
-      - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
-        with:
-          command: release
-          version: 0.5.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Attach verified assets to the matching draft only
+      - name: Test and package the tagged revision
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$REVISION" ]]
+          [[ "$(python3 -B scripts/dist/versions.py)" == "$TAG" ]]
+          pixi run --locked release-check
+      - name: Verify uploaded assets and publish the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
-          git fetch --no-tags origin "refs/tags/$TAG"
-          revision=$(git rev-parse 'FETCH_HEAD^{commit}')
-          # With a merge commit, release-plz can tag the release PR's tip.
-          if [[ "$revision" != "$GITHUB_SHA" ]]; then
-            git diff --exit-code "$revision" "$GITHUB_SHA"
-            git switch --detach "$revision"
-            pixi run --locked release-check
-          fi
+          check_draft() {
+            [[ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" == "$REVISION" ]]
+            [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          }
           cd "target/dist/$TAG"
-          [[ "$(jq -r .revision release.json)" == "$revision" ]]
+          [[ "$(jq -r .revision release.json)" == "$REVISION" ]]
           sha256sum -c SHA256SUMS
+          check_draft
           gh release upload "$TAG" --clobber SHA256SUMS release.json *.tar.gz *.tar.gz.sha256
+          verify=$(mktemp -d)
+          gh release download "$TAG" --dir "$verify"
+          cmp SHA256SUMS "$verify/SHA256SUMS"
+          (cd "$verify" && sha256sum -c SHA256SUMS)
+          diff -qr . "$verify"
+          check_draft
+          gh release edit "$TAG" --verify-tag --draft=false --latest

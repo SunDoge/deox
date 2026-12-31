@@ -2,21 +2,20 @@
 
 工作区的版本来自根目录 [Cargo.toml](../../Cargo.toml) 的 `workspace.package.version`。[release-plz.toml](../../release-plz.toml) 启用 [Git 标签模式](https://release-plz.dev/docs/config#the-git_only-field)，以 `v<版本>` 为基准。只有 `deox` 负责打标签、维护[更新日志](../../CHANGELOG.md)和创建 GitHub Release 草稿。所有 crate 保持私有，无需 crates.io 凭据。
 
-## 自动规划版本
+## 日常发布
 
-每次推送到 `main` 都会运行 [release-plz release-pr](https://release-plz.dev/docs/usage/release-pr)，由它根据 Git 标签、现有版本和 Conventional Commits 判断是否需要创建或更新发布 PR。工作流使用仓库的 `GITHUB_TOKEN`，请先在 Settings → Actions → General → Workflow permissions 中[允许 GitHub Actions 创建 PR](https://release-plz.dev/docs/github/quickstart)。
+仓库需要在 Settings → Actions → General → Workflow permissions 中[允许 GitHub Actions 创建 PR](https://release-plz.dev/docs/github/quickstart)。工作流使用仓库的 `GITHUB_TOKEN`。
 
-## 首发 0.1.0
+1. 每次推送到 `main` 时，[release-plz](../../.github/workflows/release-plz.yml) 先检查是否合并了发布 PR。普通推送会根据 Git 标签和 Conventional Commits 创建或更新发布 PR。`release_always = false` 让普通提交不会直接触发发布。
+2. 审核版本号、更新日志、根锁文件和 Bridge、Plico、Tokio 示例的独立锁文件。**合并发布 PR 即授权自动公开发布**。
+3. CI 创建 Git 标签和 Release 草稿，从标签指向的提交测试和打包。若标签指向合并提交的第二个父提交，工作流会先确认两者的文件树完全相同。
+4. CI 上传源码包、Linux x86-64 安装包、对应的 SHA-256 文件、`release.json` 和 `SHA256SUMS`。重新下载并逐一比对文件、复核摘要和标签后，CI 自动公开草稿并设为 Latest。
 
-1. 将已审核的发布提交合入 `main`。仓库已包含首发版本号和中文更新日志。如果 release-plz 没有生成差异，可以直接准备首发草稿。
-2. 在 GitHub Actions 里选择 [release-plz](../../.github/workflows/release-plz.yml)，手动运行工作流，分支选 `main`，版本填 `0.1.0`。这一步会在远端创建可见的 Git 标签，GitHub Release 保持草稿状态。
-3. 核对草稿中的版本说明、源码包、Linux x86-64 安装包、对应的 SHA-256 文件、`release.json` 和 `SHA256SUMS`。把附件下载到同一目录，运行 `sha256sum -c SHA256SUMS`，确认清单中的 `revision` 对应标签指向的提交。审核通过后再手动发布草稿。
+## 首发 0.1.0 和失败重试
 
-工作流会先执行本地发布检查。遇到合并提交时，[release-plz 可能选择 PR 的最后一个提交](https://release-plz.dev/docs/usage/release)。若提交不同，工作流先对比两棵文件树，内容相同才会从实际标签重新打包。附件上传失败时，可以重新运行同一工作流，重新校验并替换该草稿的附件。已公开的发布、内容不同的标签以及缺失草稿的旧标签都会阻止覆盖。
+仓库已包含首发版本号和中文更新日志。如果没有生成首发 PR，在 GitHub Actions 的 release-plz 工作流中选择 Run workflow，分支选 `main`，版本填 `0.1.0`（不带 `v`）。**手动运行也会自动公开发布**。首次创建标签时，工作流只在临时配置中开启 `release_always`。
 
-## 后续升版
-
-合并前检查版本、变更记录和锁文件。SDK 示例使用独立工作区，工作流会向同一个发布分支追加一次提交，同步 Bridge、Plico、Tokio 的本地依赖版本。合并后手动运行上述发布工作流，输入新版本号。
+打包或上传失败时，草稿保持未公开，Git 标签仍可见。优先在原工作流运行中重试失败的任务。如果 `main` 仍是对应提交，也可以手动输入同一版本重试。工作流只覆盖匹配的草稿附件，拒绝覆盖公开版本、缺少草稿的已有标签或其他提交的标签。
 
 ## 本地验证
 

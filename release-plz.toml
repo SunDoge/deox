@@ -2,6 +2,7 @@
 # One compiler distribution for all workspace members, including the SDK.
 # Read the shared version from Git tags and never publish crates to a registry.
 git_only = true
+release_always = false
 git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
