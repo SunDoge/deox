@@ -1,0 +1,123 @@
+name: release-plz
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Workspace version to stage as a GitHub draft (without v)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-plz-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check whether the current version is tagged
+        id: current
+        run: |
+          tag=$(python3 -B scripts/dist/versions.py)
+          if git rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null; then
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        if: steps.current.outputs.tagged == 'true'
+        id: plan
+        with:
+          command: release-pr
+          version: 0.5.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sync the independent example workspaces in the release PR
+        if: steps.plan.outputs.prs_created == 'true'
+        env:
+          BRANCH: ${{ fromJSON(steps.plan.outputs.pr).head_branch }}
+        run: |
+          [[ "$BRANCH" == release-plz-* ]]
+          git fetch --no-tags origin "refs/heads/$BRANCH"
+          git diff --exit-code "$GITHUB_SHA" FETCH_HEAD -- . ':!Cargo.toml' ':!Cargo.lock' ':!CHANGELOG.md'
+          git switch --detach FETCH_HEAD
+          python3 -B scripts/dist/versions.py --sync
+          if ! git diff --quiet -- examples; then
+            git commit -m "chore(release): sync example lockfiles" -- examples
+            git push origin "HEAD:refs/heads/$BRANCH"
+          fi
+
+  draft:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check the requested version
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=$(python3 -B scripts/dist/versions.py)
+          [[ "$tag" == "v$VERSION" ]]
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          if git rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null; then
+            git diff --exit-code "refs/tags/$tag" HEAD
+            [[ "$(gh release view "$tag" --json isDraft --jq .isDraft)" == true ]]
+          fi
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with:
+          pixi-version: v0.85.0
+          locked: true
+          # Packaging reads the license files from Pixi's package cache.
+          cache: false
+      - name: Install Anvix
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --proto '=https' -fsSL --retry 3 -o anvix.tar.gz \
+            https://github.com/SunDoge/anvix/releases/download/v0.5.0/anvix-x86_64-unknown-linux-gnu.tar.gz
+          echo '4643a8cfe32f487c2ce287c3776b76d8d379b88b700dfbe1b990c72f79710bd1  anvix.tar.gz' | sha256sum -c -
+          mkdir -p tools
+          tar -xzf anvix.tar.gz -C tools anvix
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Verify the source and binary distributions before tagging
+        run: pixi run --locked release-check
+      - uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release
+          version: 0.5.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Attach verified assets to the matching draft only
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == true ]]
+          git fetch --no-tags origin "refs/tags/$TAG"
+          revision=$(git rev-parse 'FETCH_HEAD^{commit}')
+          # With a merge commit, release-plz can tag the release PR's tip.
+          if [[ "$revision" != "$GITHUB_SHA" ]]; then
+            git diff --exit-code "$revision" "$GITHUB_SHA"
+            git switch --detach "$revision"
+            pixi run --locked release-check
+          fi
+          cd "target/dist/$TAG"
+          [[ "$(jq -r .revision release.json)" == "$revision" ]]
+          sha256sum -c SHA256SUMS
+          gh release upload "$TAG" --clobber SHA256SUMS release.json *.tar.gz *.tar.gz.sha256

@@ -43,7 +43,7 @@ def run(label, flags, src, out):
     return ("fallback" if fallback else "ok"), elapsed
 
 
-print("Deox release 0.1.0", platform.system(),platform.release(),platform.machine())
+print(first("target/release/deox", "--version"), "release", platform.system(),platform.release(),platform.machine())
 print(next(s.split(":")[-1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines() if s.startswith("model name")))
 print(first("rustc","-V"),first("clang","-dumpmachine"))
 print(first("clang","--version"))

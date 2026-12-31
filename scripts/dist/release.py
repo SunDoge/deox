@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from package import ARCHIVE, HOST, OUT, ROOT, VERSION, check_digest
+from versions import check_versions
 
 
 def output(*args):
@@ -51,6 +52,7 @@ def build(source):
 def main():
     if sp.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT, check=False).returncode:
         sys.exit("Commit tracked changes before preparing the release. Only HEAD is packaged.")
+    check_versions()
     revision = output("git", "rev-parse", "HEAD")
     print(f"Preparing Deox {VERSION} from {revision}", flush=True)
     dest = OUT / f"v{VERSION}"

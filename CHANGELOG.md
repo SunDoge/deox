@@ -1,4 +1,6 @@
-# Deox 更新日志
+# Changelog
+
+## [Unreleased]
 
 ## 0.1.0
 

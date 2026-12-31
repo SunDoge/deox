@@ -1,0 +1,23 @@
+[workspace]
+# One compiler distribution for all workspace members, including the SDK.
+# Read the shared version from Git tags and never publish crates to a registry.
+git_only = true
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+semver_check = false
+pr_name = "chore(release): prepare Deox {{ version }}"
+
+[[package]]
+name = "deox"
+git_tag_enable = true
+git_release_enable = true
+git_release_draft = true
+git_release_name = "Deox {{ version }}"
+changelog_update = true
+changelog_path = "CHANGELOG.md"
+changelog_include = [
+    "deox-abi", "deox-async", "deox-bindgen", "deox-compiler",
+    "deox-ffi", "deox-macros", "deox-std",
+]

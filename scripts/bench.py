@@ -11,7 +11,7 @@ def version(*command):
     return subprocess.check_output(command, text=True).splitlines()[0]
 
 
-print("Deox 0.1.0 (release), examples/pick.dx")
+print(version("target/release/deox", "--version"), "(release), examples/pick.dx")
 print(platform.system(), platform.release(), platform.machine())
 print(next(s for s in Path("/proc/cpuinfo").read_text().splitlines()
            if s.startswith("model name")).split(":")[-1].strip())

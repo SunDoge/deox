@@ -1,14 +1,14 @@
-# Deox 0.1.0
+# Deox
 
-Deox 是一门面向原生应用的编译型语言。编译器用稳定版 Rust 实现，运行在 Linux x86-64 上，支持交叉编译到 Linux、Windows、macOS 和 WebAssembly。标准库用 Deox 编写，内置在编译器中。0.1.0 是预览版本，采用 [Apache-2.0](LICENSE) 许可。参见[版本说明和已知限制](CHANGELOG.md)。
+Deox 是一门面向原生应用的编译型语言。编译器用稳定版 Rust 实现，运行在 Linux x86-64 上，支持交叉编译到 Linux、Windows、macOS 和 WebAssembly。标准库用 Deox 编写，内置在编译器中。项目目前处于预览阶段，采用 [Apache-2.0](LICENSE) 许可。参见[版本说明和已知限制](CHANGELOG.md)。
 
 ## 从二进制包开始
 
-准备好系统 Clang 和 C 开发环境。在包含二进制包及校验文件的目录中运行以下命令。
+准备好系统 Clang 和 C 开发环境。在包含同一版本的二进制包及校验文件的目录中运行以下命令。
 
 ```sh
-sha256sum -c deox-0.1.0-x86_64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf deox-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+sha256sum -c deox-*-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf deox-*-x86_64-unknown-linux-gnu.tar.gz
 cd deox
 bin/deox --version
 bin/deox check examples/hello.dx --borrow --strict
@@ -157,7 +157,7 @@ fn main() -> i32 {
 - i8、i16、i32、i64、isize、u8、u16、u32、u64、usize、f32、f64、bool，支持数值运算、显式转换、同类型相等 ==、带 else 的 if 表达式和带值的 return。
 - 换行视为空白。`import`、`let`、赋值、`return` 和普通表达式语句以 `;` 结束。尾表达式保留块值。无返回值的独立控制流块和尾随闭包调用可省略分号。详见[语句与分号](spec/syntax.md#语句与分号)。
 
-[deox-compiler](crates/deox-compiler) 包含前端、MIR 和 LLVM IR 生成，构建这个库无需编译原生 LLVM 工具。[deox](crates/deox) 提供 CLI、缓存、后端工具和链接。标准库与 Deox 测试用例保留在根目录的 lib/ 和 tests/。[deox-ffi](crates/deox-ffi) 是 Rust SDK 入口，[deox-macros](crates/deox-macros) 和 [deox-bindgen](crates/deox-bindgen) 共享 [deox-abi](crates/deox-abi) 的接口描述。运行 `cargo test --workspace --all-features` 覆盖核心 crate 和异步适配器。Plico 宿主依赖本地 checkout，保留[独立工作区](crates/deox-plico)。
+[deox-compiler](crates/deox-compiler) 包含前端、MIR 和 LLVM IR 生成，构建这个库无需编译原生 LLVM 工具。[deox](crates/deox) 提供 CLI、缓存、后端工具和链接。[deox-std](lib) 将同目录下的 Deox 标准库源码嵌入编译器，测试用例位于 [tests/](tests)。[deox-ffi](crates/deox-ffi) 是 Rust SDK 入口，[deox-macros](crates/deox-macros) 和 [deox-bindgen](crates/deox-bindgen) 共享 [deox-abi](crates/deox-abi) 的接口描述。运行 `cargo test --workspace --all-features` 覆盖核心 crate 和异步适配器。Plico 宿主依赖本地 checkout，保留[独立工作区](crates/deox-plico)。
 
 ## 结构体和资源
 
@@ -260,7 +260,9 @@ fn main() -> i32 {
 
 **打包**　安装 Anvix（本机验证版本 0.5.0），确保系统路径有 Clang 和 ld.lld。运行 `pixi run package` 会在 `target/dist/` 下生成 Linux x86-64 压缩包和 SHA-256 文件。[打包脚本](scripts/dist/package.py) 从 Cargo 构建报告收集两套 LLVM 后端和 Wasm 运行库，读取 Pixi 包缓存的第三方声明，再用 [Anvix](scripts/dist/BUILD.ts) 归档。发布版按可执行文件位置寻找 `libexec/deox`。脚本会解包到临时目录，验证校验和、原生程序、函数缓存、Rust SDK 绑定生成与链接、WebAssembly 和 WASI。目标机仍需要[相应的系统工具](scripts/dist/README.md)。日常开发和 CI 的 `verify` 不依赖 Anvix。
 
-**准备本地发布包**　从 Git 仓库运行 `pixi run --locked release-check`。脚本要求已跟踪的文件与 HEAD 一致，仅用该提交生成源码包，在独立目录中解包、构建、跑工作区测试和标准库测试，再从这份源码打包并验证二进制。产物位于 `target/dist/v0.1.0/`，进入该目录后运行 `sha256sum -c SHA256SUMS`。清单 `release.json` 记录提交、主机、工具版本和归档摘要。该命令不创建标签、不上传文件。
+**准备本地发布包**　从 Git 仓库运行 `pixi run --locked release-check`。脚本要求已跟踪的文件与 HEAD 一致，只用该提交生成源码包，在独立目录中解包、构建、跑工作区测试和标准库测试，再从这份源码打包并验证二进制。产物位于 `target/dist/v<版本>/`，进入该目录后运行 `sha256sum -c SHA256SUMS`。清单 `release.json` 记录提交、主机、工具版本和归档摘要。该命令不创建标签、不上传文件。
+
+**版本管理**　[release-plz 配置](release-plz.toml) 使用 [Git 标签模式](https://release-plz.dev/docs/config#the-git_only-field)。所有 workspace 成员共用 `Cargo.toml` 中的版本和根目录的更新日志，发布时只为 Deox 创建一个 `v<版本>` 标签。各 crate 均保持 `publish = false`。详见[首发、升版和草稿验证](scripts/dist/RELEASING.md)。
 
 原生 `-O2` 可执行文件按调用关系分组，默认每 MiB LLVM IR 约一组，上限取可用 CPU 数和 12 中的较小值。`--codegen-units 1` 保留整模块优化，适合对比程序体积和运行时间。可以显式指定 1 到 24 组。指定 `--cache-dir` 时，编辑后按组复用目标文件。此选项不用于静态库、交叉编译和运行时诊断。
 

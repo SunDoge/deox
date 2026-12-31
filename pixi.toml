@@ -48,6 +48,13 @@ plico-capture = "python -B scripts/plico.py capture"
 plico-check = "python -B scripts/plico_test.py check"
 plico-bench = "python -B scripts/plico_test.py bench"
 
+[feature.release.dependencies]
+release-plz = "==0.5.1"
+python = "3.13.*"
+
+[feature.release.tasks]
+release-update = "release-plz update && python -B scripts/dist/versions.py --sync"
+
 [feature.graphics.dependencies]
 cairo = ">=1.18,<2"
 pango = ">=1.54,<2"
@@ -69,3 +76,4 @@ graphics-check = { cmd = "bash scripts/graphics.sh check", depends-on = ["build"
 
 [environments]
 graphics = ["graphics"]
+release = { features = ["release"], no-default-feature = true }

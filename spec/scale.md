@@ -90,7 +90,8 @@ Deox 默认关闭编译缓存。Debug 加 `--cache-dir` 和 `--function-cache` �
 ```sh
 pixi run --locked package
 mkdir -p target/scale
-tar -xzf target/dist/deox-0.1.0-x86_64-unknown-linux-gnu.tar.gz -C target/scale
+tag=$(python3 -B scripts/dist/versions.py)
+tar -xzf "target/dist/deox-${tag#v}-x86_64-unknown-linux-gnu.tar.gz" -C target/scale
 export DEOX="$PWD/target/scale/deox/bin/deox"
 pixi run --locked python -B scripts/scale_bench.py --graphics --rust --out target/debug-scale.json
 pixi run --locked python -B scripts/scale_bench.py --graphics --rust --release --out target/release-scale.json

@@ -12,7 +12,7 @@ def info(*args):
     return subprocess.check_output(args,text=True).splitlines()[0]
 
 
-print("Deox release 0.1.0", platform.system(), platform.release(), platform.machine())
+print(info("target/release/deox", "--version"), "release", platform.system(), platform.release(), platform.machine())
 print(next(s.split(":")[-1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines() if s.startswith("model name")))
 print(info("rustc","-V"), info("clang","-dumpmachine"))
 print(info("clang","--version"))
