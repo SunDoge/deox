@@ -171,7 +171,9 @@ fn link_key(
         next = arg == "-L";
     }
     for obj in objects {
-        h.update(blake3::hash(&fs::read(obj).ok()?).as_bytes());
+        let mut digest = blake3::Hasher::new();
+        digest.update_reader(fs::File::open(obj).ok()?).ok()?;
+        h.update(digest.finalize().as_bytes());
     }
     let source = entry.canonicalize().ok()?;
     let slot = blake3::hash(source.as_os_str().as_encoded_bytes());

@@ -247,7 +247,7 @@ pub fn partition_dirty(ir: &str, mode: Mode, skip: u64) -> Option<Vec<String>> {
             // ranges. Editing one body still leaves other units unchanged.
             deox_compiler::DebugGroups::group(f.name, i, count)
         };
-        members[group].push(f);
+        members[group].push(i);
         let hidden = f.internal && optimized.as_ref().is_none_or(|plan| plan[i].shared);
         let signature = if hidden {
             let (ty, rest) = f.signature.split_once('@')?;
@@ -289,15 +289,9 @@ pub fn partition_dirty(ir: &str, mode: Mode, skip: u64) -> Option<Vec<String>> {
             writeln!(common, "{line}").ok()?;
         }
     }
-    let mut units = Vec::with_capacity(groups);
-    let mut used = 0;
-    for (group, mut entries) in members.into_iter().enumerate() {
-        if entries.is_empty() {
-            continue;
-        }
+    let build = |group: usize, mut entries: Vec<usize>| -> Option<String> {
         if skip != 0 && skip & (1 << group) != 0 {
-            units.push(String::new());
-            continue;
+            return Some(String::new());
         }
         let mut unit = common.clone();
         let mut declarations = String::new();
@@ -308,7 +302,8 @@ pub fn partition_dirty(ir: &str, mode: Mode, skip: u64) -> Option<Vec<String>> {
         // the owning unit emits the hidden definition. Bound extra IR.
         let mut budget = 64 * 1024;
         let mut next_function = 0;
-        while let Some(&f) = entries.get(next_function) {
+        while let Some(&id) = entries.get(next_function) {
+            let f = &functions[id];
             next_function += 1;
             let decl = &signatures[f.name];
             let linkage = if decl.group == group {
@@ -337,7 +332,7 @@ pub fn partition_dirty(ir: &str, mode: Mode, skip: u64) -> Option<Vec<String>> {
                                 && size <= budget
                             {
                                 budget -= size;
-                                entries.push(&functions[i]);
+                                entries.push(i);
                             } else {
                                 writeln!(declarations, "declare {}", target.signature).ok()?;
                             }
@@ -362,7 +357,44 @@ pub fn partition_dirty(ir: &str, mode: Mode, skip: u64) -> Option<Vec<String>> {
             // GEP needs a sized element type at the point of parsing.
             unit.insert_str(0, &format!("{layout}\n"));
         }
-        let unit = layouts(unit, &types)?;
+        layouts(unit, &types)
+    };
+    // Each partition owns its symbol renumbering. Retain deterministic
+    // group order regardless of worker scheduling. Single-body rebuilds
+    // and per-function mode avoid spawning threads.
+    if !separate && ir.len() >= 4 * 1024 * 1024 && groups >= 4 && skip == 0 {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        if workers > 1 {
+            return std::thread::scope(|scope| {
+                let width = groups.div_ceil(workers);
+                let mut tasks = Vec::new();
+                let build = &build;
+                let mut units = Vec::with_capacity(groups);
+                for (batch, chunk) in members.chunks(width).enumerate() {
+                    let run = move || {
+                        chunk
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, fs)| !fs.is_empty())
+                            .map(|(i, fs)| build(batch * width + i, fs.clone()))
+                            .collect::<Option<Vec<_>>>()
+                    };
+                    tasks.push(std::thread::Builder::new().spawn_scoped(scope, run).ok()?);
+                }
+                for task in tasks {
+                    units.extend(task.join().ok()??);
+                }
+                Some(units)
+            });
+        }
+    }
+    let mut units = Vec::with_capacity(groups);
+    let mut used = 0;
+    for (group, entries) in members.into_iter().enumerate() {
+        if entries.is_empty() {
+            continue;
+        }
+        let unit = build(group, entries)?;
         used += unit.len();
         if separate && used > ir.len().saturating_add(64 * 1024 * 1024) {
             return partition(ir, Mode::Debug);

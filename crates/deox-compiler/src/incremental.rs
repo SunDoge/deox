@@ -263,6 +263,27 @@ pub(crate) fn restore(
     if index.get(8..40)? != sources.input_key(false).as_bytes() {
         return None;
     }
+    // Deserializing the MIR graph is independent of name resolution and
+    // checking edited bodies. Keep small snapshots on the calling thread.
+    let load = || bincode::options().deserialize::<Vec<Mir>>(mir).ok();
+    if mir.len() < 1024 * 1024 {
+        return replay(sources, index, timer, load);
+    }
+    std::thread::scope(|scope| {
+        let task = std::thread::Builder::new().spawn_scoped(scope, load).ok();
+        replay(sources, index, timer, || match task {
+            Some(task) => task.join().ok()?,
+            None => load(),
+        })
+    })
+}
+
+fn replay(
+    sources: &Sources,
+    index: &[u8],
+    timer: &mut Timer,
+    load: impl FnOnce() -> Option<Vec<Mir>>,
+) -> Option<(Types, Vec<Mir>)> {
     let Snapshot {
         files,
         headers,
@@ -370,7 +391,7 @@ pub(crate) fn restore(
     }
     timer.mark("incremental type check");
     let updates = universe.specialize(&mut types, &templates, &dirty)?;
-    let mut module: Vec<Mir> = bincode::options().deserialize(mir).ok()?;
+    let mut module = load()?;
     timer.mark("MIR cache load");
     for (id, f) in updates {
         let mut m = crate::lower::lower(f, &types);

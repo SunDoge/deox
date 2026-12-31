@@ -388,6 +388,17 @@ impl Sources {
         } else {
             path.canonicalize().unwrap_or_else(|_| path.to_owned())
         };
+        self.add_resolved(path, key, src, package, standard, resolver)
+    }
+    fn add_resolved(
+        &mut self,
+        path: &Path,
+        key: PathBuf,
+        src: &str,
+        package: usize,
+        standard: Option<&str>,
+        resolver: &mut dyn DependencyResolver,
+    ) -> Result<usize, String> {
         if self.active.contains(&key) || self.active.len() >= 64 {
             return Err(format!(
                 "{}: E0505 module cycle or nesting limit: {} -> {}",
@@ -567,8 +578,8 @@ impl Sources {
         let src =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: E0505 {e}", path.display()))?;
         // Keep the logical filename (including an in-tree alias) in the
-        // source fingerprint. add() canonicalizes the file for cycle checks.
-        self.add(&file, &src, usize::MAX, Some(name), resolver)
+        // source fingerprint. Use the verified path for cycle checks.
+        self.add_resolved(&file, path, &src, usize::MAX, Some(name), resolver)
     }
     fn import(
         &mut self,
@@ -640,6 +651,6 @@ impl Sources {
         }
         let src =
             std::fs::read_to_string(&key).map_err(|e| format!("{}: E0505 {e}", key.display()))?;
-        self.add(&key, &src, owner, None, resolver)
+        self.add_resolved(&key, key.clone(), &src, owner, None, resolver)
     }
 }

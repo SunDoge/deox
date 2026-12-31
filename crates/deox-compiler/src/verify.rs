@@ -56,11 +56,6 @@ pub fn verify_types(module: &[Mir], types: &Types) -> Result<(), String> {
             }
             continue;
         }
-        // Check even unreachable blocks for malformed types and edges.
-        for b in 0..m.blocks.len() {
-            m.transfer(module, types, b, &mut vec![true; m.locals.len()])
-                .map_err(|s| err(b, s))?;
-        }
         let mut states = vec![None; m.blocks.len()];
         states[0] = Some(entry);
         let mut work = vec![0];
@@ -69,6 +64,8 @@ pub fn verify_types(module: &[Mir], types: &Types) -> Result<(), String> {
             for next in m
                 .transfer(module, types, b, &mut live)
                 .map_err(|s| err(b, s))?
+                .into_iter()
+                .flatten()
             {
                 // A local must be initialized on every incoming path.
                 if let Some(old) = &mut states[next] {
@@ -86,12 +83,26 @@ pub fn verify_types(module: &[Mir], types: &Types) -> Result<(), String> {
                 }
             }
         }
+        // Reachable blocks were already checked during propagation.
+        // Unreachable blocks still need type and target validation.
+        for (b, state) in states.iter().enumerate() {
+            if state.is_none() {
+                m.transfer(module, types, b, &mut vec![true; m.locals.len()])
+                    .map_err(|s| err(b, s))?;
+            }
+        }
     }
     Ok(())
 }
 
 impl Mir {
-    fn transfer(&self, module: &[Mir], types: &Types, b: Bb, live: &mut [bool]) -> Check<Vec<Bb>> {
+    fn transfer(
+        &self,
+        module: &[Mir],
+        types: &Types,
+        b: Bb,
+        live: &mut [bool],
+    ) -> Check<[Option<Bb>; 2]> {
         let local = |l: Local| {
             self.locals
                 .get(l.0)
@@ -125,11 +136,18 @@ impl Mir {
                             return Err("mismatched C function pointer signature");
                         }
                     }
-                    let ts = args
-                        .iter()
-                        .map(|a| read(*a, live))
-                        .collect::<Check<Vec<_>>>()?;
-                    op.result(&ts, types)?
+                    let mut small = [Ty::Unit; 4];
+                    let mut large;
+                    let ts = if args.len() <= small.len() {
+                        &mut small[..args.len()]
+                    } else {
+                        large = vec![Ty::Unit; args.len()];
+                        large.as_mut_slice()
+                    };
+                    for (ty, &arg) in ts.iter_mut().zip(args) {
+                        *ty = read(arg, live)?;
+                    }
+                    op.result(ts, types)?
                 }
                 Rvalue::Address(a, ref path, mutable, _) => {
                     let mut t = read(a, live)?;
@@ -296,12 +314,12 @@ impl Mir {
             }
         }
         let edges = match bb.term.as_ref().ok_or("missing terminator")? {
-            Term::Goto(n) => vec![*n],
+            Term::Goto(n) => [Some(*n), None],
             Term::Branch(c, y, n) => {
                 if read(*c, live)? != Ty::Bool {
                     return Err("invalid condition");
                 }
-                vec![*y, *n]
+                [Some(*y), Some(*n)]
             }
             Term::Call(id, args, dst, n) => {
                 let sig = &module.get(id.0).ok_or("unknown callee")?.sig;
@@ -317,14 +335,14 @@ impl Mir {
                     }
                 }
                 live[dst.0] = true;
-                vec![*n]
+                [Some(*n), None]
             }
             Term::Return => {
                 read(Operand::Copy(Local(0)), live)?;
-                vec![]
+                [None, None]
             }
         };
-        if edges.iter().any(|n| *n >= self.blocks.len()) {
+        if edges.iter().flatten().any(|n| *n >= self.blocks.len()) {
             return Err("invalid target");
         }
         Ok(edges)
