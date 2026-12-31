@@ -55,6 +55,119 @@ fn records_enums_and_iteration() {
     );
 }
 #[test]
+fn is_borrows_places_and_evaluates_once() {
+    native(
+        "is-places",
+        r#"
+        import std::memory as mem;
+        struct R { n:i32 }
+        impl Drop for R { fn drop(self) { trace(self.n) } }
+        enum Event { Idle, Text(R), Quit, Wait, Click(i32) }
+        #[immovable]
+        struct Envelope { event:Event }
+        fn make(n:i32)->Event { trace(n); Event::Text(R(n+1)) }
+        fn index()->usize { trace(6); 0 }
+        fn peek(value:&mut Event)->bool {
+            assert(value is Event::Text(_));
+            assert(*value is (Event::Quit | Event::Text(_)));
+            !(value is Event::Idle)
+        }
+        fn main()->i32 {
+            let mut event=make(1);
+            assert(event is Event::Text(_) && peek(&mut event));
+            assert(!(event is (Event::Wait | Event::Idle | Event::Click(_))));
+            assert(event is Event::Text(_) || make(90) is Event::Idle);
+            assert(make(3) is (Event::Click(_) | Event::Idle | Event::Text(_)));
+            trace(5);
+            assert(Event::Click(9) is (Event::Idle | Event::Click(_)));
+            assert(Event::Idle() is (Event::Idle | Event::Quit));
+            let mut queue=mem::Vec::<Event>::new();
+            queue.push(Event::Text(R(7)));
+            assert(queue[index()] is (Event::Idle | Event::Text(_)));
+            let envelope=Envelope(Event::Text(R(8)));
+            assert(envelope.event is Event::Text(_));
+            assert(!(envelope.event is Event::Quit));
+            let Event::Text(item)=event else { return 0; };
+            40+item.n
+        }"#,
+        "1\n3\n4\n5\n6\n2\n8\n7\n",
+    );
+}
+
+#[test]
+fn is_supports_generic_borrows_and_nullable_pointer_fields() {
+    native(
+        "is-niche",
+        r#"
+        import std::core as c;
+        import std::ffi;
+        struct Slot { n:i32, ptr:c::Option<*const i32> }
+        fn some<T>(x:&c::Option<T>)->bool { x is c::Option::Some(_) }
+        fn main()->i32 {
+            let n=42;
+            let a=Slot(1,c::Option::Some(ffi::as_ptr(&n)));
+            let b=Slot(2,c::Option::None());
+            assert(a.ptr is c::Option::Some(_));
+            assert(b.ptr is c::Option::None);
+            assert(some(&a.ptr) && !some(&b.ptr));
+            let c::Option::Some(p)=a.ptr else {return 0;};
+            *p
+        }"#,
+        "",
+    );
+}
+
+#[test]
+fn is_participates_in_borrow_diagnostics() {
+    let src = r#"
+        enum E { A, B }
+        fn main()->i32 {
+            let mut e=E::A();
+            let exclusive=&mut e;
+            assert(e is E::A);
+            if exclusive is E::B { 0 } else { 42 }
+        }
+    "#;
+    let warnings =
+        deox_compiler::check_borrows(src, "is.dx", &mut deox_compiler::Timer::new(false), false)
+            .unwrap();
+    assert!(warnings.contains("W0304"), "{warnings}");
+}
+
+#[test]
+fn is_diagnostics() {
+    for (expr, expected) in [
+        ("v is E::B(n)", "cannot bind variables"),
+        ("v is (E::A | E::B(ref x))", "cannot bind variables"),
+        ("v is E::B(ref _)", "cannot bind variables"),
+        ("v is E::B", "invalid variant pattern"),
+        ("v is E::A(_)", "invalid variant pattern"),
+        ("v is E::A | E::B(_)", "parentheses"),
+        ("v is (E::A | E::A)", "duplicate"),
+        ("v is (E::A | F::A)", "wrong enum"),
+        ("v is E::Other", "unknown variant"),
+        ("v is A", "qualify patterns"),
+        ("v is _", "Enum::Variant"),
+        ("v is ()", "expected an enum pattern"),
+        ("v is (E::A |)", "expected an enum pattern"),
+        ("v is (E::A || E::B(_))", "single '|'"),
+        ("42 is E::A", "requires an enum"),
+        ("v is E::A == true", "chained equality"),
+        ("1 == 2 is E::A", "chained equality"),
+        ("v is E::A is E::A", "chained equality"),
+        ("v; v is E::A", "E0201"),
+    ] {
+        let src = format!(
+            "enum E{{A,B(i32)}} enum F{{A}} fn main()->i32{{let v=E::A();let x={expr};42}}"
+        );
+        let error =
+            deox_compiler::compile(&src, "is.dx", false, &mut deox_compiler::Timer::new(false))
+                .unwrap_err();
+        assert!(error.contains(expected), "{expr}: {error}");
+    }
+}
+
+#[test]
 fn range_boundaries_and_loop_control() {
     native(
         "ranges",

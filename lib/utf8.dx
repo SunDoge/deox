@@ -43,7 +43,7 @@ pub fn validate(bytes:&[u8])->core::Result<Text,Error> {
 }
 
 pub fn is_valid(bytes:&[u8])->bool {
-    match validate(bytes) { core::Result::Ok(_)=>true, core::Result::Err(_)=>false }
+    validate(bytes) is core::Result::Ok(_)
 }
 
 pub struct Chars { text:Text, at:usize }

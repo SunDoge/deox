@@ -1,0 +1,16 @@
+enum Event { Idle, Key(i32), Redraw, Quit }
+
+fn main() -> i32 {
+    let mut event = Event::Idle();
+    let mut count = 0;
+    while event is (Event::Idle | Event::Redraw) && count < 3 {
+        event = if count == 0 { Event::Redraw() } else { Event::Key(40) };
+        count += 1;
+    }
+    let ready = [&event] || { event is Event::Key(_) };
+    if ready() && !(event is Event::Quit) {
+        let Event::Key(code) = event else { return 0; };
+        return count + code;
+    }
+    0
+}

@@ -249,6 +249,12 @@ impl Mir {
                     }
                     Ty::I32
                 }
+                Rvalue::TagIn(a, ref tags) => {
+                    if read(a, live)? != Ty::I32 || tags.is_empty() {
+                        return Err("invalid enum tag test");
+                    }
+                    Ty::Bool
+                }
                 Rvalue::Eq(a, c) => {
                     let t = read(a, live)?;
                     if (!t.numeric() && !matches!(t, Ty::Bool | Ty::Ptr(..))) || t != read(c, live)?

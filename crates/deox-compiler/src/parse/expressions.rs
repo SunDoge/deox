@@ -110,7 +110,8 @@ impl Parser<'_> {
                 return Some((name, op, bp, 2));
             }
         }
-        Some(match self.cur().text {
+        let token = self.cur();
+        Some(match token.text {
             "*" => ("*", Op::Mul, 10, 1),
             "/" => ("/", Op::Div, 10, 1),
             "%" => ("%", Op::Rem, 10, 1),
@@ -124,6 +125,13 @@ impl Parser<'_> {
             ">" => (">", Op::Gt, 3, 1),
             "==" => ("==", Op::Eq, 3, 1),
             "!=" => ("!=", Op::Eq, 3, 1),
+            // A local item named `is` may already carry a module prefix.
+            // Only a bare spelling in infix position is the operator.
+            name if (name == "is" || name.ends_with("$is"))
+                && !self.types.visibility.qualified.contains(&token.span.start) =>
+            {
+                ("is", Op::Eq, 3, 1)
+            }
             _ => return None,
         })
     }
@@ -209,6 +217,51 @@ impl Parser<'_> {
             None
         };
         Ok((name, binding, borrow))
+    }
+
+    pub(super) fn is_patterns(&mut self) -> Result<Vec<VariantTest>> {
+        let grouped = self.eat("(");
+        let mut patterns = vec![];
+        loop {
+            if grouped && self.at(")") {
+                return Err(self.cur().span.error("E0501 expected an enum pattern"));
+            }
+            let (name, binding, borrow) = self.pattern()?;
+            if name.0 == "_" {
+                return Err(name.1.error("E0501 expected 'Enum::Variant' after 'is'"));
+            }
+            if let Some(n) = &binding
+                && (borrow || n.0 != "_")
+            {
+                return Err(n
+                    .1
+                    .error("E0501 'is' cannot bind variables, use (_) or 'if let'"));
+            }
+            patterns.push(VariantTest {
+                name,
+                payload: binding.is_some(),
+                index: 0,
+            });
+            if grouped && self.adjacent("|", "|") {
+                return Err(self
+                    .cur()
+                    .span
+                    .error("E0501 separate 'is' patterns with a single '|'"));
+            }
+            if !grouped || !self.eat("|") {
+                break;
+            }
+        }
+        if grouped {
+            self.need(")")?;
+        }
+        if self.at("|") && !self.adjacent("|", "|") {
+            return Err(self
+                .cur()
+                .span
+                .error("E0501 enclose multiple 'is' patterns in parentheses"));
+        }
+        Ok(patterns)
     }
 
     pub(super) fn pattern_test(&mut self, d: usize, decl: bool) -> Result<(Option<Name>, Ast)> {

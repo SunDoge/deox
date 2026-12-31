@@ -57,7 +57,7 @@ pub fn find(s:View,needle:View) -> core::Option<usize> {
     core::Option::None()
 }
 pub fn contains(s:View,needle:View) -> bool {
-    match find(s,needle) { core::Option::Some(_)=>true, core::Option::None=>false }
+    find(s,needle) is core::Option::Some(_)
 }
 pub fn rfind(s:View,needle:View)->core::Option<usize> {
     if needle.len()==0 {return core::Option::Some(s.len());}
@@ -214,10 +214,10 @@ fn views_and_splits() {
     assert(eq(core::unwrap_or(parts.next(),"?"),"a"));
     assert(eq(core::unwrap_or(parts.next(),"?"),""));
     assert(eq(core::unwrap_or(parts.next(),"?"),""));
-    assert(match parts.next(){core::Option::Some(_)=>false,core::Option::None=>true});
+    assert(parts.next() is core::Option::None);
     let mut no_sep=split("x","");
     assert(eq(core::unwrap_or(no_sep.next(),"?"),"x"));
-    assert(match no_sep.next(){core::Option::Some(_)=>false,core::Option::None=>true})
+    assert(no_sep.next() is core::Option::None)
 }
 #[test]
 fn integer_boundaries() {

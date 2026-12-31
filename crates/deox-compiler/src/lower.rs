@@ -40,6 +40,19 @@ struct Builder<'a> {
     tries: Vec<(Local, Bb, usize)>,
 }
 
+fn projection(mut base: &ExprT) -> (&ExprT, Vec<usize>) {
+    let mut path = vec![];
+    while let Kind::Field(inner, _, idx) = &base.kind {
+        path.push(*idx);
+        base = inner;
+        if matches!(base.info, Ty::Ref(..)) {
+            break;
+        }
+    }
+    path.reverse();
+    (base, path)
+}
+
 impl Builder<'_> {
     fn new_bb(&mut self) -> Bb {
         self.m.blocks.push(Basic::default());
@@ -179,31 +192,27 @@ impl Builder<'_> {
         self.own(l);
         Some((self.take(l, e.span), end))
     }
+    // Inspect an existing place without moving it. Only an rvalue needs a
+    // temporary, which is cleaned up at the usual expression boundary.
+    fn inspect(&mut self, e: &ExprT, span: Span, b: Bb) -> Option<(Operand, Bb)> {
+        if let Kind::Read(l) = e.kind {
+            return Some((Operand::Inspect(l, span), b));
+        }
+        let l = self.temp(e.info);
+        let end = self.lower_into(e, l, b)?;
+        self.own(l);
+        Some((Operand::Inspect(l, span), end))
+    }
     fn lower_into(&mut self, e: &ExprT, dst: Local, mut b: Bb) -> Option<Bb> {
         let r = match &e.kind {
             // Only the definition-time Move pass sees unfolded constants.
             // Their private locals have no slots in the runtime function.
             Kind::Builtin(Builtin::Eval, _) => Rvalue::Builtin(Builtin::Eval, vec![], e.span),
             Kind::Builtin(Builtin::Borrow(mutable), args) => {
-                let mut base = &args[0];
-                let mut path = vec![];
-                while let Kind::Field(inner, _, idx) = &base.kind {
-                    path.push(*idx);
-                    base = inner;
-                    if matches!(base.info, Ty::Ref(..)) {
-                        break;
-                    }
-                }
-                path.reverse();
-                let (l, tmp) = if let Kind::Read(l) = base.kind {
-                    (l, false)
-                } else {
-                    let l = self.temp(base.info);
-                    b = self.lower_into(base, l, b)?;
-                    self.own(l);
-                    (l, true)
-                };
-                Rvalue::Address(Operand::Inspect(l, e.span), path, *mutable, tmp)
+                let (base, path) = projection(&args[0]);
+                let (source, next) = self.inspect(base, e.span, b)?;
+                b = next;
+                Rvalue::Address(source, path, *mutable, !matches!(base.kind, Kind::Read(_)))
             }
             Kind::Builtin(Builtin::Heap(Heap::BoxInit(fallible), boxed), args) => {
                 // Keep the allocation independently owned until initialization
@@ -404,6 +413,24 @@ impl Builder<'_> {
                 b = yes;
                 Rvalue::Field(self.take(owner, e.span), vec![success])
             }
+            Kind::Is(value, patterns) => {
+                // The checker supplies a shared reference, including for temporaries.
+                // Read the tag once and keep the test in a single basic block.
+                let (source, next) = self.inspect(value, value.span, b)?;
+                b = next;
+                let tag = self.temp(Ty::I32);
+                self.assign(b, tag, Rvalue::Field(source, vec![0]));
+                if let [p] = patterns.as_slice() {
+                    Rvalue::Eq(
+                        Operand::Copy(tag),
+                        Operand::Const(Value::Int(p.index as i32)),
+                    )
+                } else {
+                    let mut tags: Vec<_> = patterns.iter().map(|p| p.index as i32).collect();
+                    tags.sort_unstable();
+                    Rvalue::TagIn(Operand::Copy(tag), tags)
+                }
+            }
             Kind::Match(value, arms) => {
                 let owner = self.temp(value.info);
                 b = self.lower_into(value, owner, b)?;
@@ -474,25 +501,10 @@ impl Builder<'_> {
                 Rvalue::Trace(op)
             }
             Kind::Field(..) => {
-                let mut path = vec![];
-                let mut base = e;
-                while let Kind::Field(inner, _, idx) = &base.kind {
-                    path.push(*idx);
-                    base = inner;
-                    if matches!(base.info, Ty::Ref(..)) {
-                        break;
-                    }
-                }
-                path.reverse();
-                let l = if let Kind::Read(l) = base.kind {
-                    l
-                } else {
-                    let tmp = self.temp(base.info);
-                    b = self.lower_into(base, tmp, b)?;
-                    self.own(tmp);
-                    tmp
-                };
-                Rvalue::Field(Operand::Inspect(l, base.span), path)
+                let (base, path) = projection(e);
+                let (source, next) = self.inspect(base, base.span, b)?;
+                b = next;
+                Rvalue::Field(source, path)
             }
             Kind::Construct(id, fields) => {
                 let mut values = vec![];

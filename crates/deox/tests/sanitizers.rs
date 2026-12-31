@@ -63,6 +63,10 @@ fn invalidation_and_address_reuse() {
             "struct R{x:i32} fn main()->i32{let a=R(1);let v=&a.x;let b=a;*v}",
         ),
         (
+            "R0302",
+            "enum E{A,B} fn main()->i32{let a=E::A();let v=&a;let b=a;if v is E::A {42}else{0}}",
+        ),
+        (
             "R0303",
             "import std::memory as mem; fn main()->i32{let mut v=mem::vec::<i32>();(&mut v).push(42);let r=(&v).get(usize(0));(&mut v).reserve(usize(100));*r}",
         ),

@@ -70,6 +70,7 @@ pixi run target/debug/deox build examples/gui.dx --std-dir lib --cache-dir targe
 
 - ENUM-01 enum Option<T> { None, Some(T) } 的变体带零或一个值。构造 Option::Some(x)，无从推断时写 Option::<i32>::None()。变体不允许普通字段访问。一般枚举由标记与各负载槽组成，仅活动变体拥有负载，未选中的负载不析构。标准库的 [可空指针](cffi.md#地址与空值) 用零地址表示 None。
 - MATCH-01 match e { core::Option::Some(x) => x, core::Option::None => 0 } 按值求值一次，分支必须覆盖全部变体且不重复。只执行选中分支，正常分支同型，提前退出按 M2 清理。初版仅允许绑定 Copy 负载，非 Copy 负载允许 _ 忽略或 ref 借用。绑定限当前分支使用。
+- MATCH-02 `e is E::A` 和 `e is (E::A | E::B(_))` 共享借用左侧，求值一次并返回布尔值。允许匹配部分变体，禁止重复模式和变量绑定。详见[模式与循环](syntax.md#模式与循环)。
 - FFI-01 使用 extern fn 导入主机符号，#[export] fn 导出 C ABI 函数。共享记录使用 #[repr(C)]。详见 [Rust 双向调用与类型契约](ffi.md)。从 C 头文件生成的依赖包在 `deox.toml` 的 `[abi]` 表中指定 `target`。导入目标不匹配的包报 E0508。
 - LIB-01 库使用显式模块加载。固定容量存储不重新分配，超限 trap。Arena 节点只在存储存活且未移动时可引用。测试使用带跨节点引用的分词样例。
 

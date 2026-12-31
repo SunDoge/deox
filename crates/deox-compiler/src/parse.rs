@@ -1691,6 +1691,16 @@ impl<'a> Parser<'a> {
             }
             eq = bp == 3;
             self.pos += width;
+            if symbol == "is" {
+                let patterns = self.is_patterns()?;
+                height += 1;
+                if height > 128 {
+                    return Err(t.span.error("E0002 expression too deep"));
+                }
+                let span = t.span.to(self.tokens[self.pos - 1].span);
+                left = node(Kind::Is(Box::new(left), patterns), span, height);
+                continue;
+            }
             let right = self.expr_mode(bp + 1, d + 1, mode)?;
             height = 1 + left.info.max(right.info);
             if height > 128 {

@@ -305,7 +305,7 @@ impl Collector<'_> {
         e.info = self.concrete(e.info, &inst.args);
         match &mut e.kind {
             Kind::Try(body, _) => self.block(body, sites, inst)?,
-            Kind::Question(value, _) => self.expr(value, sites, inst)?,
+            Kind::Question(value, _) | Kind::Is(value, _) => self.expr(value, sites, inst)?,
             Kind::Match(value, arms) => {
                 self.expr(value, sites, inst)?;
                 for arm in arms {

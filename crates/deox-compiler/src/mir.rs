@@ -40,6 +40,7 @@ pub enum Rvalue {
     Use(Operand),
     Aggregate(usize, Vec<(usize, Operand)>),
     Field(Operand, Vec<usize>),
+    TagIn(Operand, Vec<i32>),
     Trace(Operand),
     Clean,
     Drop(Option<Local>),

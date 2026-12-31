@@ -319,6 +319,37 @@ pub fn check(
 }
 
 impl Types {
+    fn variant_pattern(
+        &self,
+        record: &Record,
+        args: &[Ty],
+        name: &Name,
+        payload: bool,
+        seen: &mut [bool],
+    ) -> Result<(usize, Ty)> {
+        let (owner, variant) = name
+            .0
+            .split_once("::")
+            .ok_or_else(|| name.1.error("E0501 qualify the enum variant"))?;
+        if owner != record.name.0 {
+            return Err(name.1.error("E0501 wrong enum"));
+        }
+        let index = record
+            .fields
+            .iter()
+            .position(|f| f.0.0 == variant)
+            .ok_or_else(|| name.1.error("E0501 unknown variant"))?;
+        if seen[index] {
+            return Err(name.1.error("E0501 duplicate arm"));
+        }
+        seen[index] = true;
+        let field = self.subst(record.fields[index].1, args);
+        if payload != (field != Ty::Unit) {
+            return Err(name.1.error("E0501 invalid variant pattern"));
+        }
+        Ok((index, field))
+    }
+
     // Only std::core::Option gets the built-in diagnostics and C pointer ABI.
     // User-defined enums with the same shape may still support the ? operator.
     pub(crate) fn core_option_payload(&self, t: Ty) -> Option<Ty> {
@@ -1224,6 +1255,43 @@ impl<'a> Checker<'a> {
                 }
                 (Kind::Question(Box::new(value), function), args[0])
             }
+            Kind::Is(value, mut patterns) => {
+                // Project an address even for non-Copy fields and indexed elements.
+                let mut value = match *value {
+                    Expr {
+                        kind: Kind::Builtin(Builtin::Index, args),
+                        span,
+                        ..
+                    } => self.builtin(Builtin::IndexRef(false), args, span)?,
+                    Expr {
+                        kind: Kind::Builtin(Builtin::Load, args),
+                        span,
+                        ..
+                    } => self.builtin(Builtin::Reborrow(false), args, span)?,
+                    other => self.project(other, true)?,
+                };
+                let root = match value.info {
+                    Ty::Ref(i, _) => self.types.elem(i),
+                    ty => ty,
+                };
+                let id = root
+                    .head()
+                    .filter(|i| self.types.records[*i].enumeration)
+                    .ok_or_else(|| value.span.error("E0501 'is' requires an enum"))?;
+                let record = &self.types.records[id];
+                let args = self.types.args(root);
+                let mut seen = vec![false; record.fields.len()];
+                for pattern in &mut patterns {
+                    pattern.index = self
+                        .types
+                        .variant_pattern(record, &args, &pattern.name, pattern.payload, &mut seen)?
+                        .0;
+                }
+                if !matches!(value.info, Ty::Ref(_, false)) {
+                    self.auto_borrow(&mut value, Ty::Ref(self.types.intern(root), false))?;
+                }
+                (Kind::Is(Box::new(value), patterns), Ty::Bool)
+            }
             Kind::Match(value, arms) => {
                 let value = self.expr(*value)?;
                 let id = value
@@ -1260,28 +1328,17 @@ impl<'a> Checker<'a> {
                         });
                         continue;
                     }
-                    let (owner, variant) = arm
-                        .name
-                        .0
-                        .split_once("::")
-                        .ok_or_else(|| arm.name.1.error("E0501 qualify the enum variant"))?;
-                    if owner != record.name.0 {
-                        return Err(arm.name.1.error("E0501 wrong enum"));
-                    }
-                    let index = record
-                        .fields
-                        .iter()
-                        .position(|f| f.0.0 == variant)
-                        .ok_or_else(|| arm.name.1.error("E0501 unknown variant"))?;
-                    if seen[index] {
-                        return Err(arm.name.1.error("E0501 duplicate arm"));
-                    }
-                    seen[index] = true;
-                    let field = self.types.subst(record.fields[index].1, &args);
+                    let (index, field) = self.types.variant_pattern(
+                        record,
+                        &args,
+                        &arm.name,
+                        arm.binding.is_some(),
+                        &mut seen,
+                    )?;
                     self.scopes.push(HashMap::new());
                     let binding = match arm.binding {
-                        None if field == Ty::Unit => None,
-                        Some(n) if field != Ty::Unit => {
+                        None => None,
+                        Some(n) => {
                             if n.0 == "_" {
                                 None
                             } else {
@@ -1301,7 +1358,6 @@ impl<'a> Checker<'a> {
                                 Some(self.bind(n, false, ty)?)
                             }
                         }
-                        _ => return Err(arm.name.1.error("E0501 invalid variant pattern")),
                     };
                     let (body, ty) = self.block_hint(arm.body, hint)?;
                     if result == Ty::Never {

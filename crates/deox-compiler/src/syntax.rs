@@ -490,6 +490,7 @@ pub enum Kind<L, D, T> {
     Lambda(Vec<L>, Block<L, D, T>),
     Inline(Block<L, D, T>),
     Match(Box<Expr<L, D, T>>, Vec<Arm<L, D, T>>),
+    Is(Box<Expr<L, D, T>>, Vec<VariantTest>),
     Builtin(Builtin, Vec<Expr<L, D, T>>),
     Field(Box<Expr<L, D, T>>, String, usize),
     Construct(usize, Vec<(usize, Expr<L, D, T>)>),
@@ -655,6 +656,13 @@ pub struct Implementation {
     pub generics: Generics,
     pub permutation: Vec<usize>,
     pub methods: std::collections::BTreeMap<String, usize>,
+}
+
+#[derive(Clone)]
+pub struct VariantTest {
+    pub name: Name,
+    pub payload: bool,
+    pub index: usize,
 }
 
 #[derive(Clone)]

@@ -85,13 +85,16 @@ fn dependencies() {
     let build = |src: &str| compile(src, path.to_str().unwrap(), false, &mut Timer::new(false));
     fs::write(
         root.join("actions.dx"),
-        "pub trait Read{} pub struct Write{pub n:i32} pub enum Action{Read,Write(Write)}",
+        "pub trait Read{} pub struct Write{pub n:i32} pub enum Action{Read,Write(Write)}
+         pub fn is(a:&Action)->bool{a is (Action::Read | Action::Write(_))}",
     )
     .unwrap();
     build(
         r#"import app::actions;
         fn main()->i32 {
             let act=actions::Action::Write(actions::Write(42));
+            let is=actions::is(&act);
+            assert(is && act is (actions::Action::Read | actions::Action::Write(_)));
             match act {actions::Action::Read=>0,actions::Action::Write(ref payload)=>payload.n}
         }"#,
     )

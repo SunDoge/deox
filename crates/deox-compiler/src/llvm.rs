@@ -672,6 +672,25 @@ impl Writer<'_> {
                             ))
                         }
                     }
+                    Rvalue::TagIn(a, ref tags) => {
+                        let tag = self.operand(m, a).1;
+                        let mut result = None;
+                        // Adjacent variants form a single unsigned range test.
+                        for run in tags.chunk_by(|a, b| *a + 1 == *b) {
+                            let first = run[0];
+                            let test = if run.len() == 1 {
+                                self.instruction(format!("icmp eq i32 {tag}, {first}"))
+                            } else {
+                                let offset = self.instruction(format!("sub i32 {tag}, {first}"));
+                                self.instruction(format!("icmp ult i32 {offset}, {}", run.len()))
+                            };
+                            result = Some(match result {
+                                None => test,
+                                Some(old) => self.instruction(format!("or i1 {old}, {test}")),
+                            });
+                        }
+                        result.expect("verified nonempty tag set")
+                    }
                     Rvalue::Use(a) => self.operand(m, a).1,
                     Rvalue::Add(a, c) | Rvalue::Eq(a, c) => {
                         let (ty, x) = self.operand(m, a);

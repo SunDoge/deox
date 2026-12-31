@@ -24,7 +24,7 @@ impl Rvalue {
             Self::Builtin(_, args, _) => args.iter().copied().for_each(f),
             Self::Address(a, ..) => f(*a),
             Self::End => (),
-            Self::Use(a) | Self::Field(a, _) | Self::Trace(a) => f(*a),
+            Self::Use(a) | Self::Field(a, _) | Self::TagIn(a, _) | Self::Trace(a) => f(*a),
             Self::Add(a, b) | Self::Eq(a, b) => {
                 f(*a);
                 f(*b)

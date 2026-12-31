@@ -9,6 +9,29 @@ fn ir(src: &str) -> String {
 }
 
 #[test]
+fn is_reads_one_tag_and_combines_adjacent_variants() {
+    let src = r#"
+        enum Event { Idle, Key(i32), Click(i32), Redraw, Quit }
+        fn active(e:&Event)->bool { e is (Event::Click(_) | Event::Quit | Event::Key(_)) }
+        fn main()->i32 { if active(&Event::Click(1)) {42} else {0} }
+    "#;
+    let ir = ir(src);
+    let body = ir
+        .split_once("define internal i1 @active(")
+        .unwrap()
+        .1
+        .split_once('}')
+        .unwrap()
+        .0;
+    assert_eq!(body.matches("load i32").count(), 1, "{body}");
+    assert_eq!(body.matches("icmp ").count(), 2, "{body}");
+    assert!(
+        !body.contains("br i1") && !body.contains("load %S"),
+        "{body}"
+    );
+}
+
+#[test]
 fn simplify_only_proven_scalar_paths() {
     let code = ir(
         "fn unused()->i32{0} fn inc(x:i32)->i32{x+1} fn main()->i32{if 3<5{inc(41)}else{unused()}}",
