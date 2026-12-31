@@ -9,7 +9,7 @@
 1. 每次推送到 `main` 时，[release-plz](../../.github/workflows/release-plz.yml) 先检查是否合并了发布 PR。普通推送会根据 Git 标签和 Conventional Commits 创建或更新发布 PR。`release_always = false` 让普通提交不会直接触发发布。
 2. 审核版本号、更新日志、根锁文件和 Bridge、Plico、Tokio 示例的独立锁文件。**合并发布 PR 即授权自动公开发布**。
 3. CI 创建 Git 标签和 Release 草稿，从标签指向的提交测试和打包。若标签指向合并提交的第二个父提交，工作流会先确认两者的文件树完全相同。
-4. Linux x86-64 任务通过 Pixi 构建带 LLVM worker 的发行包，同时四个 Linux 任务用 cargo-zigbuild 交叉编译 Linux ARM64、macOS ARM64、macOS x86-64 和 Windows x86-64。交叉包在各自系统的 runner 上解压并验证两个 CLI 版本，再用系统 Clang 编译、运行 Hello 程序。
+4. Linux x86-64 任务通过 Pixi 构建带 LLVM worker 的发行包，同时四个 Linux 任务用 cargo-zigbuild 交叉编译 Linux ARM64、macOS ARM64、macOS x86-64 和 Windows x86-64。Linux ARM64 和 Windows 包在目标系统验证两个 CLI 并编译运行 Hello。两个 macOS 包在 Linux 上检查 Mach-O 架构和动态依赖，发布无需等待 macOS runner。
 5. 所有任务成功后，发布任务核对提交、版本、文件清单和摘要。CI 上传源码包、五个安装包、对应的 SHA-256 文件、`release.json` 和 `SHA256SUMS`。重新下载并逐一比对文件、复核摘要和标签后，CI 自动公开草稿并设为 Latest。
 
 ## 首发 0.1.0 和失败重试
@@ -49,7 +49,7 @@ rustup target add aarch64-unknown-linux-gnu
 python3 -B scripts/dist/cross.py package aarch64-unknown-linux-gnu
 ```
 
-在相应的目标系统上检出相同提交，复制压缩包和同名的 .sha256 到 target/dist，安装 Clang 和 Python 3.13，然后运行以下命令。
+如需在 macOS 等目标系统上验证运行结果，在该系统上检出相同提交，复制压缩包和同名的 .sha256 到 target/dist，安装 Clang 和 Python 3.13，然后运行以下命令。
 
 ```sh
 python3 -B scripts/dist/cross.py smoke aarch64-unknown-linux-gnu target/dist

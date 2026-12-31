@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from package import ARCHIVE, HOST, OUT, TARGET, VERSION, check_digest, prepare
+from package import ARCHIVE, HOST, OUT, TARGET, VERSION, check_digest, pack, prepare
 from release import checksum, output
 
 TARGETS = {
@@ -28,36 +28,20 @@ def package(target):
     with tempfile.TemporaryDirectory(dir=TARGET) as temp:
         stage = Path(temp)
         prepare(stage, target)
-        files = {
-            name: name for name in ("README.md", "LICENSE", "CHANGELOG.md", "VERSION", "THIRD_PARTY.txt")
-        }
         (stage / "REVISION").write_text(output("git", "rev-parse", "HEAD") + "\n")
-        files["REVISION"] = "REVISION"
-        files["examples/hello.dx"] = "hello.dx"
-        for name in ("deox", "deox-bindgen"):
-            if "windows" in target:
-                name += ".exe"
+        suffix = ".exe" if "windows" in target else ""
+        binaries = ("deox" + suffix, "deox-bindgen" + suffix)
+        for name in binaries:
             path = stage / name
             kind = output("file", "-b", path)
             if not kind.startswith(TARGETS[target]) or ("windows" in target and "x86-64" not in kind):
                 raise SystemExit(f"Unexpected {name} format for {target}: {kind}")
-            files[f"bin/{name}"] = name
-        rule = {"name": "deox", "format": "tar.gz", "prefix": "deox", "files": files}
-        (stage / "BUILD.ts").write_text(
-            'import { archive } from "anvix/package";\narchive(' + json.dumps(rule) + ");\n"
-        )
-        sp.run(
-            ["anvix", "package", ":deox", "--target", target, "--out-dir", stage / "out"],
-            cwd=stage,
-            check=True,
-        )
-        raw = stage / "out" / f"deox-{target}.tar.gz"
-        digest = check_digest(raw)
-        dest = OUT / archive(target)
-        raw.replace(dest)
-        dest.with_suffix(".gz.sha256").write_text(f"{digest}  {dest.name}\n")
-        check_digest(dest)
-        print(dest)
+            if target.endswith("-apple-darwin"):
+                lines = output("llvm-objdump", "--macho", "--dylibs-used", path).splitlines()
+                deps = {line.split()[0] for line in lines[1:] if line.strip()}
+                if deps != {"/usr/lib/libSystem.B.dylib"}:
+                    raise SystemExit(f"Unexpected macOS dependencies for {name}: {deps}")
+        pack(stage, target, binaries)
 
 
 def smoke(target, folder):

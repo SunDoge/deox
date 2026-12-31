@@ -136,8 +136,7 @@ def prepare(stage, target=None):
         if workers is None:
             sys.exit("Missing native worker. Run pixi run llvm-check.")
         shutil.copy(workers / "deox-llc", stage / "deox-llc")
-        for name in ("BUILD.ts", "README.md"):
-            shutil.copy(HERE / name, stage / name)
+        shutil.copy(HERE / "README.md", stage / "README.md")
     for name in ("LICENSE", "CHANGELOG.md"):
         shutil.copy(ROOT / name, stage / name)
     shutil.copy(ROOT / "examples/hello.dx", stage / "hello.dx")
@@ -202,7 +201,7 @@ def smoke(archive, tmp):
     web = ROOT / "examples/wasm/web.dx"
     run("check", web, "--target", "wasm32-freestanding")
     missing = sp.run([dx, "build", web, "--emit", "wasm", "-o", "missing.wasm"],
-                     cwd=tmp, env={"PATH": "/missing"}, capture_output=True, text=True)
+                     check=False, cwd=tmp, env={"PATH": "/missing"}, capture_output=True, text=True)
     if not missing.returncode or "optional Deox Wasm component" not in missing.stderr:
         sys.exit(f"Expected missing Wasm toolchain diagnostic: {missing.stderr}")
     smoke_wasm(dx, tmp, path=os.environ["PATH"])
@@ -312,6 +311,31 @@ def package_wasm():
     print(dest)
 
 
+def pack(stage, target, binaries):
+    files = {name: name for name in ("README.md", "LICENSE", "CHANGELOG.md", "VERSION", "THIRD_PARTY.txt")}
+    files["examples/hello.dx"] = "hello.dx"
+    files.update({f"bin/{name}": name for name in binaries})
+    if target == HOST:
+        files["libexec/deox/deox-llc"] = "deox-llc"
+    else:
+        files["REVISION"] = "REVISION"
+    rule = {"name": "deox", "format": "tar.gz", "prefix": "deox", "files": files}
+    (stage / "BUILD.ts").write_text('import { archive } from "anvix/package";\narchive(' + json.dumps(rule) + ");\n")
+    sp.run(["anvix", "package", ":deox", "--target", target, "--out-dir", stage / "out"], cwd=stage, check=True)
+    raw = stage / "out" / f"deox-{target}.tar.gz"
+    digest = check_digest(raw)
+    archive = raw.rename(raw.with_name(f"deox-{VERSION}-{target}.tar.gz"))
+    archive.with_suffix(".gz.sha256").write_text(f"{digest}  {archive.name}\n")
+    if target == HOST:
+        with tempfile.TemporaryDirectory(prefix="deox package ") as temp:
+            smoke(archive, Path(temp))
+    else:
+        check_digest(archive)
+    for file in (archive, archive.with_suffix(".gz.sha256")):
+        file.replace(OUT / file.name)
+    print(OUT / archive.name)
+
+
 def main():
     if sys.argv[1:] == ["--wasm"]:
         return package_wasm()
@@ -323,16 +347,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=TARGET) as work:
         stage = Path(work)
         prepare(stage)
-        sp.run(["anvix", "package", ":deox", "--out-dir", stage / "out"], cwd=stage, check=True)
-        raw = stage / "out" / f"deox-{HOST}.tar.gz"
-        digest = check_digest(raw)
-        archive = raw.rename(raw.with_name(ARCHIVE))
-        archive.with_suffix(".gz.sha256").write_text(f"{digest}  {archive.name}\n")
-        with tempfile.TemporaryDirectory(prefix="deox package ") as temp:
-            smoke(archive, Path(temp))
-        for file in (archive, archive.with_suffix(".gz.sha256")):
-            file.replace(OUT / file.name)
-        print(OUT / archive.name)
+        pack(stage, HOST, ("deox", "deox-bindgen"))
 
 
 if __name__ == "__main__":
