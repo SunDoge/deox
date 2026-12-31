@@ -437,3 +437,90 @@ fn sparse_path_dependency_cannot_escape_the_repository() {
     p.fails(&["fetch"], "outside Git checkout");
     assert!(!p.0.join("deox.lock").exists());
 }
+
+#[test]
+fn root_pins_one_sparse_std_for_all_packages() {
+    let p = Project::new("std");
+    let url = p.repo("upstream");
+    p.write("upstream/lib/deox.toml", "[package]\nname='std'");
+    p.write("upstream/lib/nested/value.dx", "pub fn answer()->i32{42}");
+    let first = p.commit("upstream");
+    p.write("deox.toml", "[dependencies]\nhelper={path='helper'}");
+    p.write(
+        "helper/deox.toml",
+        "[dependencies]\nstd={git='file:///unreachable'}",
+    );
+    p.write(
+        "helper/lib.dx",
+        "import std::nested::value; pub fn answer()->i32{value::answer()}",
+    );
+    p.write("main.dx", "import helper;fn main()->i32{helper::answer()}");
+    p.run(&["add", "std", "--git", &url, "--subdir", "lib"]);
+    assert!(p.lock().contains(&first));
+    p.answer(42);
+    p.write("upstream/lib/nested/value.dx", "pub fn answer()->i32{43}");
+    p.commit("upstream");
+    p.answer(42);
+    p.run(&["update", "std"]);
+    p.answer(43);
+    p.write("main.dx", "import std::math;fn main()->i32{math::min(1,2)}");
+    p.fails(&["check", "--all", "main.dx"], "math.dx");
+    p.write("local/math.dx", "pub fn min(a:i32,b:i32)->i32{a}");
+    p.run(&["check", "--std-dir", "local", "--offline", "main.dx"]);
+}
+
+#[test]
+fn downstream_uses_real_std_from_a_locked_offline_checkout() {
+    let p = Project::new("downstream");
+    let url = p.repo("deox");
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    for name in [
+        "deox.toml",
+        "core.dx",
+        "memory.dx",
+        "io.dx",
+        "utf8.dx",
+        "ascii.dx",
+        "encoding/hex.dx",
+        "ffi.dx",
+        "fs.dx",
+        "path.dx",
+        "str.dx",
+        "decimal.dx",
+        "math.dx",
+        "render.dx",
+    ] {
+        p.write(
+            &format!("deox/lib/{name}"),
+            &fs::read_to_string(lib.join(name)).unwrap(),
+        );
+    }
+    let revision = p.commit("deox");
+    p.write(
+        "deox.toml",
+        &format!("[dependencies]\nstd={{ git='{url}', rev='{revision}', subdir='lib' }}"),
+    );
+    p.write(
+        "main.dx",
+        include_str!("../../../tests/fixtures/std_project.dx"),
+    );
+    p.fails(&["check", "main.dx", "--locked"], "missing from deox.lock");
+    p.run(&["fetch"]);
+    fs::rename(p.0.join("deox"), p.0.join("offline")).unwrap();
+    p.run(&[
+        "check",
+        "main.dx",
+        "--locked",
+        "--offline",
+        "--strict",
+        "--borrow",
+        "--all",
+    ]);
+    p.run(&["build", "main.dx", "--offline", "--locked", "-o", "client"]);
+    let result = Command::new(p.0.join("client"))
+        .current_dir(&p.0)
+        .status()
+        .unwrap();
+    assert_eq!(result.code(), Some(42));
+    assert_eq!(fs::read(p.0.join("state.txt")).unwrap(), b"4458!");
+}

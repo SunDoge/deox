@@ -1,0 +1,3 @@
+# Sparse Git package root for applications that pin the standard library.
+[package]
+name = "std"

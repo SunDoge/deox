@@ -153,12 +153,17 @@ fn collect(
     let mut workspace = Workspace::open(&root.directory, refresh)?;
     workspace.lock.edit = edit;
     let mut visited = BTreeSet::new();
+    let root_directory = root.directory.clone();
     let mut queue = vec![root];
     while let Some(package) = queue.pop() {
         if !visited.insert(package.directory.clone()) {
             continue;
         }
         for name in package.deps.keys() {
+            // Only the application chooses the shared standard library.
+            if name == "std" && package.directory != root_directory {
+                continue;
+            }
             queue.push(package.dependency(name, |spec| workspace.checkout(spec, policy))?);
         }
     }
@@ -200,7 +205,7 @@ pub fn add(args: &cli::Add) -> Result<()> {
         || !alias
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        || matches!(alias, "std" | "app" | "comptime")
+        || matches!(alias, "app" | "comptime")
     {
         return Err(format!("invalid dependency name {alias:?}"));
     }

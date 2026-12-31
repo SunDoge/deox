@@ -1,0 +1,173 @@
+// Blocking binary streams over the host C runtime. Paths use native narrow bytes.
+import std::core;
+import std::ffi;
+import std::io;
+import std::memory as mem;
+
+extern "C" {
+    type Handle;
+    fn fopen(path: *const u8, mode: *const u8) -> core::Option<*mut Handle>;
+    fn fread(data: *mut u8, size: usize, count: usize, file: *mut Handle) -> usize;
+    fn fwrite(data: *const u8, size: usize, count: usize, file: *mut Handle) -> usize;
+    fn ferror(file: *mut Handle) -> i32;
+    fn fflush(file: *mut Handle) -> i32;
+    fn fclose(file: *mut Handle) -> i32;
+    fn __error() -> *mut i32;
+    fn __errno_location() -> *mut i32;
+    fn _errno() -> *mut i32;
+}
+
+fn errno() -> i32 {
+    comptime if build::windows {
+        *_errno()
+    } else {
+        comptime if build::macos {
+            *__error()
+        } else {
+            comptime if build::linux {
+                *__errno_location()
+            } else {
+                0
+            }
+        }
+    }
+}
+
+pub struct File {
+    handle: core::Option<*mut Handle>,
+    writable: bool,
+}
+
+impl Drop for File {
+    fn drop(self) {
+        if let core::Option::Some(handle) = self.handle {
+            fclose(handle);
+        }
+    }
+}
+
+fn open_in(a: mem::Allocator, path: &[u8], mode: *const u8, writable: bool) -> core::Result<
+    File,
+    io::Error
+> {
+    let core::Result::Ok(name) = ffi::CString::new_in(a, path) else {
+        for i in 0usize..path.len() {
+            if path[i] == 0 {
+                return core::Result::Err(io::Error::InvalidInput());
+            }
+        }
+        return core::Result::Err(io::Error::Allocation());
+    };
+    let core::Option::Some(handle) = fopen(name.as_ptr(), mode) else {
+        return core::Result::Err(io::Error::Open(errno()));
+    };
+    core::Result::Ok(File(core::Option::Some(handle), writable))
+}
+
+impl File {
+    pub fn open(path: &[u8]) -> core::Result<File, io::Error> {
+        open_in(mem::allocator(), path, c"rb", false)
+    }
+    pub fn create(path: &[u8]) -> core::Result<File, io::Error> {
+        open_in(mem::allocator(), path, c"wb", true)
+    }
+    pub fn append(path: &[u8]) -> core::Result<File, io::Error> {
+        open_in(mem::allocator(), path, c"ab", true)
+    }
+    pub fn close(&mut self) -> core::Result<(), io::Error> {
+        let core::Option::Some(h) = self.handle else {
+            return core::Result::Ok(());
+        };
+        self.handle = core::Option::None();
+        if fclose(h) != 0 {
+            return core::Result::Err(io::Error::Close(errno()));
+        }
+        core::Result::Ok(())
+    }
+}
+
+impl io::Read for File {
+    fn read(&mut self, dst: &mut [u8]) -> core::Result<usize, io::Error> {
+        let core::Option::Some(h) = self.handle else {
+            return core::Result::Err(io::Error::InvalidInput());
+        };
+        if self.writable {
+            return core::Result::Err(io::Error::InvalidInput());
+        }
+        let count = dst.len();
+        if count == 0 {
+            return core::Result::Ok(0);
+        }
+        let n = fread(ffi::as_mut_ptr(dst), 1, count, h);
+        if n < count && ferror(h) != 0 {
+            return core::Result::Err(io::Error::Read(errno()));
+        }
+        core::Result::Ok(n)
+    }
+}
+
+impl io::Write for File {
+    fn write(&mut self, src: &[u8]) -> core::Result<usize, io::Error> {
+        let core::Option::Some(h) = self.handle else {
+            return core::Result::Err(io::Error::InvalidInput());
+        };
+        if !self.writable {
+            return core::Result::Err(io::Error::InvalidInput());
+        }
+        if src.len() == 0 {
+            return core::Result::Ok(0);
+        }
+        let n = fwrite(ffi::as_ptr(src), 1, src.len(), h);
+        if n < src.len() && ferror(h) != 0 {
+            return core::Result::Err(io::Error::Write(errno()));
+        }
+        core::Result::Ok(n)
+    }
+    fn flush(&mut self) -> core::Result<(), io::Error> {
+        let core::Option::Some(h) = self.handle else {
+            return core::Result::Err(io::Error::InvalidInput());
+        };
+        if !self.writable {
+            return core::Result::Err(io::Error::InvalidInput());
+        }
+        if fflush(h) != 0 {
+            return core::Result::Err(io::Error::Flush(errno()));
+        }
+        core::Result::Ok(())
+    }
+}
+
+pub fn read_limited_in(a: mem::Allocator, path: &[u8], limit: usize) -> core::Result<
+    mem::Vec<u8>,
+    io::Error
+> {
+    let mut file = open_in(a, path, c"rb", false)?;
+    let mut data = mem::vec_in::<u8>(a);
+    io::read_to_end_limited(&mut file, &mut data, limit)?;
+    file.close()?;
+    core::Result::Ok(data)
+}
+
+pub fn read(path: &[u8]) -> core::Result<mem::Vec<u8>, io::Error> {
+    read_limited_in(mem::allocator(), path, ~0usize)
+}
+
+pub fn read_to_string_limited_in(a: mem::Allocator, path: &[u8], limit: usize) -> core::Result<
+    mem::String,
+    io::Error
+> {
+    let mut file = open_in(a, path, c"rb", false)?;
+    let data = io::read_to_string_limited_in(a, &mut file, limit)?;
+    file.close()?;
+    core::Result::Ok(data)
+}
+
+pub fn read_to_string(path: &[u8]) -> core::Result<mem::String, io::Error> {
+    read_to_string_limited_in(mem::allocator(), path, ~0usize)
+}
+
+pub fn write(path: &[u8], data: &[u8]) -> core::Result<(), io::Error> {
+    let mut file = File::create(path)?;
+    io::write_all(&mut file, data)?;
+    file.close()
+}

@@ -25,6 +25,27 @@ theme = { path = "../theme" }
 - `subdir` 从仓库根目录开始，不能使用绝对路径或 `..`。包内的 `path` 依赖可以引用同仓库的兄弟目录，解析后必须仍在这份快照内。每个包都需要自己的 `deox.toml`，允许空清单。
 - `deox add` 保留现有注释，拒绝覆盖同名依赖。当前只负责添加 Git 包。添加、预取、更新都可以用 `--manifest-path path/to/deox.toml` 指定清单，默认从当前目录向上查找。
 
+## 用 Git 锁定标准库
+
+默认使用编译器内置的标准库。要让下游项目独立更新标准库，可在应用根目录的 `deox.toml` 声明 Git 依赖 `std`。使用包含 `lib/deox.toml` 的提交，旧标签 `v0.1.0` 尚未包含该清单。
+
+```toml
+[dependencies]
+std = { git = "https://github.com/SunDoge/deox.git", branch = "main", subdir = "lib" }
+```
+
+也可以在已有清单的项目中用下面的命令添加。两种方式选一种即可。
+
+```sh
+deox add std --git https://github.com/SunDoge/deox.git --branch main --subdir lib
+deox build --locked --offline src/main.dx -o demo
+deox update std
+```
+
+将 `deox.toml` 和 `deox.lock` 一起提交。新环境先执行 `deox fetch --locked`。指定分支时，已有锁文件会固定提交，运行 `deox update std` 才跟进该分支。需要固定源码版本时可以改用 `rev`。更新前请确认提交与编译器的内建类型、ABI 和运行库兼容。
+
+整个项目只加载一份标准库，优先级依次为显式 `--std-dir`、应用根清单中的 `std`、内置快照。传递依赖的标准库选择不参与解析，常规导入不变。外部标准库保留内建操作的特殊语义，请只使用可信来源。选定的目录缺少模块会报错，不会从其他版本补齐。
+
 ## 何时解析和更新
 
 | 命令 | 行为 |

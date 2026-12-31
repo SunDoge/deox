@@ -1,0 +1,50 @@
+// Allocation-free hexadecimal conversion. An error leaves the output unchanged.
+import std::ascii;
+import std::core;
+
+pub enum Error {
+    OddLength,
+    InvalidDigit(usize),
+    OutputTooSmall
+}
+
+impl Copy for Error {}
+
+pub fn encode(src: &[u8], dst: &mut [u8]) -> core::Result<usize, Error> {
+    if src.len() > dst.len() / 2 {
+        return core::Result::Err(Error::OutputTooSmall());
+    }
+    let digits = "0123456789abcdef";
+    for i in 0usize..src.len() {
+        dst[i * 2] = digits[usize(src[i] >> 4)];
+        dst[i * 2 + 1] = digits[usize(src[i] & 15)];
+    }
+    core::Result::Ok(src.len() * 2)
+}
+
+fn nibble(b: u8) -> u8 {
+    if ascii::is_digit(b) {
+        b - 48
+    } else {
+        ascii::to_lowercase(b) - 87
+    }
+}
+
+pub fn decode(src: &[u8], dst: &mut [u8]) -> core::Result<usize, Error> {
+    if src.len() % 2 != 0 {
+        return core::Result::Err(Error::OddLength());
+    }
+    let n = src.len() / 2;
+    if n > dst.len() {
+        return core::Result::Err(Error::OutputTooSmall());
+    }
+    for i in 0usize..src.len() {
+        if !ascii::is_hex_digit(src[i]) {
+            return core::Result::Err(Error::InvalidDigit(i));
+        }
+    }
+    for i in 0usize..n {
+        dst[i] = (nibble(src[i * 2]) << 4) | nibble(src[i * 2 + 1]);
+    }
+    core::Result::Ok(n)
+}

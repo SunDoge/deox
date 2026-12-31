@@ -204,7 +204,7 @@ impl Package {
                 .as_table()
                 .ok_or_else(|| fail("expected [dependencies]".into()))?
             {
-                if matches!(name.as_str(), "std" | "app") {
+                if name == "app" || (name == "std" && def.get("git").is_none()) {
                     return Err(fail(format!("reserved package {name}")));
                 }
                 if ["path", "git", "header"]

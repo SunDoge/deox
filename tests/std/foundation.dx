@@ -1,0 +1,68 @@
+import std::ascii;
+import std::core;
+import std::encoding::hex;
+import std::memory as mem;
+import std::path;
+import std::str;
+
+#[test]
+fn bytes_and_hex() {
+    assert(ascii::to_lowercase(65) == 97 && ascii::to_uppercase(122) == 90);
+    assert(!ascii::is_ascii(128) && ascii::to_lowercase(255) == 255);
+    let mut bytes = [0u8; 256];
+    for i in 0usize..256 {
+        bytes[i] = u8(i);
+    }
+    let mut text = [0u8; 512];
+    let core::Result::Ok(n) = hex::encode(&bytes[0..256], &mut text[0..512]) else {
+        assert(false);
+        return;
+    };
+    assert(n == 512 && str::eq(&text[508..512], "feff"));
+    let mut result = [0u8; 256];
+    let core::Result::Ok(m) = hex::decode(&text[0..512], &mut result[0..256]) else {
+        assert(false);
+        return;
+    };
+    assert(m == 256 && str::eq(&result[0..256], &bytes[0..256]));
+    assert(hex::decode("aB", &mut result[0..1]) is core::Result::Ok(_));
+    assert(result[0] == 171);
+    let core::Result::Err(e) = hex::decode("00q0", &mut result[0..2]) else {
+        assert(false);
+        return;
+    };
+    let hex::Error::InvalidDigit(offset) = e else {
+        assert(false);
+        return;
+    };
+    assert(offset == 2 && result[0] == 171);
+    assert(hex::decode("0", &mut result[0..1]) is core::Result::Err(_));
+    assert(hex::encode("ab", &mut result[0..3]) is core::Result::Err(_));
+}
+
+#[test]
+fn slash_paths() {
+    assert(path::is_absolute("/") && !path::is_absolute(""));
+    assert(path::parent("/") is core::Option::None);
+    assert(path::file_name("a/..") is core::Option::None);
+    assert(path::extension("/a/.hidden") is core::Option::None);
+    let core::Option::Some(root) = path::parent("/a/") else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(root, "/"));
+    let core::Option::Some(dir) = path::parent("a//b") else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(dir, "a"));
+    let core::Option::Some(ext) = path::extension("a/b.tar.gz") else {
+        assert(false);
+        return;
+    };
+    assert(str::eq(ext, "gz"));
+    let joined = path::join_in(mem::allocator(), "目录", "file");
+    assert(str::eq(joined.as_bytes(), "目录/file"));
+    let absolute = path::join("base", "/abs");
+    assert(str::eq(absolute.as_bytes(), "/abs"));
+}

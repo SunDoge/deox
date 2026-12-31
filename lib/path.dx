@@ -1,0 +1,75 @@
+// Lexical slash-separated paths. No filesystem access or UTF-8 conversion.
+// A backslash is an ordinary byte, including on Windows.
+import std::core;
+import std::memory as mem;
+
+pub fn is_absolute(path: &[u8]) -> bool {
+    path.len() > 0 && path[0] == 47
+}
+
+fn trimmed(path: &[u8]) -> usize {
+    let mut n = path.len();
+    while n > 0 && path[n - 1] == 47 {
+        n -= 1;
+    }
+    n
+}
+
+fn start(path: &[u8], end: usize) -> usize {
+    let mut i = end;
+    while i > 0 && path[i - 1] != 47 {
+        i -= 1;
+    }
+    i
+}
+
+pub fn file_name(path: &[u8]) -> core::Option<&[u8]> {
+    let end = trimmed(path);
+    let i = start(path, end);
+    if i == end || (path[i] == 46 && (end - i == 1 || (end - i == 2 && path[i + 1] == 46))) {
+        return core::Option::None();
+    }
+    core::Option::Some(&path[i..end])
+}
+
+pub fn parent(path: &[u8]) -> core::Option<&[u8]> {
+    let end = trimmed(path);
+    if end == 0 {
+        return core::Option::None();
+    }
+    let i = start(path, end);
+    let mut n = trimmed(&path[0..i]);
+    if n == 0 && i > 0 {
+        n = 1;
+    }
+    core::Option::Some(&path[0..n])
+}
+
+pub fn extension(path: &[u8]) -> core::Option<&[u8]> {
+    let name = file_name(path)?;
+    let mut i = name.len();
+    while i > 1 {
+        i -= 1;
+        if name[i] == 46 {
+            return core::Option::Some(&name[i + 1..name.len()]);
+        }
+    }
+    core::Option::None()
+}
+
+// An absolute child replaces the base. Preserve dot segments and repeated slashes.
+pub fn join_in(a: mem::Allocator, base: &[u8], child: &[u8]) -> mem::String {
+    let mut result = mem::String::new_in(a);
+    if !is_absolute(child) && base.len() > 0 {
+        result.push_str(base);
+        if child.len() > 0 && base[base.len() - 1] != 47 {
+            result.push_str("/");
+        }
+    }
+    result.push_str(child);
+    result
+}
+
+pub fn join(base: &[u8], child: &[u8]) -> mem::String {
+    join_in(mem::allocator(), base, child)
+}

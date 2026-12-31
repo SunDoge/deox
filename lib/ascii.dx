@@ -1,0 +1,49 @@
+// ASCII predicates take a single byte. Case conversion leaves UTF-8 bytes intact.
+pub fn is_ascii(b: u8) -> bool {
+    b < 128
+}
+
+pub fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+pub fn is_uppercase(b: u8) -> bool {
+    b >= 65 && b <= 90
+}
+
+pub fn is_lowercase(b: u8) -> bool {
+    b >= 97 && b <= 122
+}
+
+pub fn is_alphabetic(b: u8) -> bool {
+    is_lowercase(b) || is_uppercase(b)
+}
+
+pub fn is_alphanumeric(b: u8) -> bool {
+    is_alphabetic(b) || is_digit(b)
+}
+
+pub fn is_whitespace(b: u8) -> bool {
+    b == 32 || (b >= 9 && b <= 13)
+}
+
+pub fn to_lowercase(b: u8) -> u8 {
+    if is_uppercase(b) {
+        b + 32
+    } else {
+        b
+    }
+}
+
+pub fn to_uppercase(b: u8) -> u8 {
+    if is_lowercase(b) {
+        b - 32
+    } else {
+        b
+    }
+}
+
+pub fn is_hex_digit(b: u8) -> bool {
+    let c = to_lowercase(b);
+    is_digit(b) || (c >= 97 && c <= 102)
+}

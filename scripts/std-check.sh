@@ -7,7 +7,8 @@ fi
 compiler="${DEOX:-target/debug/deox}"
 mkdir -p target
 options=(--std-dir lib)
-for file in lib/*.dx tests/stdlib.dx tests/std/*.dx; do
+shopt -s globstar
+for file in lib/**/*.dx tests/stdlib.dx tests/std/*.dx; do
     if grep -Eq '^[[:space:]]*#\[test\]' "$file"; then
         "$compiler" test "$file" "${options[@]}" --cache-dir target/std-cache
     fi

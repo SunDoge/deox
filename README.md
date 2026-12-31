@@ -221,6 +221,8 @@ target/hash
 
 外部包可以用项目相对路径或 Git 地址声明。`deox add ui --git "$REPO" --tag v1.0.0 --subdir packages/ui` 会稀疏检出指定包并写入 `deox.toml` 和 `deox.lock`，源码继续用 `import ui;`。`deox fetch --locked` 可预取依赖，之后用 `deox build --locked --offline src/main.dx` 离线构建。见 [Git 包和版本锁定](spec/packages.md)。
 
+下游应用可以[通过 Git 锁定标准库](spec/packages.md#用-git-锁定标准库)，沿用 `import std::…;`。未指定来源时使用内置版本。
+
 在 [lib/](lib) 编辑标准库后，运行 `pixi run std-check` 即可用已有编译器验证。使用 `--std-dir lib` 可直接编译工作区的库源码，新增模块也无需注册 Rust 代码。见[标准库开发流程](spec/modules.md)。
 
 [GUI 基础 API](spec/gui.md) 包含浮点数学、格式化、分级日志、字符串解析和单调时间。[业务示例](examples/gui.dx) 把输入解析、进度插值、颜色和标签更新放在同一帧，复用字符串分配。用 `pixi run target/debug/deox build examples/println.dx -o target/hello` 构建[完整示例](examples/println.dx)，运行 `target/hello` 查看输出。
@@ -409,6 +411,10 @@ match value { core::Result::Ok(sum) => sum, core::Result::Err(code) => code }
 - 允许转移可移动资源的所有权。暂不支持带自定义析构钩子的外层枚举、自动错误转换或自定义 Try 实现。
 
 ## BLAKE3
+
+- [std::ascii](lib/ascii.dx) 提供单字节判断与大小写转换。[std::encoding::hex](lib/encoding/hex.dx) 直接读写调用者提供的缓冲区，错误时保持输出不变。
+- [std::path](lib/path.dx) 只按 `/` 做路径分解与拼接，保留 `..`，不访问磁盘，也不解析 Windows 盘符。
+- [std::fs](lib/fs.dx) 提供同步文件读写、追加和带上限的读取。`File` 实现 `io::Read` 和 `io::Write`。写入时建议显式调用 `close()` 检查延迟错误。`fs::write` 会创建或截断文件。路径采用 C 运行库的窄字节表示，拒绝内部 NUL。见[下游项目测试](tests/fixtures/std_project.dx)。
 
 `import std::blake3;` 提供纯 Deox 标量 BLAKE3，支持分段输入、带密钥哈希、密钥派生和可变长度输出。见[示例](examples/blake3.dx)和[接口、测试向量与开发循环基准](spec/blake3.md)。
 

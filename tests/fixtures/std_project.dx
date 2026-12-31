@@ -1,0 +1,53 @@
+// The host runs this program in a fresh temporary directory.
+import std::core;
+import std::encoding::hex;
+import std::fs;
+import std::io;
+import std::memory as mem;
+import std::path;
+import std::str;
+
+fn run() -> core::Result<(), io::Error> {
+    let location = path::join(".", "state.txt");
+    let name = location.as_bytes();
+    let mut data = [0u8; 4];
+    let core::Result::Ok(n) = hex::encode("DX", &mut data[0..4]) else {
+        return core::Result::Err(io::Error::InvalidInput());
+    };
+    fs::write(name, &data[0..n])?;
+    let mut f = fs::File::append(name)?;
+    io::write_all(&mut f, "!")?;
+    f.close()?;
+    f.close()?;
+    let text = fs::read_to_string(name)?;
+    assert(str::eq(text.as_bytes(), "4458!"));
+    let content = fs::read_limited_in(mem::allocator(), name, 5)?;
+    assert(str::eq(content.as_slice(), text.as_bytes()));
+    let core::Result::Err(limit) = fs::read_limited_in(mem::allocator(), name, 4) else {
+        assert(false);
+        return core::Result::Ok(());
+    };
+    assert(limit is io::Error::TooLarge);
+    let core::Result::Err(missing) = fs::read("absent") else {
+        assert(false);
+        return core::Result::Ok(());
+    };
+    assert(missing is io::Error::Open(_));
+    assert(fs::write("state.txt\0bad", "error") is core::Result::Err(_));
+    let invalid = [255u8; 1];
+    fs::write("binary", &invalid[0..1])?;
+    let core::Result::Err(utf8) = fs::read_to_string("binary") else {
+        assert(false);
+        return core::Result::Ok(());
+    };
+    assert(utf8 is io::Error::InvalidUtf8(_));
+    core::Result::Ok(())
+}
+
+fn main() -> i32 {
+    if run() is core::Result::Ok {
+        42
+    } else {
+        1
+    }
+}

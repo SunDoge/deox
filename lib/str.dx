@@ -1,6 +1,7 @@
 // Borrowed byte views. Offsets and lengths are in bytes. A view never owns
 // its storage, including views returned by trim, split and split_once.
 import std::core;
+import std::ascii;
 import std::memory as mem;
 import std::math;
 import std::decimal;
@@ -35,13 +36,10 @@ pub fn strip_suffix(s:View,suffix:View)->core::Option<View> {
     if !ends_with(s,suffix) {return core::Option::None();}
     core::Option::Some(&s[0..s.len()-suffix.len()])
 }
-fn lower_ascii(b:u8)->u8 {
-    if b>=65 && b<=90 {b+32} else {b}
-}
 pub fn eq_ignore_ascii_case(a:View,b:View)->bool {
     if a.len()!=b.len() {return false;}
     for i in 0usize..a.len() {
-        if lower_ascii(a[i])!=lower_ascii(b[i]) {return false;}
+        if ascii::to_lowercase(a[i])!=ascii::to_lowercase(b[i]) {return false;}
     }
     true
 }
@@ -71,15 +69,14 @@ pub fn rfind(s:View,needle:View)->core::Option<usize> {
     core::Option::None()
 }
 
-fn space(b:u8) -> bool { b==32 || (b>=9 && b<=13) }
 pub fn trim_start(s:View) -> View {
     let mut i=0usize;
-    while i<s.len() && space(s[i]) {i+=1;}
+    while i<s.len() && ascii::is_whitespace(s[i]) {i+=1;}
     &s[i..s.len()]
 }
 pub fn trim_end(s:View) -> View {
     let mut n=s.len();
-    while n>0 && space(s[n-1]) {n-=1;}
+    while n>0 && ascii::is_whitespace(s[n-1]) {n-=1;}
     &s[0..n]
 }
 pub fn trim(s:View) -> View { trim_end(trim_start(s)) }

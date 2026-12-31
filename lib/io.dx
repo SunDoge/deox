@@ -7,6 +7,7 @@ pub enum Error {
     Read(i32), Write(i32), Flush(i32), Interrupted,
     Socket(i32), Resolve(i32), InvalidInput, TimedOut, InvalidHttp, Tls, WebSocket,
     UnexpectedEof, WriteZero, InvalidCount, TooLarge, Allocation, InvalidUtf8(utf8::Error),
+    Open(i32), Close(i32),
 }
 impl Copy for Error {}
 

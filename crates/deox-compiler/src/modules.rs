@@ -452,7 +452,7 @@ impl Sources {
             let prefix = if local_tests {
                 crate::testing::prefix(id)
             } else if let Some(name) = standard {
-                format!("std${name}$")
+                format!("std${}$", name.replace("::", "$"))
             } else if id == 0 && !tokens.iter().any(|t| t.text == "import") {
                 String::new()
             } else {
@@ -486,7 +486,7 @@ impl Sources {
             }
         }
         self.scopes[id].module = if let Some(name) = standard {
-            format!("std.{name}")
+            format!("std.{}", name.replace("::", "."))
         } else if id == 0 {
             "app".into()
         } else {
@@ -506,12 +506,26 @@ impl Sources {
         name: &str,
         resolver: &mut dyn DependencyResolver,
     ) -> Result<usize, String> {
+        // Resolve the root project's pin lazily, even if a dependency is the
+        // first to use std. An explicit --std-dir always wins for local work.
+        if self.std_dir.is_none() {
+            if self.roots.is_empty() && Path::new(&self.files[0].1).is_file() {
+                self.load_manifest()?;
+            }
+            if let Some(root) = self.roots.first()
+                && root.deps.contains_key("std")
+            {
+                let package =
+                    root.dependency("std", |spec| resolver.checkout(&root.directory, spec))?;
+                self.std_dir = Some(package.root);
+            }
+        }
         let Some(root) = &self.std_dir else {
             let key = format!("std::{name}");
             let src = bundled(name).ok_or_else(|| format!("E0505 unknown module {key}"))?;
             return self.add(Path::new(&key), src, usize::MAX, Some(name), resolver);
         };
-        let file = root.join(format!("{name}.dx"));
+        let file = root.join(name.replace("::", "/")).with_extension("dx");
         let path = file
             .canonicalize()
             .map_err(|e| format!("{}: E0505 {e}", file.display()))?;
@@ -541,14 +555,15 @@ impl Sources {
     ) -> Result<usize, String> {
         let (name, tail) = parts.split_first().unwrap();
         if name == "std" {
-            let [module] = tail else {
-                return Err(format!("E0505 unknown module {}", parts.join("::")));
-            };
+            if tail.is_empty() {
+                return Err("E0505 expected a module after std::".into());
+            }
+            let module = tail.join("::");
             // Formatting expands into calls to these private helpers.
             if matches!(module.as_str(), "io" | "fmt") {
                 self.standard("render", resolver)?;
             }
-            return self.standard(module, resolver);
+            return self.standard(&module, resolver);
         }
         if package == usize::MAX {
             return Err("E0508 standard library cannot import application code".into());
