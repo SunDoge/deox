@@ -37,6 +37,18 @@ pixi run plico-capture --state examples/plico/state.json -o target/plico/preview
 
 预览默认关闭文件监听。在 [JSON 样例](examples/plico/state.json) 中只填要覆盖的字段，其他字段沿用 Deox 的初始值。更换 JSON 无需重新链接。用 `pixi run plico-build --preview` 生成可反复执行的预览程序，复制时请带上同目录的 `libdeox_plico_preview.so`。使用 `pixi run plico-build` 生成去掉注入功能的发布程序，无需预览动态库。详见 [Plico 状态注入、控件标识和测试](spec/plico.md)。
 
+## 查看产物体积
+
+```sh
+deox build examples/json_stream.dx -o stream
+deox size stream
+deox size stream --by-function
+deox size stream --by-module
+deox size stream --by-generic
+```
+
+默认显示文件总字节数和各节在磁盘上的大小。后三种模式需要保留带长度的代码符号，建议在 strip 前使用。模块和泛型按 Deox 符号命名规则估算，方法和未知来源单列，内联代码归入调用方。符号可能重叠或缺失，不能用分组之和代替文件体积。
+
 ## 格式化
 
 `deox fmt` 内置了基于 dprint-core 的格式化器，无需安装 dprint。省略路径时从当前目录递归处理 `.dx` 文件，跳过隐藏目录、`target`、`vendor`、`node_modules` 和符号链接。

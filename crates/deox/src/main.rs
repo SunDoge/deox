@@ -9,6 +9,7 @@ mod link;
 mod packages;
 mod partition;
 mod runner;
+mod size;
 mod toolchain;
 use backend::Backend;
 use cli::Emit;
@@ -125,6 +126,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let command = cli::Cli::parse().command;
     let (src, timings, trace) = match &command {
         cli::Command::Fmt(f) => return formatter::run(f),
+        cli::Command::Size(s) => return Ok(size::report(s)?),
         cli::Command::Test(t) => return runner::run(t),
         cli::Command::Cache(c) => return Ok(cache::manage(c)?),
         cli::Command::Clean(c) => return Ok(cache::clean(c)?),

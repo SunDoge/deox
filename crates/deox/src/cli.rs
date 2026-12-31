@@ -12,6 +12,7 @@ pub struct Cli {
 #[derive(Subcommands)]
 pub enum Command {
     Build(Build),
+    Size(Size),
     Fmt(Fmt),
     Check(Check),
     Test(Test),
@@ -295,4 +296,19 @@ pub struct Fmt {
     pub stdin: bool,
     /// Files or directories to format
     pub paths: Vec<PathBuf>,
+}
+
+/// Inspect the file and section sizes of a native executable or object
+#[derive(Args)]
+pub struct Size {
+    pub file: PathBuf,
+    /// Rank named functions by size
+    #[usage(long)]
+    pub by_function: bool,
+    /// Group named functions by module where identifiable
+    #[usage(long)]
+    pub by_module: bool,
+    /// Group numbered Deox instantiations by source symbol
+    #[usage(long)]
+    pub by_generic: bool,
 }

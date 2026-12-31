@@ -13,7 +13,7 @@ deox-bindgen = { path = "../deox-bindgen" }
 serde_json.workspace = true
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "std", "serde"] }
-object = { workspace = true, features = ["archive", "read_core"] }
+object = { workspace = true, features = ["archive", "read_core", "elf", "macho", "pe"] }
 snafu.workspace = true
 usage-rs.workspace = true
 toml_edit = "0.25"
