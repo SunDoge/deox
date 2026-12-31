@@ -1,0 +1,369 @@
+// Linux sockets. Use libc for the platform ABI and std::io for stream policy.
+import std::core;
+import std::ffi;
+import std::io;
+import std::memory as mem;
+import std::time;
+
+// Both Linux sockaddr_in and sockaddr_in6 begin with family and port.
+// Bytes 4..8 hold the IPv4 address or the IPv6 flow info (always zero on input).
+#[repr(C)]
+struct Address { family:u16, port:u16, first:[u8;4], ip6:[u8;16], scope:u32 }
+impl Copy for Address {}
+pub struct SocketAddr { raw:Address }
+impl Copy for SocketAddr {}
+
+fn swap_port(n:u16)->u16 { (n<<8) | (n>>8) }
+
+impl SocketAddr {
+    pub fn v4(ip:[u8;4],port:u16)->SocketAddr {
+        SocketAddr(Address(2,swap_port(port),ip,[0u8;16],0))
+    }
+    pub fn v6(ip:[u8;16],port:u16,scope:u32)->SocketAddr {
+        SocketAddr(Address(10,swap_port(port),[0u8;4],ip,scope))
+    }
+    pub fn localhost(port:u16)->SocketAddr { SocketAddr::v4([127u8,0,0,1],port) }
+    pub fn localhost_v6(port:u16)->SocketAddr {
+        let mut ip=[0u8;16];
+        ip[15]=1;
+        SocketAddr::v6(ip,port,0)
+    }
+    pub fn port(&self)->u16 {swap_port(self.raw.port)}
+    pub fn is_ipv4(&self)->bool {self.raw.family==2}
+    pub fn is_ipv6(&self)->bool {self.raw.family==10}
+    pub fn scope_id(&self)->u32 {self.raw.scope}
+    pub fn ip(&self)->&[u8] {
+        if self.is_ipv4() {return &self.raw.first[0..4];}
+        &self.raw.ip6[0..16]
+    }
+    fn size(&self)->u32 {if self.is_ipv4() {16u32} else {28u32}}
+}
+
+extern "C" {
+    fn __errno_location()->*mut i32;
+    fn socket(domain:i32,kind:i32,protocol:i32)->i32;
+    fn close(fd:i32)->i32;
+    #[link_name("bind")]
+    fn sys_bind(fd:i32,addr:&Address,size:u32)->i32;
+    fn listen(fd:i32,backlog:i32)->i32;
+    fn accept4(fd:i32,addr:&mut Address,size:&mut u32,flags:i32)->i32;
+    #[link_name("connect")]
+    fn sys_connect(fd:i32,addr:&Address,size:u32)->i32;
+    fn getsockname(fd:i32,addr:&mut Address,size:&mut u32)->i32;
+    fn getpeername(fd:i32,addr:&mut Address,size:&mut u32)->i32;
+    #[link_name("shutdown")]
+    fn sys_shutdown(fd:i32,how:i32)->i32;
+    #[link_name("recv")]
+    fn sys_recv(fd:i32,dst:&mut [u8],flags:i32)->isize;
+    #[link_name("send")]
+    fn sys_send(fd:i32,src:&[u8],flags:i32)->isize;
+    fn sendto(fd:i32,src:&[u8],flags:i32,addr:&Address,size:u32)->isize;
+    fn recvfrom(fd:i32,dst:&mut [u8],flags:i32,addr:&mut Address,size:&mut u32)->isize;
+    fn setsockopt(fd:i32,level:i32,name:i32,value:*const (),size:u32)->i32;
+    fn getsockopt(fd:i32,level:i32,name:i32,value:&mut i32,size:&mut u32)->i32;
+    fn ioctl(fd:i32,request:usize,value:&i32)->i32;
+}
+
+fn errno()->i32 { *__errno_location() }
+fn failure(code:i32)->io::Error {
+    if code==4 {return io::Error::Interrupted();}
+    io::Error::Socket(code)
+}
+pub fn would_block(e:io::Error)->bool {
+    if let io::Error::Socket(code)=e {return code==11;}
+    if let io::Error::Read(code)=e {return code==11;}
+    if let io::Error::Write(code)=e {return code==11;}
+    false
+}
+fn status(rc:i32)->core::Result<(),io::Error> {
+    if rc<0 {return core::Result::Err(failure(errno()));}
+    core::Result::Ok(())
+}
+
+// Own the descriptor from the first successful syscall, including error
+// paths during bind/listen/connect. Linux releases the fd even on EINTR.
+struct Socket { fd:i32 }
+impl Drop for Socket {
+    fn drop(self) { let rc=close(self.fd); }
+}
+#[build::linux]
+fn open_socket(addr:SocketAddr,kind:i32)->core::Result<Socket,io::Error> {
+    let fd=socket(i32(addr.raw.family),kind|524288,0); // SOCK_CLOEXEC
+    if fd<0 {return core::Result::Err(failure(errno()));}
+    core::Result::Ok(Socket(fd))
+}
+fn bound(addr:SocketAddr,kind:i32)->core::Result<Socket,io::Error> {
+    let sock=open_socket(addr,kind)?;
+    status(sys_bind(sock.fd,&addr.raw,addr.size()))?;
+    core::Result::Ok(sock)
+}
+fn name(fd:i32,peer:bool)->core::Result<SocketAddr,io::Error> {
+    let mut addr=SocketAddr::localhost(0);
+    let mut size=28u32;
+    let rc=if peer {getpeername(fd,&mut addr.raw,&mut size)} else {
+        getsockname(fd,&mut addr.raw,&mut size)
+    };
+    status(rc)?;
+    core::Result::Ok(addr)
+}
+fn nonblocking(fd:i32,enabled:bool)->core::Result<(),io::Error> {
+    let value=if enabled {1} else {0};
+    status(ioctl(fd,0x5421,&value)) // FIONBIO preserves unrelated flags.
+}
+fn timeout(fd:i32,option:i32,duration:core::Option<time::Duration>)->core::Result<(),io::Error> {
+    let mut tv=[0i64;2];
+    if let core::Option::Some(d)=duration {
+        if d.is_zero() {return core::Result::Err(io::Error::InvalidInput());}
+        // Round up so a positive sub-microsecond timeout never disables it.
+        let micros=1u64+(d.as_nanos()-1)/1000;
+        tv[0]=i64(micros/1000000);
+        tv[1]=i64(micros%1000000);
+    }
+    status(setsockopt(fd,1,option,ffi::cast::<()>(ffi::as_ptr(&tv)),16))
+}
+
+pub struct TcpListener { sock:Socket }
+pub struct TcpStream { sock:Socket }
+pub enum Shutdown { Read, Write, Both }
+impl Copy for Shutdown {}
+
+impl TcpListener {
+    pub fn bind(addr:SocketAddr)->core::Result<TcpListener,io::Error> {
+        let sock=bound(addr,1)?;
+        status(listen(sock.fd,128))?;
+        core::Result::Ok(TcpListener(sock))
+    }
+    // Borrowed descriptor. The socket retains ownership.
+    pub fn as_raw_fd(&self)->i32 {self.sock.fd}
+    pub fn local_addr(&self)->core::Result<SocketAddr,io::Error> { name(self.sock.fd,false) }
+    pub fn set_nonblocking(&self,on:bool)->core::Result<(),io::Error> {nonblocking(self.sock.fd,on)}
+    pub fn accept(&self)->core::Result<TcpStream,io::Error> {
+        let mut addr=SocketAddr::localhost(0);
+        let mut size=28u32;
+        let fd=accept4(self.sock.fd,&mut addr.raw,&mut size,524288);
+        if fd<0 {return core::Result::Err(failure(errno()));}
+        core::Result::Ok(TcpStream(Socket(fd)))
+    }
+}
+
+impl TcpStream {
+    pub fn connect(addr:SocketAddr)->core::Result<TcpStream,io::Error> {
+        let sock=open_socket(addr,1)?;
+        status(sys_connect(sock.fd,&addr.raw,addr.size()))?;
+        core::Result::Ok(TcpStream(sock))
+    }
+    // Borrowed descriptor. The socket retains ownership.
+    pub fn as_raw_fd(&self)->i32 {self.sock.fd}
+    pub fn local_addr(&self)->core::Result<SocketAddr,io::Error> {name(self.sock.fd,false)}
+    pub fn peer_addr(&self)->core::Result<SocketAddr,io::Error> {name(self.sock.fd,true)}
+    pub fn set_nonblocking(&self,on:bool)->core::Result<(),io::Error> {nonblocking(self.sock.fd,on)}
+    pub fn set_read_timeout(&self,d:core::Option<time::Duration>)->core::Result<(),io::Error> {
+        timeout(self.sock.fd,20,d)
+    }
+    pub fn set_write_timeout(&self,d:core::Option<time::Duration>)->core::Result<(),io::Error> {
+        timeout(self.sock.fd,21,d)
+    }
+    pub fn read(&mut self,dst:&mut [u8])->core::Result<usize,io::Error> {
+        io::Read::read(self,dst)
+    }
+    pub fn write(&mut self,src:&[u8])->core::Result<usize,io::Error> {
+        io::Write::write(self,src)
+    }
+    pub fn read_exact(&mut self,dst:&mut [u8])->core::Result<(),io::Error> {
+        io::read_exact(self,dst)
+    }
+    pub fn write_all(&mut self,src:&[u8])->core::Result<(),io::Error> {
+        io::write_all(self,src)
+    }
+    pub fn set_nodelay(&self,on:bool)->core::Result<(),io::Error> {
+        let value=if on {1} else {0};
+        status(setsockopt(self.sock.fd,6,1,ffi::cast::<()>(ffi::as_ptr(&value)),4))
+    }
+    pub fn shutdown(&self,how:Shutdown)->core::Result<(),io::Error> {
+        let which=match how { Shutdown::Read=>0, Shutdown::Write=>1, Shutdown::Both=>2 };
+        status(sys_shutdown(self.sock.fd,which))
+    }
+}
+impl io::Read for TcpStream {
+    fn read(&mut self,dst:&mut [u8])->core::Result<usize,io::Error> {
+        if dst.len()==0 {return core::Result::Ok(0);}
+        let n=sys_recv(self.sock.fd,dst,0);
+        if n<0 {
+            let code=errno();
+            if code==4 {return core::Result::Err(io::Error::Interrupted());}
+            return core::Result::Err(io::Error::Read(code));
+        }
+        core::Result::Ok(usize(n))
+    }
+}
+impl io::Write for TcpStream {
+    fn write(&mut self,src:&[u8])->core::Result<usize,io::Error> {
+        let n=sys_send(self.sock.fd,src,16384); // MSG_NOSIGNAL
+        if n<0 {
+            let code=errno();
+            if code==4 {return core::Result::Err(io::Error::Interrupted());}
+            return core::Result::Err(io::Error::Write(code));
+        }
+        core::Result::Ok(usize(n))
+    }
+    fn flush(&mut self)->core::Result<(),io::Error> {core::Result::Ok(())}
+}
+
+#[repr(C)]
+struct PollFd { fd:i32, events:i16, ready:i16 }
+extern "C" fn poll(fds:&mut PollFd,count:usize,millis:i32)->i32;
+
+fn wait_connected(fd:i32,d:time::Duration)->core::Result<(),io::Error> {
+    let start=time::Instant::now();
+    let mut event=PollFd(fd,4,0); // POLLOUT, including error and hangup notifications.
+    while true {
+        let elapsed=start.elapsed().as_nanos();
+        if elapsed>=d.as_nanos() {return core::Result::Err(io::Error::TimedOut());}
+        let ms=1u64+(d.as_nanos()-elapsed-1)/1000000;
+        let wait=if ms>2147483647 {2147483647} else {i32(ms)};
+        let rc=poll(&mut event,1,wait);
+        if rc<0 {
+            let code=errno();
+            if code==4 {continue;}
+            return core::Result::Err(failure(code));
+        }
+        if rc==0 {continue;}
+        let mut error=0;
+        let mut len=4u32;
+        status(getsockopt(fd,1,4,&mut error,&mut len))?; // SO_ERROR
+        if error!=0 {return core::Result::Err(failure(error));}
+        return core::Result::Ok(());
+    }
+    core::Result::Err(io::Error::TimedOut())
+}
+
+impl TcpStream {
+    pub fn connect_timeout(addr:SocketAddr,d:time::Duration)->core::Result<TcpStream,io::Error> {
+        if d.is_zero() {return core::Result::Err(io::Error::InvalidInput());}
+        let sock=open_socket(addr,1)?;
+        nonblocking(sock.fd,true)?;
+        if sys_connect(sock.fd,&addr.raw,addr.size())<0 {
+            let code=errno();
+            if code!=115 {return core::Result::Err(failure(code));} // EINPROGRESS
+            wait_connected(sock.fd,d)?;
+        }
+        nonblocking(sock.fd,false)?;
+        core::Result::Ok(TcpStream(sock))
+    }
+    pub fn connect_host(host:&[u8],port:u16)->core::Result<TcpStream,io::Error> {
+        let addresses=lookup_host(host,port)?;
+        let mut last=io::Error::InvalidInput();
+        for i in 0usize..addresses.len() {
+            let connection=TcpStream::connect(addresses[i]);
+            if connection is core::Result::Ok(_) {return connection;}
+            if let core::Result::Err(e)=connection {last=e;}
+        }
+        core::Result::Err(last)
+    }
+}
+
+pub struct UdpSocket { sock:Socket }
+pub struct Datagram { pub len:usize, pub from:SocketAddr }
+impl Copy for Datagram {}
+
+impl UdpSocket {
+    pub fn bind(addr:SocketAddr)->core::Result<UdpSocket,io::Error> {
+        core::Result::Ok(UdpSocket(bound(addr,2)?))
+    }
+    // Borrowed descriptor. The socket retains ownership.
+    pub fn as_raw_fd(&self)->i32 {self.sock.fd}
+    pub fn local_addr(&self)->core::Result<SocketAddr,io::Error> {name(self.sock.fd,false)}
+    pub fn set_nonblocking(&self,on:bool)->core::Result<(),io::Error> {nonblocking(self.sock.fd,on)}
+    pub fn set_read_timeout(&self,d:core::Option<time::Duration>)->core::Result<(),io::Error> {
+        timeout(self.sock.fd,20,d)
+    }
+    pub fn set_write_timeout(&self,d:core::Option<time::Duration>)->core::Result<(),io::Error> {
+        timeout(self.sock.fd,21,d)
+    }
+    pub fn connect(&self,to:SocketAddr)->core::Result<(),io::Error> {
+        status(sys_connect(self.sock.fd,&to.raw,to.size()))
+    }
+    pub fn peer_addr(&self)->core::Result<SocketAddr,io::Error> {name(self.sock.fd,true)}
+    pub fn send(&self,src:&[u8])->core::Result<usize,io::Error> {
+        let n=sys_send(self.sock.fd,src,16384);
+        if n<0 {return core::Result::Err(failure(errno()));}
+        core::Result::Ok(usize(n))
+    }
+    pub fn recv(&self,dst:&mut [u8])->core::Result<usize,io::Error> {
+        let n=sys_recv(self.sock.fd,dst,0);
+        if n<0 {return core::Result::Err(failure(errno()));}
+        core::Result::Ok(usize(n))
+    }
+    pub fn send_to(&self,src:&[u8],to:SocketAddr)->core::Result<usize,io::Error> {
+        let n=sendto(self.sock.fd,src,16384,&to.raw,to.size());
+        if n<0 {return core::Result::Err(failure(errno()));}
+        core::Result::Ok(usize(n))
+    }
+    pub fn recv_from(&self,dst:&mut [u8])->core::Result<Datagram,io::Error> {
+        let mut addr=SocketAddr::localhost(0);
+        let mut size=28u32;
+        let n=recvfrom(self.sock.fd,dst,0,&mut addr.raw,&mut size);
+        if n<0 {return core::Result::Err(failure(errno()));}
+        core::Result::Ok(Datagram(usize(n),addr))
+    }
+}
+
+// Linux addrinfo. Use a nullable pointer for each C-owned list link.
+// The list stays alive until all addresses have been copied out.
+#[repr(C)]
+struct Info {
+    flags:i32, family:i32, kind:i32, protocol:i32, len:u32,
+    addr:core::Option<*const u8>, canon:core::Option<*const u8>, next:core::Option<*mut Info>,
+}
+impl Copy for Info {}
+extern "C" {
+    fn getaddrinfo(host:*const u8,service:core::Option<*const u8>,hints:&Info,result:&mut core::Option<*mut Info>)->i32;
+    fn freeaddrinfo(head:*mut Info);
+}
+struct AddrList { head:*mut Info }
+impl Drop for AddrList {
+    fn drop(self) {freeaddrinfo(self.head);}
+}
+
+pub fn lookup_host(host:&[u8],port:u16)->core::Result<mem::Vec<SocketAddr>,io::Error> {
+    lookup_host_in(mem::allocator(),host,port)
+}
+
+#[build::linux]
+pub fn lookup_host_in(a:mem::Allocator,host:&[u8],port:u16)->core::Result<mem::Vec<SocketAddr>,io::Error> {
+    if host.len()==0 {return core::Result::Err(io::Error::InvalidInput());}
+    let core::Result::Ok(text)=ffi::CString::new_in(a,host) else {
+        for i in 0usize..host.len() {
+            if host[i]==0 {return core::Result::Err(io::Error::InvalidInput());}
+        }
+        return core::Result::Err(io::Error::Allocation());
+    };
+    let hints=Info(0,0,1,0,0,core::Option::None(),core::Option::None(),core::Option::None());
+    let mut result=core::Option::<*mut Info>::None();
+    let rc=getaddrinfo(text.as_ptr(),core::Option::None(),&hints,&mut result);
+    if rc==-11 {return core::Result::Err(failure(errno()));} // EAI_SYSTEM
+    if rc!=0 {return core::Result::Err(io::Error::Resolve(rc));}
+    let core::Option::Some(head)=result else {return core::Result::Err(io::Error::Resolve(-2));};
+    let owner=AddrList(head);
+    let mut next=core::Option::Some(owner.head);
+    let mut out=mem::Vec::<SocketAddr>::new_in(a);
+    while true {
+        let core::Option::Some(ptr)=next else {break;};
+        let info=*ptr;
+        next=info.next;
+        let core::Option::Some(raw)=info.addr else {continue;};
+        let mut addr=SocketAddr::localhost(port);
+        if info.family==2 && info.len>=16 {
+            // A sockaddr_in is only 16 bytes. Never load a full IPv6 record here.
+            let bytes=ffi::from_raw_parts(raw,16);
+            for i in 0usize..4 {addr.raw.first[i]=bytes[4+i];}
+        } else {
+            if info.family!=10 || info.len<28 {continue;}
+            addr=SocketAddr(*ffi::cast::<Address>(raw));
+            addr.raw.port=swap_port(port);
+        }
+        if !out.try_push(addr) {return core::Result::Err(io::Error::Allocation());}
+    }
+    if out.len()==0 {return core::Result::Err(io::Error::Resolve(-2));}
+    core::Result::Ok(out)
+}

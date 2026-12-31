@@ -5,6 +5,7 @@ import std::utf8;
 // Native errors carry the platform code when available, zero otherwise.
 pub enum Error {
     Read(i32), Write(i32), Flush(i32), Interrupted,
+    Socket(i32), Resolve(i32), InvalidInput, TimedOut,
     UnexpectedEof, WriteZero, InvalidCount, TooLarge, Allocation, InvalidUtf8(utf8::Error),
 }
 impl Copy for Error {}

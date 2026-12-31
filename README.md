@@ -228,6 +228,8 @@ fn main() -> i32 {
 
 标准库的 core 提供 Option、Result 和 unwrap_or，stack 提供八个 i32 的定长栈，arena 提供八个链表节点的稳定存储。超出容量 trap。枚举负载支持 Copy 绑定、ref 借用或 _ 忽略。
 
+[std::net](spec/net.md) 在 Linux 上提供 TCP、UDP、IPv4/IPv6 和主机名解析，可与 `std::io` 流接口组合。见[限长回显服务](examples/net.dx)。
+
 只判断变体时，用 `value is core::Option::Some(_)` 或 `event is (Event::Idle | Event::Redraw)`。左侧只求值一次，默认借用，后续仍可用 `if let` 或 `match` 提取载荷。见[模式与循环](spec/syntax.md#模式与循环)。
 
 [分词样例](examples/tokens.dx) 使用 Arena 保存两个数字节点，用跨节点引用重建数值，再调用 C 库 abs。支持的 C 签名和限制见[模块规范](spec/modules.md)。

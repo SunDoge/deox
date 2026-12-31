@@ -1,0 +1,135 @@
+import std::net;
+import std::io;
+import std::core;
+import std::memory as mem;
+import std::str;
+import std::time;
+
+fn tcp(local:net::SocketAddr)->core::Result<(),io::Error> {
+    let listener=net::TcpListener::bind(local)?;
+    let addr=listener.local_addr()?;
+    assert(addr.port()!=0 && str::eq(addr.ip(),local.ip()));
+    listener.set_nonblocking(true)?;
+    let core::Result::Err(empty)=listener.accept() else {assert(false);return core::Result::Ok(());};
+    assert(net::would_block(empty));
+    let limit=time::Duration::from_secs(2);
+    let mut client=net::TcpStream::connect_timeout(addr,limit)?;
+    let mut server=listener.accept()?;
+    assert(listener.as_raw_fd()>=0 && server.as_raw_fd()!=client.as_raw_fd());
+    let endpoint=server.peer_addr()?;
+    assert(endpoint.port()==client.local_addr()?.port());
+    assert(client.peer_addr()?.port()==addr.port());
+    server.set_read_timeout(core::Option::Some(limit))?;
+    client.set_write_timeout(core::Option::Some(limit))?;
+    client.set_nodelay(true)?;
+    let mut buf=[0u8;6];
+    server.set_nonblocking(true)?;
+    let core::Result::Err(wait)=server.read_exact(&mut buf[0..1]) else {assert(false);return core::Result::Ok(());};
+    assert(net::would_block(wait));
+    server.set_nonblocking(false)?;
+    assert(client.write("h")?==1);
+    client.write_all("i")?;
+    io::write_all(&mut client,"\0abc")?;
+    client.shutdown(net::Shutdown::Write())?;
+    io::read_exact(&mut server,&mut buf[0..6])?;
+    assert(str::eq(&buf[0..6],"hi\0abc"));
+    assert(server.read(&mut buf[0..1])?==0);
+    let core::Result::Err(eof)=server.read_exact(&mut buf[0..1]) else {assert(false);return core::Result::Ok(());};
+    assert(eof is io::Error::UnexpectedEof);
+    server.write_all("ok")?;
+    client.read_exact(&mut buf[0..2])?;
+    assert(str::eq(&buf[0..2],"ok"));
+    // MSG_NOSIGNAL turns the write after shutdown into an ordinary error.
+    assert(client.write_all("x") is core::Result::Err(_));
+    core::Result::Ok(())
+}
+
+#[test]
+fn tcp_ipv4() { assert(tcp(net::SocketAddr::localhost(0)) is core::Result::Ok); }
+
+#[test]
+fn tcp_ipv6() { assert(tcp(net::SocketAddr::localhost_v6(0)) is core::Result::Ok); }
+
+fn datagrams()->core::Result<(),io::Error> {
+    let a=net::UdpSocket::bind(net::SocketAddr::localhost(0))?;
+    let b=net::UdpSocket::bind(net::SocketAddr::localhost(0))?;
+    assert(a.as_raw_fd()!=b.as_raw_fd());
+    let dst=b.local_addr()?;
+    let mut buf=[0u8;8];
+    b.set_nonblocking(true)?;
+    let core::Result::Err(e)=b.recv_from(&mut buf[0..8]) else {assert(false);return core::Result::Ok(());};
+    assert(net::would_block(e));
+    b.set_nonblocking(false)?;
+    let limit=core::Option::Some(time::Duration::from_secs(1));
+    b.set_read_timeout(limit)?;
+    a.set_read_timeout(limit)?;
+    a.set_write_timeout(limit)?;
+    assert(a.send_to("",dst)?==0);
+    assert(a.send_to("ping",dst)?==4);
+    let empty=b.recv_from(&mut buf[0..8])?;
+    assert(empty.len==0);
+    let received=b.recv_from(&mut buf[0..8])?;
+    assert(received.len==4 && received.from.port()==a.local_addr()?.port());
+    assert(str::eq(&buf[0..4],"ping"));
+    b.connect(received.from)?;
+    assert(b.peer_addr()?.port()==received.from.port());
+    assert(b.send("pong")?==4);
+    a.connect(dst)?;
+    assert(a.recv(&mut buf[0..8])?==4 && str::eq(&buf[0..4],"pong"));
+    a.set_read_timeout(core::Option::Some(time::Duration::from_nanos(1)))?;
+    let core::Result::Err(expired)=a.recv(&mut buf[0..8]) else {assert(false);return core::Result::Ok(());};
+    assert(net::would_block(expired));
+    a.set_read_timeout(core::Option::None())?;
+    let core::Result::Err(zero)=a.set_read_timeout(core::Option::Some(time::Duration::from_secs(0))) else {assert(false);return core::Result::Ok(());};
+    assert(zero is io::Error::InvalidInput);
+    core::Result::Ok(())
+}
+
+#[test]
+fn udp_bound_and_connected() {assert(datagrams() is core::Result::Ok);}
+
+#[test]
+fn resolve_and_validate() {
+    let core::Result::Ok(v4)=net::lookup_host("127.0.0.1",60001) else {assert(false);return;};
+    assert(v4.len()>0 && v4[0].is_ipv4() && v4[0].port()==60001);
+    let core::Result::Ok(v6)=net::lookup_host("::1",123) else {assert(false);return;};
+    let expected=net::SocketAddr::localhost_v6(123);
+    assert(v6.len()>0 && v6[0].is_ipv6() && v6[0].port()==123);
+    assert(str::eq(v6[0].ip(),expected.ip()) && v6[0].scope_id()==0);
+    let core::Result::Err(invalid)=net::lookup_host("localhost\0x",80) else {assert(false);return;};
+    assert(invalid is io::Error::InvalidInput);
+    let core::Result::Err(oom)=net::lookup_host_in(mem::limited_allocator(12),"127.0.0.1",80) else {assert(false);return;};
+    assert(oom is io::Error::Allocation);
+}
+
+fn reserve()->core::Result<net::SocketAddr,io::Error> {
+    let listener=net::TcpListener::bind(net::SocketAddr::localhost(0))?;
+    let addr=listener.local_addr()?;
+    assert(net::TcpListener::bind(addr) is core::Result::Err(_));
+    core::Result::Ok(addr)
+}
+#[test]
+fn drop_and_failed_connect() {
+    let core::Result::Ok(addr)=reserve() else {assert(false);return;};
+    let core::Result::Err(zero)=net::TcpStream::connect_timeout(addr,time::Duration::from_nanos(0)) else {assert(false);return;};
+    assert(zero is io::Error::InvalidInput);
+    let core::Result::Err(err)=net::TcpStream::connect_timeout(addr,time::Duration::from_secs(1)) else {assert(false);return;};
+    assert(err is io::Error::Socket(_));
+    assert(net::TcpListener::bind(addr) is core::Result::Ok(_));
+}
+
+fn resolved_connection()->core::Result<(),io::Error> {
+    let server=net::TcpListener::bind(net::SocketAddr::localhost(0))?;
+    let addr=server.local_addr()?;
+    let mut client=net::TcpStream::connect_host("localhost",addr.port())?;
+    let mut stream=server.accept()?;
+    stream.set_read_timeout(core::Option::Some(time::Duration::from_secs(1)))?;
+    client.write_all("dns")?;
+    let mut data=[0u8;3];
+    stream.read_exact(&mut data[0..3])?;
+    assert(str::eq(&data[0..3],"dns"));
+    core::Result::Ok(())
+}
+
+#[test]
+fn localhost_connection() {assert(resolved_connection() is core::Result::Ok);}

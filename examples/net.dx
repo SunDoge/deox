@@ -1,0 +1,31 @@
+// Serve one loopback client. The first line is the OS-assigned TCP port.
+// Send up to 64 KiB, then close the write half to receive the echo.
+import std::core;
+import std::io;
+import std::memory as mem;
+import std::net;
+import std::time;
+
+fn echo()->core::Result<(),io::Error> {
+    let listener=net::TcpListener::bind(net::SocketAddr::localhost(0))?;
+    let address=listener.local_addr()?;
+    io::println("{}",address.port());
+    let mut stream=listener.accept()?;
+    let limit=core::Option::Some(time::Duration::from_secs(5));
+    stream.set_read_timeout(limit)?;
+    stream.set_write_timeout(limit)?;
+    let mut bytes=mem::Vec::<u8>::new();
+    io::read_to_end_limited(&mut stream,&mut bytes,65536)?;
+    stream.write_all(bytes.as_slice())?;
+    stream.shutdown(net::Shutdown::Write())?;
+    core::Result::Ok(())
+}
+
+fn main()->i32 {
+    if let core::Result::Err(e)=echo() {
+        if let io::Error::TooLarge=e {io::eprintln("Message exceeds 64 KiB");}
+        else {io::eprintln("Echo failed");}
+        return 1;
+    }
+    0
+}
