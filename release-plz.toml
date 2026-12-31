@@ -19,5 +19,5 @@ changelog_update = true
 changelog_path = "CHANGELOG.md"
 changelog_include = [
     "deox-abi", "deox-async", "deox-bindgen", "deox-compiler",
-    "deox-ffi", "deox-macros", "deox-std",
+    "deox-ffi", "deox-fmt", "deox-lexer", "deox-macros", "deox-std",
 ]

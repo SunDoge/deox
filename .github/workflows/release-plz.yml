@@ -46,8 +46,10 @@ jobs:
       - name: Sync the independent example workspaces in the release PR
         if: steps.plan.outputs.prs_created == 'true'
         env:
-          BRANCH: ${{ fromJSON(steps.plan.outputs.pr).head_branch }}
+          RELEASE_PR: ${{ steps.plan.outputs.pr }}
         run: |
+          # The runner can evaluate env even when the plan step was skipped.
+          BRANCH=$(jq -er '.head_branch' <<< "$RELEASE_PR")
           [[ "$BRANCH" == release-plz-* ]]
           git fetch --no-tags origin "refs/heads/$BRANCH"
           git diff --exit-code "$GITHUB_SHA" FETCH_HEAD -- . ':!Cargo.toml' ':!Cargo.lock' ':!CHANGELOG.md'
