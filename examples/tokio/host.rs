@@ -12,6 +12,13 @@ mod dx {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
+static JOB_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+#[unsafe(no_mangle)]
+extern "C" fn drop_job() {
+    JOB_DROPS.fetch_add(1, Relaxed);
+}
+
 static POLLS: AtomicUsize = AtomicUsize::new(0);
 static DROPS: AtomicUsize = AtomicUsize::new(0);
 
@@ -40,6 +47,10 @@ extern "C" fn timer_after(ms: u64) -> u64 {
 }
 
 async fn exercise() {
+    assert_eq!(unsafe { dx::compute(40) }.await, 42);
+    assert_eq!(unsafe { dx::discard_job() }, 0);
+    assert_eq!(JOB_DROPS.load(Relaxed), 1);
+    println!("blocking pool and cancellation before dispatch passed");
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     for cancel in [false, true] {
@@ -136,4 +147,18 @@ fn main() {
             .await
             .expect("missing wake");
     });
+}
+
+// Only the owned closure crosses threads. The Deox frame and request
+// registry stay on this LocalSet.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn dx_task_blocking(
+    context: *mut (),
+    invoke: unsafe extern "C" fn(*mut (), u8) -> i64,
+) -> u64 {
+    let job = unsafe { deox_async::BlockingJob::from_raw(context, invoke) };
+    deox_async::register(async move {
+        let pending = task::spawn_blocking(move || job.run());
+        pending.await.expect("blocking worker stopped")
+    })
 }

@@ -156,3 +156,44 @@ unsafe extern "C" fn dx_task_poll(id: u64, out: *mut i64) -> u8 {
 extern "C" fn dx_task_release(id: u64) {
     drop(take(id));
 }
+
+/// A one-shot Deox closure transferred to a host blocking pool.
+/// The callback receives 1 to run and destroy, or 0 to destroy without running.
+pub struct BlockingJob {
+    context: NonNull<()>,
+    invoke: unsafe extern "C" fn(*mut (), u8) -> i64,
+}
+
+// SAFETY: from_raw requires exclusive ownership and thread-transferable
+// captures. The callback consumes that ownership on exactly one path.
+unsafe impl Send for BlockingJob {}
+
+impl BlockingJob {
+    /// # Safety
+    /// The context must be the unique live allocation for this callback.
+    /// Both callback modes must be valid on any worker, including after the
+    /// parent future is cancelled. The code must remain loaded until drop.
+    pub unsafe fn from_raw(
+        context: *mut (),
+        invoke: unsafe extern "C" fn(*mut (), u8) -> i64,
+    ) -> Self {
+        Self {
+            context: NonNull::new(context).expect("missing job"),
+            invoke,
+        }
+    }
+
+    pub fn run(self) -> i64 {
+        let job = std::mem::ManuallyDrop::new(self);
+        // SAFETY: ownership passes to the callback instead of Drop.
+        unsafe { (job.invoke)(job.context.as_ptr(), 1) }
+    }
+}
+impl Drop for BlockingJob {
+    fn drop(&mut self) {
+        // SAFETY: run consumes self and suppresses this path.
+        unsafe {
+            (self.invoke)(self.context.as_ptr(), 0);
+        }
+    }
+}

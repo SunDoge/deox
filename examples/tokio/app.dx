@@ -75,3 +75,25 @@ async fn mixed()->i64 {
         _ = wait_input(60000) => -1i64,
     }
 }
+
+#[export]
+async fn compute(base:i64)->i64 {
+    let job=task::blocking() [base] || { base+2 };
+    task::join(job).await
+}
+
+extern "C" fn drop_job();
+struct WatchJob { value:i64 }
+impl Drop for WatchJob {
+    fn drop(self) { drop_job(); }
+}
+
+#[export]
+fn discard_job()->i32 {
+    let capture=WatchJob(42i64);
+    let pending=task::blocking() [move capture] || {
+        assert(false);
+        capture.value
+    };
+    0
+}

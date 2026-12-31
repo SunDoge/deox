@@ -88,3 +88,9 @@ extern "C" fn timer_after(ms: u64) -> u64 {
 | `update__deox_drop` | 按当前状态取消或清理，调用一次。存储由宿主释放。 |
 
 [集成测试](../crates/deox/tests/ffi.rs) 还覆盖标量与单元、移动句柄、更新唤醒器、初次轮询前取消、登记后取消以及挂起后取消。当前没有 Deox 自带执行器，Web 目标仍可在模块内使用手动轮询。
+
+## 把阻塞工作交给宿主
+
+`let job = task::blocking() [base] || { base + 2i64 };` 创建一个返回 i64 的宿主请求。用 `task::join(job).await` 等待结果。宿主实现 `dx_task_blocking`，将回调和上下文交给 `deox_async::BlockingJob::from_raw`，再通过 `deox_async::register` 注册本地 Future。[Tokio 示例](../examples/tokio/host.rs) 在第一次 poll 时调用 spawn_blocking。
+
+闭包及捕获按值传给工作线程，Deox 协程帧和注册表始终留在本地执行器。首次轮询前取消会析构捕获，不执行闭包。派发后取消只丢弃等待结果，已启动的工作可继续执行。宿主必须保持回调代码加载，捕获不能包含限于原线程使用的资源。

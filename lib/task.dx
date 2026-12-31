@@ -1,3 +1,5 @@
+import std::memory as mem;
+import std::ffi;
 // A request owns exactly one registration on the current host thread.
 extern "C" fn dx_task_poll(id:u64, out:&mut i64)->u8;
 extern "C" fn dx_task_release(id:u64);
@@ -26,4 +28,19 @@ pub async fn join(request:Request)->i64 {
     }
     assert(status==1);
     value
+}
+
+// The host owns the closure after registration. It may cancel queued work
+// or let running work finish even if the awaiting frame has been dropped.
+extern "C" fn dx_task_blocking(context: *mut (), invoke: extern "C" fn(*mut (), u8) -> i64) -> u64;
+
+#[trailing]
+pub fn blocking<F: FnMut() -> i64>(work: F) -> Request where F: Owned {
+    let raw = ffi::into_context(mem::boxed(work));
+    from_host(dx_task_blocking(raw, [] |ptr, execute| {
+        let mut owner = ffi::take_context::<F>(ptr);
+        if execute == 0 { return 0i64; }
+        let run = owner.get_mut();
+        run()
+    }))
 }
