@@ -25,8 +25,7 @@ pub fn map<T, U>(next: impl FnMut() -> core::Option<T>, transform: impl FnMut(T)
 #[trailing]
 pub fn fold<T, A>(next: impl FnMut() -> core::Option<T>, initial: A, combine: impl FnMut(A, T) -> A) -> A {
     let mut acc = initial;
-    while true {
-        let core::Option::Some(item) = next() else { break; };
+    for item in next {
         acc = combine(acc, item);
     }
     acc
@@ -59,8 +58,55 @@ pub fn take<T>(next: impl FnMut() -> core::Option<T>, limit: usize) -> impl FnMu
 
 #[trailing]
 pub fn for_each<T>(next: impl FnMut() -> core::Option<T>, action: impl FnMut(T)) {
-    while true {
-        let core::Option::Some(item) = next() else { break; };
+    for item in next {
         action(item);
     }
+}
+
+#[trailing]
+pub fn find<T>(next: impl FnMut() -> core::Option<T>, matches: impl FnMut(&T) -> bool) -> core::Option<T> {
+    for item in next {
+        if matches(&item) { return core::Option::Some(item); }
+    }
+    core::Option::<T>::None()
+}
+
+#[trailing]
+pub fn any<T>(next: impl FnMut() -> core::Option<T>, matches: impl FnMut(&T) -> bool) -> bool {
+    for item in next {
+        if matches(&item) { return true; }
+    }
+    false
+}
+
+#[trailing]
+pub fn all<T>(next: impl FnMut() -> core::Option<T>, matches: impl FnMut(&T) -> bool) -> bool {
+    for item in next {
+        if !matches(&item) { return false; }
+    }
+    true
+}
+
+pub fn try_collect_in<T: Move>(next: impl FnMut() -> core::Option<T>, allocator: mem::Allocator) -> core::Result<mem::Vec<T>, mem::AllocError> {
+    let mut output = mem::vec_in::<T>(allocator);
+    for item in next {
+        if !output.try_push(item) { return core::Result::Err(mem::AllocError()); }
+    }
+    core::Result::Ok(output)
+}
+
+pub fn try_collect<T: Move>(next: impl FnMut() -> core::Option<T>) -> core::Result<mem::Vec<T>, mem::AllocError> {
+    try_collect_in(next, mem::allocator())
+}
+
+pub fn collect_in<T: Move>(next: impl FnMut() -> core::Option<T>, allocator: mem::Allocator) -> mem::Vec<T> {
+    let mut output = mem::vec_in::<T>(allocator);
+    for item in next {
+        output.push(item);
+    }
+    output
+}
+
+pub fn collect<T: Move>(next: impl FnMut() -> core::Option<T>) -> mem::Vec<T> {
+    collect_in(next, mem::allocator())
 }

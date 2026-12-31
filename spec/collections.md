@@ -49,3 +49,13 @@ for (i, n) in iter::take(squares, 3).enumerate() {
 ```
 
 `range` 生成左闭右开的 i32 区间。`from_vec` 接管向量，先原地反转，再从尾部弹出，以原始顺序交付元素。提前退出会析构剩余元素。借用遍历可直接写 `for item in &values`。`filter` 的谓词借用元素，`map`、`fold` 和 `for_each` 的回调接收元素所有权。见[示例](../examples/iter.dx)和[测试](../tests/std/iter.dx)。
+
+`find`、`any`、`all` 的谓词接收 `&T`，一旦能确定结果就停止。空输入的 `any` 为 false，`all` 为 true。`find` 返回拥有命中元素的 `Option<T>`。三个函数都接管迭代器，提前结束会析构剩余状态。
+
+```deox
+let squares = iter::map(iter::range(1, 5)) [] |x| { x * x };
+let values = iter::collect_in(squares, mem::limited_allocator(1024));
+assert(*values.get(3) == 16);
+```
+
+`collect` 按顺序把元素移入新 Vec，`collect_in` 可为输出指定分配器。两者在分配失败时 trap。若要处理失败，用 `try_collect` 或 `try_collect_in`，返回 `core::Result<mem::Vec<T>, mem::AllocError>`。失败会释放已收集的元素和迭代器，不会继续取值。

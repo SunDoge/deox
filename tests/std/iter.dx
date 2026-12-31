@@ -75,3 +75,32 @@ fn early_exit_drops_owned_items() {
         break;
     }
 }
+
+#[test]
+fn short_circuit_queries() {
+    assert(iter::any(iter::range(0, 8), [] |x| { assert(*x <= 2); *x == 2 }));
+    assert(!iter::all(iter::range(0, 8), [] |x| { assert(*x <= 3); *x < 3 }));
+    assert(iter::all(iter::range(0, 0), [] |x| { false }));
+    assert(!iter::any(iter::range(0, 0), [] |x| { true }));
+    let mut words = mem::vec::<mem::String>();
+    words.push(mem::string("a"));
+    words.push(mem::string("bb"));
+    words.push(mem::string("ccc"));
+    let found = iter::find(iter::from_vec(words)) [] |s| { s.len() == 2 };
+    let core::Option::Some(word) = found else { assert(false); return; };
+    assert(word.len() == 2);
+}
+
+#[test]
+fn collect_with_allocator() {
+    let squares = iter::map(iter::range(1, 4)) [] |x| { x * x };
+    let items = iter::collect(squares);
+    assert(items.len() == 3 && *items.get(2) == 9);
+    let empty = iter::collect_in(iter::range(1, 1), mem::limited_allocator(8));
+    assert(empty.is_empty() && empty.allocator().limit == 8);
+    let core::Result::Ok(collected) = iter::try_collect(iter::range(42, 45)) else { assert(false); return; };
+    assert(collected.len() == 3 && *collected.get(0) == 42);
+    let words = iter::map(iter::range(0, 128)) [] |n| { mem::string("owned") };
+    let result = iter::try_collect_in(words, mem::limited_allocator(256));
+    assert(result is core::Result::Err(_));
+}
