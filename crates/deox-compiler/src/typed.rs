@@ -1669,9 +1669,10 @@ impl<'a> Checker<'a> {
                 return self.call(n, out, explicit, e.span, true, hint);
             }
             Kind::Call(mut n, args, explicit) => {
-                if matches!(n.0.as_str(), "#attr" | "#has_attr" | "#unique_attr")
-                    && explicit.is_empty()
-                {
+                if n.0 == "#unique" && explicit.is_empty() {
+                    return self.unique(args, e.span);
+                }
+                if matches!(n.0.as_str(), "#attr" | "#has_attr") && explicit.is_empty() {
                     return self.attribute(&n, &args, e.span);
                 }
                 if n.0 == "#field_ref" && explicit.is_empty() {

@@ -1621,7 +1621,7 @@ impl<'a> Parser<'a> {
                     | "#field_ref"
                     | "#attr"
                     | "#has_attr"
-                    | "#unique_attr"
+                    | "#unique"
             ) {
                 self.pos += 1;
                 Name(t.text.into(), t.span)

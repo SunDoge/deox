@@ -357,6 +357,18 @@ impl Types {
     pub fn elem(&self, id: usize) -> Ty {
         self.elements.get(id)
     }
+    pub(crate) fn field_bytes(&self, t: Ty, index: FieldIndex, span: Span) -> Result<&[u8]> {
+        let fields = self.reflected_fields(t, span)?;
+        match index {
+            FieldIndex::Known(i) => Ok(fields[i].0.0.as_bytes()),
+            FieldIndex::Attribute(i, k) => self.field_attrs[&fields[i].0.1.start][k]
+                .value
+                .as_deref()
+                .ok_or_else(|| span.error("E0606 expected string attribute")),
+            FieldIndex::Slot(_) => Err(span.error("E0606 expected concrete field")),
+        }
+    }
+
     pub fn reflected_fields(&self, t: Ty, s: Span) -> Result<&[(Name, Ty)]> {
         if let Some(i) = t.head()
             && !self.records[i].enumeration

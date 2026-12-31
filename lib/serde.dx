@@ -34,7 +34,7 @@ pub fn serialize<S, T, E: Copy>(out: &mut S, v: &T) -> core::Result<(), E> {
     } else {
         out.begin_object()?;
         comptime for f in #fields(T) {
-            out.field(f.index, #unique_attr(f, "serde", "rename", f.name))?;
+            out.field(f.index, #unique(#attr(f, "serde", "rename", f.name)))?;
             serialize::<S, #field_type(f), E>(&mut *out, #field_ref(f, v))?;
         }
         out.end_object()
@@ -177,7 +177,7 @@ fn read<D, T: Move, E: Copy>(a: mem::Allocator, doc: &D, i: usize, parent: usize
                 read::<D, #field_type(f), E>(
                     a,
                     doc,
-                    doc.member(i, #unique_attr(f, "serde", "rename", f.name)),
+                    doc.member(i, #unique(#attr(f, "serde", "rename", f.name))),
                     i
                 )?
             })

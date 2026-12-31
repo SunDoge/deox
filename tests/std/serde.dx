@@ -213,6 +213,8 @@ fn inspect_attrs<T>() {
             assert(str::eq(f.name, "account"));
             assert(str::eq(#attr(f, "db", "column"), "account_id"));
             assert(str::eq(#attr(f, "ui", "label"), "编号"));
+            assert(str::eq(#attr(f, "ui", "label", #attr(f, "missing", "key")), "编号"));
+            assert(str::eq(#attr(f, "ui", "title", #attr(f, "ui", "label")), "编号"));
         } else {
             assert(#has_attr(f, "searchable"));
             assert(str::eq(#attr(f, "db", "column", f.name), "name"));

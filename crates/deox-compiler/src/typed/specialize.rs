@@ -18,7 +18,7 @@ pub(super) struct Generated {
 pub(super) struct Special {
     pub args: Vec<Ty>,
     pub fields: HashMap<String, (Ty, usize)>,
-    unique: HashMap<String, std::collections::HashSet<(usize, Vec<u8>)>>,
+    unique: std::collections::HashSet<(usize, Vec<u8>)>,
     depth: usize,
 }
 pub(super) fn check_instances(
@@ -219,6 +219,7 @@ impl Checker<'_> {
         let mut stmts = vec![];
         let mut values = vec![];
         self.scopes.push(HashMap::new());
+        let outer = std::mem::take(&mut self.special.unique);
         for (i, (field, _)) in fields.iter().enumerate() {
             crate::imports::visible(&self.types.visibility, field.1, span)?;
             self.special.fields.insert(label.0.clone(), (t, i));
@@ -254,7 +255,7 @@ impl Checker<'_> {
             }
         }
         self.scopes.pop();
-        self.special.unique.remove(&label.0);
+        self.special.unique = outer;
         let tail = init.then(|| {
             Box::new(Expr {
                 kind: Kind::Construct(t.head().unwrap(), values),
@@ -275,16 +276,6 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
-    fn attr_literal(&self, arg: &Expr<Name, Name, Height>) -> Result<usize> {
-        if let Kind::Builtin(Builtin::Text(id), _) = arg.kind {
-            Ok(id)
-        } else {
-            Err(arg
-                .span
-                .error("E0606 attribute query requires string literals"))
-        }
-    }
-
     pub(super) fn attribute(
         &mut self,
         n: &Name,
@@ -300,12 +291,14 @@ impl Checker<'_> {
         };
         let (t, i) = self.field(label)?;
         let field = &self.types.reflected_fields(t, span)?[i].0;
-        let namespace = &self.types.literals[self.attr_literal(&args[1])?];
-        let key = args
-            .get(2)
-            .map(|a| self.attr_literal(a))
-            .transpose()?
-            .map(|id| self.types.literals[id].as_slice());
+        let literal = |arg: &Expr<Name, Name, Height>| match arg.kind {
+            Kind::Builtin(Builtin::Text(id), _) => Ok(id),
+            _ => Err(arg
+                .span
+                .error("E0606 attribute query requires string literals")),
+        };
+        let namespace = &self.types.literals[literal(&args[1])?];
+        let key = args.get(2).map(literal).transpose()?;
         let found = self
             .types
             .field_attrs
@@ -313,7 +306,9 @@ impl Checker<'_> {
             .and_then(|attrs| {
                 attrs.iter().enumerate().find(|(_, a)| {
                     a.namespace.as_bytes() == namespace
-                        && key.is_none_or(|k| a.key.as_ref().is_some_and(|s| s.as_bytes() == k))
+                        && key.is_none_or(|id| {
+                            a.key.as_deref().map(str::as_bytes) == Some(&self.types.literals[id])
+                        })
                 })
             });
         if test {
@@ -323,48 +318,50 @@ impl Checker<'_> {
                 span,
             });
         }
-        let fallback = match args.get(3) {
-            Some(Expr {
-                kind: Kind::Field(base, name, _),
-                ..
-            }) if name == "name" && matches!(&base.kind,Kind::Read(x) if x.0==label.0) => Some((
-                Builtin::FieldName(t, FieldIndex::Known(i)),
-                field.0.as_bytes(),
-            )),
-            Some(a) => {
-                let id = self.attr_literal(a)?;
-                Some((Builtin::Text(id), self.types.literals[id].as_slice()))
-            }
-            None => None,
+        let Some((k, attr)) = found else {
+            let fallback = args
+                .get(3)
+                .ok_or_else(|| field.1.error("E0606 missing field attribute"))?;
+            let value = self.expr(fallback.clone())?;
+            return match value.kind {
+                Kind::Builtin(Builtin::Text(_) | Builtin::FieldName(..), _) => Ok(value),
+                _ => Err(fallback.span.error("E0606 expected a compile-time string")),
+            };
         };
-        let (op, bytes) = if let Some((k, attr)) = found {
-            let bytes = attr.value.as_deref().ok_or_else(|| {
-                attr.span
-                    .error("E0606 expected a string-valued attribute, found flag")
-            })?;
-            (Builtin::FieldName(t, FieldIndex::Attribute(i, k)), bytes)
-        } else {
-            fallback.ok_or_else(|| field.1.error("E0606 missing field attribute"))?
-        };
-        // One uniqueness set per query site and field expansion, never shared
-        // between serializers, generic instances or nested field loops.
-        if n.0 == "#unique_attr"
-            && !self
-                .special
-                .unique
-                .entry(label.0.clone())
-                .or_default()
-                .insert((span.start, bytes.to_vec()))
-        {
-            return Err(field.1.error(format!(
-                "E0606 duplicate field key {:?}",
-                String::from_utf8_lossy(bytes)
-            )));
+        if attr.value.is_none() {
+            return Err(attr
+                .span
+                .error("E0606 expected a string-valued attribute, found flag"));
         }
         Ok(Expr {
-            kind: Kind::Builtin(op, vec![]),
+            kind: Kind::Builtin(Builtin::FieldName(t, FieldIndex::Attribute(i, k)), vec![]),
             info: Ty::Slice(self.types.intern(Ty::U8), false),
             span,
         })
+    }
+
+    pub(super) fn unique(
+        &mut self,
+        mut args: Vec<Expr<Name, Name, Height>>,
+        span: Span,
+    ) -> Result<ExprT> {
+        if args.len() != 1 || self.special.fields.is_empty() {
+            return Err(span.error("E0606 #unique expects one string in a field expansion"));
+        }
+        let value = self.expr(args.pop().unwrap())?;
+        let bytes = match value.kind {
+            Kind::Builtin(Builtin::Text(id), _) => &self.types.literals[id][..],
+            Kind::Builtin(Builtin::FieldName(t, index), _) => {
+                self.types.field_bytes(t, index, span)?
+            }
+            _ => return Err(span.error("E0606 #unique requires a compile-time string")),
+        };
+        if !self.special.unique.insert((span.start, bytes.to_vec())) {
+            return Err(span.error(format!(
+                "E0606 duplicate value {:?}",
+                String::from_utf8_lossy(bytes)
+            )));
+        }
+        Ok(value)
     }
 }

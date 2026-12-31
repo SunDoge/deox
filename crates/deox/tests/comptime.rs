@@ -494,8 +494,11 @@ fn attribute_syntax_and_expansion_errors() {
     for (fields, query) in [
         (
             r#"#[db(column = "b")] a:i32, b:i32"#,
-            r#"#unique_attr(f,"db","column",f.name)"#,
+            r#"#unique(#attr(f,"db","column",f.name))"#,
         ),
+        ("a:i32,b:i32", r#"#unique("fixed")"#),
+        ("a:i32", "#unique(f.index)"),
+        ("a:i32", "#unique()"),
         (r#"#[db(flag)] a:i32"#, r#"#attr(f,"db","flag")"#),
         ("a:i32", r#"#attr(f,"db","column")"#),
         ("a:i32", r#"#has_attr(f,f.name)"#),
@@ -506,6 +509,27 @@ fn attribute_syntax_and_expansion_errors() {
         let err = ir(&src).unwrap_err();
         assert!(err.contains("E0606"), "{err}");
     }
+}
+
+#[test]
+fn uniqueness_is_opt_in_and_scoped_to_the_innermost_expansion() {
+    ir(
+        r#"struct A { #[ui(label="shared")] a:i32, #[ui(label="shared")] b:i32 }
+        #[specialize] fn inspect<T>(){
+            comptime for f in #fields(T){
+                let label = #attr(f,"ui","label");
+                let name = #unique(f.name);
+                comptime for g in #fields(T){
+                    let inner = #unique(g.name);
+                }
+                let again = #unique(f.name);
+            }
+        }
+        fn main()->i32{inspect::<A>();0}"#,
+    )
+    .unwrap();
+    let err = ir(r#"fn main()->i32{let v=#unique("outside");0}"#).unwrap_err();
+    assert!(err.contains("E0606"), "{err}");
 }
 
 #[test]

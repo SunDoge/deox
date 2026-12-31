@@ -143,9 +143,9 @@ fn describe<T>() {
 | `#has_attr(f, "ui")` | 检查标记或命名空间是否存在，返回 bool |
 | `#has_attr(f, "db", "primary_key")` | 检查指定的键或开关，可直接用于 `comptime if`，未选分支不参与类型检查 |
 | `#attr(f, "db", "column")` | 取字符串值，类型是 `&[u8]`。键不存在或只有开关时报告 E0606 |
-| `#attr(f, "db", "column", f.name)` | 缺少键时使用源码字段名，也可以传入字符串字面量作为默认值 |
-| `#unique_attr(f, "db", "column", f.name)` | 与 `#attr` 相同，另检查同一次字段展开中、同一查询位置返回的字段键是否唯一 |
+| `#attr(f, "db", "column", f.name)` | 仅在缺少键时展开默认值。可传字段名、字符串字面量或另一个 `#attr` 查询 |
+| `#unique(f.name)` | 返回原值，检查当前最内层字段展开中同一调用点的字符串是否重复。支持字符串字面量、字段名和 `#attr` 的结果 |
 
-`f.name` 始终表示源码字段名。原先的 `f.serde_name` 已移除，读取序列化名称可用 `#attr(f, "serde", "rename", f.name)`。标准库在 [serde.dx](../lib/serde.dx) 中使用 `#unique_attr`，防止两个字段写入同一个键。未被查询的属性值不生成运行时元数据。
+`f.name` 始终表示源码字段名。原先的 `f.serde_name` 已移除，读取序列化名称可用 `#attr(f, "serde", "rename", f.name)`。标准库在 [serde.dx](../lib/serde.dx) 中使用 `#unique(#attr(f, "serde", "rename", f.name))`，防止两个字段写入同一个键。未被查询的属性值不生成运行时元数据。
 
 完整用例见 [自定义字段属性](../examples/field_attrs.dx) 和 [JSON 用户结构体](../examples/json.dx)。
