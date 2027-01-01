@@ -13,8 +13,13 @@ def version(*command):
 
 print(version("target/release/deox", "--version"), "(release), examples/pick.dx")
 print(platform.system(), platform.release(), platform.machine())
-print(next(s for s in Path("/proc/cpuinfo").read_text().splitlines()
-           if s.startswith("model name")).split(":")[-1].strip())
+if platform.system() == "Darwin":
+    print(version("sysctl", "-n", "machdep.cpu.brand_string"))
+elif Path("/proc/cpuinfo").is_file():
+    print(next((s.split(":")[-1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
+                if s.startswith("model name")), platform.machine()))
+else:
+    print(platform.processor() or platform.machine())
 print(version("rustc", "--version"))
 print(version("clang", "--version"))
 print(version("clang", "-dumpmachine"))

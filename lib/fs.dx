@@ -172,12 +172,12 @@ pub fn write(path: &[u8], data: &[u8]) -> core::Result<(), io::Error> {
     file.close()
 }
 
-// Linux 64-bit dirent64 has a variable-length, nul-terminated name.
-// Copy it before the next call to readdir64 reuses the buffer.
+// Copy the nul-terminated name before the next directory read reuses the buffer.
 extern "C" {
     type Directory;
     fn opendir(path: *const u8) -> core::Option<*mut Directory>;
     fn closedir(dir: *mut Directory) -> i32;
+    fn readdir(dir: *mut Directory) -> core::Option<*const u8>;
     fn readdir64(dir: *mut Directory) -> core::Option<*const u8>;
     fn lstat(path: *const u8, data: &mut [u64; 32]) -> i32;
     fn mkdir(path: *const u8, mode: u32) -> i32;
@@ -223,7 +223,7 @@ fn filename(path: &[u8]) -> core::Result<ffi::CString, io::Error> {
 
 pub fn read_dir(path: &[u8]) -> core::Result<ReadDir, io::Error> {
     comptime {
-        assert(build::linux);
+        assert(build::linux || (build::macos && build::aarch64));
     }
     let name = filename(path)?;
     let core::Option::Some(dir) = opendir(name.as_ptr()) else {
@@ -252,14 +252,17 @@ fn classify(bits: u8) -> FileType {
 // while the aarch64 and riscv64 ABIs place it after st_ino.
 pub fn file_type(path: &[u8]) -> core::Result<FileType, io::Error> {
     comptime {
-        assert(build::linux);
+        assert(build::linux || (build::macos && build::aarch64));
     }
     let name = filename(path)?;
     let mut data = [0u64; 32];
     if lstat(name.as_ptr(), &mut data) != 0 {
         return core::Result::Err(io::Error::Open(errno()));
     }
-    let mode = if build::x86_64 {
+    // Darwin arm64 stores the 16-bit st_mode at byte offset 4.
+    let mode = if build::macos {
+        data[0] >> 32
+    } else if build::x86_64 {
         data[3]
     } else {
         data[2]
@@ -270,19 +273,37 @@ pub fn file_type(path: &[u8]) -> core::Result<FileType, io::Error> {
 impl ReadDir {
     pub fn next(&mut self) -> core::Result<core::Option<Entry>, io::Error> {
         while true {
-            let code = __errno_location();
+            let code = comptime if build::macos {
+                __error()
+            } else {
+                __errno_location()
+            };
             *code = 0;
-            let core::Option::Some(raw) = readdir64(self.handle) else {
+            let record = comptime if build::macos {
+                readdir(self.handle)
+            } else {
+                readdir64(self.handle)
+            };
+            let core::Option::Some(raw) = record else {
                 if *code != 0 {
                     return core::Result::Err(io::Error::Read(*code));
                 }
                 break;
             };
             let length = usize(*ffi::cast::<u16>(ffi::offset(raw, 16isize)));
-            if length < 20 {
+            // Darwin inserts d_namlen between d_reclen and d_type.
+            let start = if build::macos {
+                21usize
+            } else {
+                19usize
+            };
+            if length <= start {
                 return core::Result::Err(io::Error::InvalidCount());
             }
-            let core::Option::Some(name) = ffi::c_str(ffi::offset(raw, 19isize), length - 19) else {
+            let core::Option::Some(name) = ffi::c_str(
+                ffi::offset(raw, isize(start)),
+                length - start
+            ) else {
                 return core::Result::Err(io::Error::InvalidCount());
             };
             if name.len() > 0 && name[0] == 46 && (name.len() == 1 || (name
@@ -292,7 +313,7 @@ impl ReadDir {
             let core::Option::Some(text) = mem::try_string_in(mem::allocator(), name) else {
                 return core::Result::Err(io::Error::InvalidInput());
             };
-            let kind = classify(*ffi::offset(raw, 18isize));
+            let kind = classify(*ffi::offset(raw, isize(start) - 1isize));
             return core::Result::Ok(core::Option::Some(Entry(text, kind)));
         }
         core::Result::Ok(core::Option::<Entry>::None())

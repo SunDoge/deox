@@ -19,7 +19,7 @@ pub fn worker() -> Option<PathBuf> {
     crate::link::worker(option_env!("DEOX_DEBUG_WORKER")?)
 }
 
-// A single file for all IR and a pipe of ordered ELF records. The worker
+// A single file for all IR and a pipe of ordered native object records. The worker
 // does not publish results until all modules have passed verification.
 fn batch(worker: &Path, path: &Path, missing: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     if missing.is_empty() {
@@ -51,7 +51,7 @@ fn batch(worker: &Path, path: &Path, missing: &[&str]) -> Result<Vec<Vec<u8>>, S
         let (object, rest) = rest
             .split_at_checked(u64::from_ne_bytes(*len) as usize)
             .ok_or(bad)?;
-        if !object.starts_with(b"\x7fELF") {
+        if !crate::cache::native_object(object) {
             return Err(bad.into());
         }
         result.push(object.to_vec());
@@ -277,15 +277,21 @@ impl Codegen<'_> {
                 fs::write(output, crate::backend::archive(&[&data])?).map_err(|e| e.to_string())?;
             }
             (Emit::Obj, true) => {
-                let status = Command::new("ld.lld")
-                    .args(["-r", "--whole-archive"])
+                let (linker, load) = if cfg!(target_os = "macos") {
+                    ("/usr/bin/ld", &["-arch", "arm64", "-force_load"][..])
+                } else {
+                    ("ld.lld", &["--whole-archive"][..])
+                };
+                let status = Command::new(linker)
+                    .arg("-r")
+                    .args(load)
                     .arg(obj)
                     .arg("-o")
                     .arg(output)
                     .status()
-                    .map_err(|e| format!("ld.lld: {e}"))?;
+                    .map_err(|e| format!("{linker}: {e}"))?;
                 if !status.success() {
-                    return Err(format!("ld.lld failed ({status})"));
+                    return Err(format!("{linker} failed ({status})"));
                 }
             }
             _ => fs::rename(obj, output).map_err(|e| e.to_string())?,

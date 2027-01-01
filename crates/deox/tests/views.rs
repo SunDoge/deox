@@ -21,7 +21,11 @@ fn native(label: &str, src: &str, trap: bool) {
         );
         let status = Command::new(&exe).current_dir(&dir).status().unwrap();
         if trap {
-            assert_eq!(status.signal(), Some(4), "{label} {opt}")
+            assert_eq!(
+                status.signal(),
+                Some(if cfg!(target_arch = "aarch64") { 5 } else { 4 }),
+                "{label} {opt}"
+            )
         } else {
             assert_eq!(status.code(), Some(42))
         }

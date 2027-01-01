@@ -119,7 +119,12 @@ pub fn archive(objects: &[&[u8]]) -> Result<Vec<u8>, String> {
         .enumerate()
         .map(|(i, &obj)| NewArchiveMember::new(obj, &DEFAULT_OBJECT_READER, format!("unit{i}.o")))
         .collect::<Vec<_>>();
-    write_archive_to_stream(&mut output, &members, ArchiveKind::Gnu, false, None)
+    let kind = if cfg!(target_os = "macos") {
+        ArchiveKind::Darwin
+    } else {
+        ArchiveKind::Gnu
+    };
+    write_archive_to_stream(&mut output, &members, kind, false, None)
         .map_err(|e| format!("LLVM object archive: {e}"))?;
     Ok(output.into_inner())
 }
@@ -167,7 +172,7 @@ pub fn library(
     if !archive_output {
         return fs::rename(obj, output).map_err(|e| e.to_string());
     }
-    if cfg!(target_os = "linux") {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
         let data = fs::read(obj).map_err(|e| e.to_string())?;
         fs::write(output, archive(&[&data])?).map_err(|e| e.to_string())?;
     } else {
@@ -231,14 +236,37 @@ fn optimize_unit(input: &Path, code: &str) -> Result<Vec<u8>, String> {
     Ok(result.stdout)
 }
 
+// On Darwin the Clang driver also discovers the SDK and deployment target.
+// For a single uncached module pay that startup cost only once. Keep trace
+// sources and external link inputs on the separate compilation path.
+fn combined(dir: Option<&Path>, options: Link) -> bool {
+    cfg!(target_os = "macos") && dir.is_none() && !options.trace && options.inputs.is_empty()
+}
+
+fn compile_and_link(
+    ir: &Path,
+    output: &Path,
+    opt: &str,
+    options: Link,
+    timer: &mut Timer,
+) -> Result<(), String> {
+    let mut cc = Command::new("clang");
+    cc.args(["-Wno-override-module", opt]).arg(ir);
+    link_inputs(&mut cc, ir, options)?;
+    clang(cc.arg("-o").arg(output))?;
+    timer.mark("LLVM codegen + link");
+    Ok(())
+}
+
 pub fn optimized(
     sources: &deox_compiler::Sources,
     ir: &Path,
-    trace: bool,
+    output: &Path,
+    options: Link,
     dir: Option<&Path>,
     requested: Option<usize>,
     timer: &mut Timer,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<(), String> {
     use crate::partition::{Mode, partition};
     use std::thread;
     let jobs =
@@ -253,20 +281,24 @@ pub fn optimized(
     let cache = crate::cache::Units::new(
         dir,
         sources,
-        trace,
+        options.trace,
         &format!("LLVM optimized {policy} {jobs}"),
         "clang".as_ref(),
         "-O2",
     );
     if let Some(paths) = cache.restore(ir, timer) {
-        return Ok(paths);
+        return link(ir, &paths, output, options, dir, timer);
     }
-    let code = sources.native_ir(timer, trace, false)?;
+    let code = sources.native_ir(timer, options.trace, false)?;
     let count = if requested.is_some() {
         jobs
     } else {
         jobs.min(code.len().div_ceil(1024 * 1024))
     };
+    if count == 1 && combined(dir, options) {
+        fs::write(ir, code).map_err(|e| e.to_string())?;
+        return compile_and_link(ir, output, "-O2", options, timer);
+    }
     let units = if count > 1 {
         let units = partition(&code, Mode::Optimized(count))
             .ok_or("unexpected generated function format")?;
@@ -275,7 +307,7 @@ pub fn optimized(
     } else {
         vec![code]
     };
-    cache.compile(
+    let objects = cache.compile(
         ir,
         &units,
         crate::cache::Batch::Optimized,
@@ -299,7 +331,8 @@ pub fn optimized(
                     .collect()
             })
         },
-    )
+    )?;
+    link(ir, &objects, output, options, dir, timer)
 }
 
 pub fn build(
@@ -334,6 +367,9 @@ pub fn build(
         }
     }
     if llvm {
+        if combined(cache, options) {
+            return compile_and_link(ir, output, opt, options, timer);
+        }
         objects.codegen(
             "LLVM codegen",
             std::ffi::OsStr::new("clang"),
@@ -371,7 +407,10 @@ pub fn link(
         return Ok(());
     }
     let mut cc = Command::new("clang");
-    if crate::link::packed(objects) {
+    if cfg!(target_os = "macos") && crate::link::packed(objects) {
+        cc.args(["-Xlinker", "-force_load", "-Xlinker"])
+            .arg(&objects[0]);
+    } else if crate::link::packed(objects) {
         cc.arg("-Wl,--whole-archive")
             .args(objects)
             .arg("-Wl,--no-whole-archive");

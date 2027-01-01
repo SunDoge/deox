@@ -686,7 +686,10 @@ fn named_libraries_relink_without_invalidating_the_object_cache() {
         (&["--lib-dir", "main.dx"], "not a directory"),
         (&["-L", "absent"], "cannot resolve --lib-dir"),
         (&["--emit=obj", "-lz"], "executable output"),
-        (&["--framework", "Foundation"], "macOS target"),
+        (
+            &["--target", "x86_64-linux-musl", "--framework", "Foundation"],
+            "macOS target",
+        ),
     ] {
         let args = [&["build", "main.dx"][..], args].concat();
         let out = case.run(DX, &args, 1);

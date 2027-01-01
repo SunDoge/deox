@@ -1,13 +1,12 @@
 [workspace]
 name = "deox"
 channels = ["conda-forge"]
-platforms = ["linux-64"]
+platforms = ["linux-64", "osx-arm64"]
 
 [dependencies]
 llvmdev = "23.1.*"
 clang = "23.1.*"
 llvm-tools = "23.1.*"
-zig = "0.17.1.*"
 wasmtime-py = "51.*"
 nodejs = "26.*"
 typescript = "7.*"

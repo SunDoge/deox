@@ -447,15 +447,15 @@ fn run(
             let objects = codegen.compile(&sources, &ir, plan.strategy, &mut timer)?;
             backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
         } else if optimized {
-            let objects = backend::optimized(
+            backend::optimized(
                 &sources,
                 &ir,
-                trace,
+                &file,
+                options,
                 cache.as_deref(),
                 b.codegen_units,
                 &mut timer,
             )?;
-            backend::link(&ir, &objects, &file, options, cache.as_deref(), &mut timer)?;
         } else {
             let index = cache
                 .as_deref()

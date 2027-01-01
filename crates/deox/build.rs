@@ -6,13 +6,20 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 fn plan() -> Option<String> {
     let prefix = PathBuf::from(env::var_os("CONDA_PREFIX")?);
-    if !prefix.is_absolute() || env::var("TARGET").ok()? != "x86_64-unknown-linux-gnu" {
+    let target = env::var("TARGET").ok()?;
+    let darwin = cfg!(target_os = "macos");
+    let supported = if darwin {
+        target == "aarch64-apple-darwin" && env::var("HOST").ok()? == target
+    } else {
+        target == "x86_64-unknown-linux-gnu"
+    };
+    if !prefix.is_absolute() || !supported {
         return None;
     }
     let bin = prefix.join("bin");
     let clang = bin.join("clang");
-    let config = bin.join("x86_64-conda-linux-gnu-clang.cfg");
-    let ld = bin.join("x86_64-conda-linux-gnu-ld");
+    let config = bin.join(toolchain::CONFIG);
+    let ld = bin.join(toolchain::LINKER);
     for name in toolchain::FILES {
         let f = bin.join(name);
         println!("cargo:rerun-if-changed={}", f.display());
@@ -21,15 +28,13 @@ fn plan() -> Option<String> {
         }
     }
     let out = Command::new(&clang)
-        .args([
-            "-###",
-            "/dev/null",
-            "-Wl,--as-needed",
-            "-lm",
-            "-lpthread",
-            "-o",
-            "DEOX_OUTPUT",
-        ])
+        .args(["-###", "/dev/null"])
+        .args(if darwin {
+            &["-lm"][..]
+        } else {
+            &["-Wl,--as-needed", "-lm", "-lpthread"][..]
+        })
+        .args(["-o", "DEOX_OUTPUT"])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -42,6 +47,14 @@ fn plan() -> Option<String> {
         return None;
     }
     let args = toolchain::link_args(&log, &ld)?;
+    if darwin {
+        let sdk = args.windows(2).find(|pair| pair[0] == "-syslibroot")?[1];
+        let settings = PathBuf::from(sdk).join("SDKSettings.json");
+        if !settings.is_file() {
+            return None;
+        }
+        println!("cargo:rerun-if-changed={}", settings.display());
+    }
     Some(format!(
         "{}\n{}",
         toolchain::identity(&bin)?,
@@ -62,9 +75,17 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=src/debug_llvm.c");
     println!("cargo:rerun-if-changed=../../pixi.lock");
-    let args = if custom { None } else { plan() };
+    let darwin = env::var("TARGET").as_deref() == Ok("aarch64-apple-darwin");
+    let args = if custom || darwin && dist {
+        None
+    } else {
+        plan()
+    };
     println!("cargo:rerun-if-env-changed=CARGO_HOME");
-    if !dist && let Some(path) = wild() {
+    if !dist
+        && !darwin
+        && let Some(path) = wild()
+    {
         println!("cargo:rerun-if-changed={}", path.display());
         println!("cargo:rustc-env=DEOX_WILD={}", path.display());
     }
@@ -79,7 +100,15 @@ fn main() {
         println!("cargo:rustc-env={key}={}", name.to_string_lossy());
     };
     if args.is_some()
+        && !darwin
         && let Some(worker) = debug_worker()
+    {
+        register("DEOX_DEBUG_WORKER", worker);
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if darwin
+        && args.is_some()
+        && let Some(worker) = darwin_worker()
     {
         register("DEOX_DEBUG_WORKER", worker);
     }
@@ -95,6 +124,7 @@ fn main() {
         // Installed components include WASI. The driver checks each file at runtime.
         println!("cargo:rustc-env=DEOX_WASI_RUNTIME=1");
     } else if args.is_some()
+        && !darwin
         && let Some(worker) = wasm_worker()
     {
         register("DEOX_WASM_WORKER", worker);
@@ -107,6 +137,70 @@ fn main() {
         args.filter(|_| !dist).unwrap_or_default(),
     )
     .unwrap();
+}
+
+// Match the deployment target selected by the Pixi driver, including its
+// default when MACOSX_DEPLOYMENT_TARGET is unset.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn darwin_worker() -> Option<PathBuf> {
+    let prefix = PathBuf::from(env::var_os("CONDA_PREFIX")?);
+    let bin = prefix.join("bin");
+    let clang = bin.join("clang");
+    println!(
+        "cargo:rerun-if-changed={}",
+        prefix.join("lib/libLLVMAArch64CodeGen.a").display()
+    );
+    let probe = Command::new(&clang)
+        .args(["-x", "c", "/dev/null", "-S", "-emit-llvm", "-o", "-"])
+        .output()
+        .ok()?;
+    let ir = String::from_utf8(probe.stdout).ok()?;
+    let triple = ir
+        .lines()
+        .find_map(|line| line.strip_prefix("target triple = "))?;
+    if !probe.status.success() || !triple.starts_with("\"arm64-apple-macosx") {
+        return None;
+    }
+    let config = bin.join("llvm-config");
+    let version = Command::new(&config).arg("--version").output().ok()?;
+    if !version.stdout.starts_with(b"23.1.") {
+        return None;
+    }
+    let flags = Command::new(&config)
+        .args([
+            "--link-static",
+            "--libs",
+            "--system-libs",
+            "aarch64codegen",
+            "irreader",
+        ])
+        .output()
+        .ok()?;
+    if !flags.status.success() {
+        return None;
+    }
+    let worker = PathBuf::from(env::var_os("OUT_DIR")?).join("deox-llc");
+    let result = Command::new(clang)
+        .arg(format!("-DDEOX_TRIPLE={triple}"))
+        .args(["-O2", "src/debug_llvm.c", "-o"])
+        .arg(&worker)
+        .arg("-Wl,-dead_strip")
+        .args(String::from_utf8_lossy(&flags.stdout).split_whitespace())
+        .arg("-lc++")
+        .output()
+        .ok()?;
+    if !result.status.success() {
+        println!(
+            "cargo:warning=Apple LLVM worker disabled: {}",
+            String::from_utf8_lossy(&result.stderr)
+                .lines()
+                .take(5)
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        return None;
+    }
+    Some(worker)
 }
 
 // Build against the pinned LLVM archives, but link the worker against the
@@ -245,7 +339,13 @@ fn wasm_worker() -> Option<PathBuf> {
 // Ask Zig to prepare the pinned WASI runtime once, including compiler-rt.
 // Only copy known files, never replay commands from the driver log.
 fn wasi_runtime() -> Option<()> {
-    let zig = PathBuf::from(env::var_os("CONDA_PREFIX")?).join("bin/zig");
+    println!("cargo:rerun-if-env-changed=PATH");
+    println!("cargo:rerun-if-changed=../../mise.toml");
+    let zig = env::split_paths(&env::var_os("PATH")?)
+        .map(|dir| dir.join("zig"))
+        .find(|path| path.is_file())?
+        .canonicalize()
+        .ok()?;
     println!("cargo:rerun-if-changed={}", zig.display());
     println!("cargo:rerun-if-env-changed=ZIG_LIB_DIR");
     if env::var_os("ZIG_LIB_DIR").is_some() {

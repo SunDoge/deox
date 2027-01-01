@@ -1,5 +1,5 @@
 // Isolated LLVM 23 worker. Input records are length + IR + NUL, output
-// records are length + ELF, both in request order with native u64 lengths.
+// records are length + native object, both in request order with native u64 lengths.
 #include <llvm-c/Analysis.h>
 #include <llvm-c/Core.h>
 #include <llvm-c/IRReader.h>
@@ -13,7 +13,13 @@
 #include <unistd.h>
 
 enum { MAX_UNITS = 4096, MAX_THREADS = 24 };
+#ifdef __APPLE__
+static const char *triple = DEOX_TRIPLE;
+static const char *cpu = "apple-m1";
+#else
 static const char *triple = "x86_64-unknown-linux-gnu";
+static const char *cpu = "x86-64";
+#endif
 static LLVMTargetRef target;
 static struct Job {
     const char *ir;
@@ -35,7 +41,7 @@ static void fail(char *error) {
 static void *compile(void *unused) {
     (void)unused;
     LLVMTargetMachineRef machine = LLVMCreateTargetMachine(
-        target, triple, "x86-64", "", LLVMCodeGenLevelNone,
+        target, triple, cpu, "", LLVMCodeGenLevelNone,
         LLVMRelocPIC, LLVMCodeModelDefault);
     if (!machine) {
         fail(NULL);
@@ -105,10 +111,7 @@ int main(int argc, char **argv) {
         LLVMDisposeMemoryBuffer(input);
         return 2;
     }
-    LLVMInitializeX86TargetInfo();
-    LLVMInitializeX86Target();
-    LLVMInitializeX86TargetMC();
-    LLVMInitializeX86AsmPrinter();
+    if (LLVMInitializeNativeTarget() || LLVMInitializeNativeAsmPrinter()) return 1;
     if (LLVMGetTargetFromTriple(triple, &target, &error)) {
         fail(error);
         return 1;

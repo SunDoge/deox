@@ -135,3 +135,50 @@ fn parallel_search_matches_single_worker_and_handles_errors() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn darwin_directory_entries_and_symlinks() {
+    let dir = std::env::temp_dir().join(format!("dx-dir-{}", std::process::id()));
+    fs::create_dir_all(dir.join("entries")).unwrap();
+    fs::write(dir.join("entries/文件.txt"), "42").unwrap();
+    std::os::unix::fs::symlink("entries/文件.txt", dir.join("alias")).unwrap();
+    fs::write(
+        dir.join("main.dx"),
+        r#"
+        import std::core;
+        import std::fs;
+        import std::str;
+        fn main()->i32 {
+            let core::Result::Ok(dir) = fs::read_dir("entries") else {return 1;};
+            let mut it = dir;
+            let core::Result::Ok(item) = it.next() else {return 2;};
+            let core::Option::Some(entry) = item else {return 3;};
+            assert(str::eq(entry.name.as_bytes(), "文件.txt"));
+            assert(entry.kind is fs::FileType::File);
+            let core::Result::Ok(end) = it.next() else {return 4;};
+            assert(end is core::Option::None);
+            let core::Result::Ok(kind) = fs::file_type("alias") else {return 5;};
+            assert(kind is fs::FileType::Symlink);
+            0
+        }
+    "#,
+    )
+    .unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_deox"))
+            .current_dir(&dir)
+            .args(["build", "main.dx", "-o", "app"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(dir.join("app"))
+            .current_dir(&dir)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

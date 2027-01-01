@@ -363,7 +363,7 @@ fn invalid_integer_operations_trap() {
                     .status()
                     .unwrap()
                     .signal(),
-                Some(4),
+                Some(if cfg!(target_arch = "aarch64") { 5 } else { 4 }),
                 "{expr} {level}"
             );
         }

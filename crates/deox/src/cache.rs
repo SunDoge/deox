@@ -123,6 +123,12 @@ impl<'a> Entries<'a> {
             "CLANG_CONFIG_FILE_SYSTEM_DIR",
             "CLANG_CONFIG_FILE_USER_DIR",
             "CCC_OVERRIDE_OPTIONS",
+            #[cfg(target_os = "macos")]
+            "MACOSX_DEPLOYMENT_TARGET",
+            #[cfg(target_os = "macos")]
+            "SDKROOT",
+            #[cfg(target_os = "macos")]
+            "DEVELOPER_DIR",
             "DEOX_CACHE_EPOCH",
         ] {
             hash.update(&[0]);

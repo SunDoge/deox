@@ -12,12 +12,28 @@ pub const OVERRIDES: &[&str] = &[
     "LIBRARY_PATH",
     "LD_LIBRARY_PATH",
     "DEOX_USE_CLANG_LINK",
+    #[cfg(target_os = "macos")]
+    "MACOSX_DEPLOYMENT_TARGET",
+    #[cfg(target_os = "macos")]
+    "SDKROOT",
+    #[cfg(target_os = "macos")]
+    "DEVELOPER_DIR",
 ];
+#[cfg(target_os = "macos")]
+pub const LINKER: &str = "ld";
+#[cfg(target_os = "macos")]
+pub const CONFIG: &str = "arm64-apple-darwin-clang.cfg";
+#[cfg(not(target_os = "macos"))]
+pub const LINKER: &str = "x86_64-conda-linux-gnu-ld";
+#[cfg(not(target_os = "macos"))]
+pub const CONFIG: &str = "x86_64-conda-linux-gnu-clang.cfg";
 #[cfg_attr(not(unix), allow(dead_code))]
 pub const FILES: &[&str] = &[
     "clang",
-    "x86_64-conda-linux-gnu-ld",
-    "x86_64-conda-linux-gnu-clang.cfg",
+    LINKER,
+    CONFIG,
+    #[cfg(target_os = "macos")]
+    "llvm-config",
 ];
 
 #[cfg(not(unix))]

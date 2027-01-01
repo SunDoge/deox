@@ -30,7 +30,7 @@ def notices(crates, out, *, wasm=False, llvm=True):
             out.write(f"\n--- {label} / {path.name} ---\n{data}\n")
             seen.add(data)
 
-    packages = ("llvmdev", "lld", "zig") if wasm else ("llvmdev",)
+    packages = ("llvmdev", "lld") if wasm else ("llvmdev",)
     for name in packages if llvm else ():
         conda = Path(os.environ["CONDA_PREFIX"]) / "conda-meta"
         record, = conda.glob(f"{name}-[0-9]*.json")
@@ -43,6 +43,16 @@ def notices(crates, out, *, wasm=False, llvm=True):
         for file in files:
             add(name, file)
     if wasm:
+        zig = shutil.which("zig")
+        if not zig:
+            sys.exit("Zig missing from PATH. Run mise install zig and activate mise.")
+        # Official Zig archives put zig at the root, Homebrew uses bin/zig.
+        folder = Path(zig).resolve().parent
+        license_file = (folder.parent if folder.name == "bin" else folder) / "LICENSE"
+        if not license_file.is_file():
+            sys.exit(f"Missing Zig license at {license_file}. Run mise exec -- pixi run package-wasm.")
+        version = sp.check_output([zig, "version"], text=True).strip()
+        add(f"Zig {version}", license_file)
         return
     # lib/collections.dx is part of the embedded standard library. Its
     # third-party notices are not discoverable through the Cargo build.

@@ -140,6 +140,10 @@ jobs:
         with:
           ref: ${{ needs.release.outputs.revision }}
           persist-credentials: false
+      - &install-zig
+        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+        with:
+          install_args: zig
       - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         with:
           pixi-version: v0.85.0
@@ -179,6 +183,7 @@ jobs:
         target: [aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-gnu]
     steps:
       - *checkout-tag
+      - *install-zig
       - *install-anvix
       - name: Install cross toolchain
         working-directory: ${{ runner.temp }}
@@ -186,18 +191,13 @@ jobs:
           rustup target add '${{ matrix.target }}'
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends llvm-18
-          curl -fsSL --retry 3 -o zig.tar.xz \
-            https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
           curl -fsSL --retry 3 -o cargo-zigbuild.tar.xz \
             https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.24.1/cargo-zigbuild-x86_64-unknown-linux-gnu.tar.xz
           sha256sum --check <<'CHECKSUMS'
-          3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz
           32581c8e13f27a807bb244aaaac870522f5b51263c766cf77b1a99771ce9fa5c  cargo-zigbuild.tar.xz
           CHECKSUMS
-          tar -xf zig.tar.xz
           tar -xf cargo-zigbuild.tar.xz
           echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/zig-x86_64-linux-0.17.1" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/cargo-zigbuild-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
       - run: python3 -B scripts/dist/cross.py package ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

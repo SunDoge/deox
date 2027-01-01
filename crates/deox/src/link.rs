@@ -29,6 +29,13 @@ fn plan() -> Option<&'static str> {
     {
         return None;
     }
+    #[cfg(target_os = "macos")]
+    {
+        let sdk = args.skip_while(|arg| *arg != "-syslibroot").nth(1)?;
+        if !Path::new(sdk).join("SDKSettings.json").is_file() {
+            return None;
+        }
+    }
     Some(PLAN.split_once('\n')?.1)
 }
 pub fn pinned() -> bool {
@@ -123,6 +130,9 @@ pub fn direct(
     };
     for arg in args {
         match arg {
+            "/dev/null" if cfg!(target_os = "macos") && packed(objects) => {
+                cmd.arg("-force_load").args(objects)
+            }
             "/dev/null" if packed(objects) => cmd
                 .arg("--whole-archive")
                 .args(objects)
@@ -199,7 +209,7 @@ fn restore(k: &cache::Snapshot, out: &Path, previous: Option<&Path>) -> Option<(
     }
     let saved = &rest[end + 1..];
     let bytes;
-    let elf = if saved.len() == 32 {
+    let executable = if saved.len() == 32 {
         let path = previous?;
         if !path.symlink_metadata().ok()?.is_file() {
             return None;
@@ -212,7 +222,7 @@ fn restore(k: &cache::Snapshot, out: &Path, previous: Option<&Path>) -> Option<(
     } else {
         saved
     };
-    if !elf.starts_with(b"\x7fELF") {
+    if !cache::native_object(executable) {
         return None;
     }
     let mut options = fs::OpenOptions::new();
@@ -222,12 +232,60 @@ fn restore(k: &cache::Snapshot, out: &Path, previous: Option<&Path>) -> Option<(
         options.mode(0o777);
     }
     let mut f = options.write(true).create_new(true).open(out).ok()?;
-    if f.write_all(elf).is_err() {
+    if f.write_all(executable).is_err() {
         let _ = fs::remove_file(out);
         return None;
     }
     Some(())
 }
+// ld64 emits a version followed by tagged, NUL-terminated paths. A failed
+// library lookup also matters: a new file there could shadow an existing input.
+fn darwin_paths(data: &[u8], objects: &[PathBuf], out: &Path) -> Option<String> {
+    let mut records = data
+        .strip_prefix(&[0])?
+        .strip_suffix(&[0])?
+        .split(|&b| b == 0);
+    records.next()?.strip_prefix(b"@(#)PROGRAM:ld")?;
+    let objects = objects
+        .iter()
+        .map(std::path::absolute)
+        .collect::<Result<std::collections::HashSet<_>, _>>()
+        .ok()?;
+    let mut deps = std::collections::BTreeSet::new();
+    let mut output_seen = false;
+    let mut input_seen = false;
+    for record in records {
+        let (&tag, bytes) = record.split_first()?;
+        let name = std::str::from_utf8(bytes).ok()?;
+        if name.contains(['\n', '\r']) {
+            return None;
+        }
+        let path = Path::new(name);
+        match tag {
+            0x10 if path.is_absolute() => {
+                if !objects.contains(path) {
+                    deps.insert(path);
+                    input_seen = true;
+                }
+            }
+            0x11 if path.is_absolute() && !path.try_exists().ok()? => {
+                deps.insert(path.ancestors().skip(1).find(|p| p.is_dir())?);
+            }
+            0x40 if path == out => output_seen = true,
+            _ => return None,
+        }
+    }
+    if !output_seen || !input_seen {
+        return None;
+    }
+    let mut paths = String::new();
+    for p in deps {
+        paths.push_str(p.to_str()?);
+        paths.push('\n');
+    }
+    Some(paths)
+}
+
 fn save(
     k: &cache::Snapshot,
     depfile: &Path,
@@ -235,28 +293,33 @@ fn save(
     out: &Path,
     compact: bool,
 ) -> Option<()> {
-    let rules = fs::read_to_string(depfile).ok()?.replace("\\\n", " ");
-    let line = rules
-        .lines()
-        .next()?
-        .strip_prefix(out.to_str()?)?
-        .strip_prefix(':')?;
-    if line.contains('\\') {
-        return None;
-    }
-    let deps = line
-        .split_ascii_whitespace()
-        .map(Path::new)
-        .filter(|p| !objects.iter().any(|o| o == p))
-        .collect::<std::collections::BTreeSet<_>>();
-    if deps.is_empty() || deps.iter().any(|p| !p.is_absolute()) {
-        return None;
-    }
-    let mut paths = String::new();
-    for p in deps {
-        paths.push_str(p.to_str()?);
-        paths.push('\n')
-    }
+    let paths = if cfg!(target_os = "macos") {
+        darwin_paths(&fs::read(depfile).ok()?, objects, out)?
+    } else {
+        let rules = fs::read_to_string(depfile).ok()?.replace("\\\n", " ");
+        let line = rules
+            .lines()
+            .next()?
+            .strip_prefix(out.to_str()?)?
+            .strip_prefix(':')?;
+        if line.contains('\\') {
+            return None;
+        }
+        let deps = line
+            .split_ascii_whitespace()
+            .map(Path::new)
+            .filter(|p| !objects.iter().any(|o| o == p))
+            .collect::<std::collections::BTreeSet<_>>();
+        if deps.is_empty() || deps.iter().any(|p| !p.is_absolute()) {
+            return None;
+        }
+        let mut paths = String::new();
+        for p in deps {
+            paths.push_str(p.to_str()?);
+            paths.push('\n')
+        }
+        paths
+    };
     let mut data = fingerprint(paths.as_bytes())?.as_bytes().to_vec();
     data.extend_from_slice(paths.as_bytes());
     data.push(0);
@@ -283,7 +346,11 @@ fn run(
         if restore(k, out, previous).is_some() {
             return Ok(true);
         }
-        cmd.arg(format!("--dependency-file={}", deps.display()));
+        if cfg!(target_os = "macos") {
+            cmd.arg("-dependency_info").arg(&deps);
+        } else {
+            cmd.arg(format!("--dependency-file={}", deps.display()));
+        }
     }
     let status = cmd.status().map_err(|e| format!("linker: {e}"))?;
     if !status.success() {

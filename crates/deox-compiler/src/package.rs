@@ -93,15 +93,21 @@ impl Package {
     }
 
     pub fn discover(entry: &Path) -> Result<Self, String> {
-        let file = entry
-            .canonicalize()
-            .unwrap_or_else(|_| std::path::absolute(entry).unwrap_or_else(|_| entry.to_owned()));
-        let dir = file.parent().unwrap_or(Path::new("."));
-        if let Some(root) = Self::manifest_dir(dir) {
+        // An in-memory entry may not exist. Resolve its parent so that
+        // imports under aliases such as /var and /private/var agree.
+        let dir = match entry.canonicalize() {
+            Ok(file) => file.parent().unwrap_or(Path::new(".")).to_owned(),
+            Err(_) => {
+                let file = std::path::absolute(entry).unwrap_or_else(|_| entry.to_owned());
+                let parent = file.parent().unwrap_or(Path::new("."));
+                parent.canonicalize().unwrap_or_else(|_| parent.to_owned())
+            }
+        };
+        if let Some(root) = Self::manifest_dir(&dir) {
             Self::load(root)
         } else {
             Ok(Self {
-                root: dir.to_owned(),
+                root: dir,
                 ..Default::default()
             })
         }

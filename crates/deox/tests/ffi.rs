@@ -399,7 +399,11 @@ fn native_library_and_rust_abi_share_a_checked_snapshot() {
         );
         let data = fs::read(root.join("library")).unwrap();
         assert!(data.starts_with(if emit == "obj" {
-            b"\x7fELF"
+            if cfg!(target_os = "macos") {
+                b"\xcf\xfa\xed\xfe"
+            } else {
+                b"\x7fELF"
+            }
         } else {
             b"!<arch>\n"
         }));

@@ -1,5 +1,5 @@
 //! One checksummed snapshot per entry point. Keep the last indexed archive
-//! and each member's IR key together. An edit can borrow unchanged ELF bytes
+//! and each member's IR key together. An edit can borrow unchanged native object bytes
 //! directly from the snapshot, without materializing N files for the linker.
 use super::{Codegen, Mode, batch};
 use crate::backend::archive;
@@ -58,7 +58,7 @@ impl<'a> Snapshot<'a> {
         let mut objects = HashMap::with_capacity(self.keys.len());
         for key in self.keys {
             let bytes = members.next()?.ok()?.data(self.archive).ok()?;
-            if !bytes.starts_with(b"\x7fELF") {
+            if !crate::cache::native_object(bytes) {
                 return None;
             }
             objects.insert(Hash::from_bytes(*key), bytes);
@@ -67,7 +67,7 @@ impl<'a> Snapshot<'a> {
     }
 
     // Edits to constants often leave member sizes and defined symbols intact.
-    // In that case every offset and symbol in the GNU index is still valid.
+    // In that case every offset and symbol in the archive index is still valid.
     // Rebuild normally on a changed layout, symbol list or member count.
     fn replace_members(&self, keys: &[[u8; 32]], objects: &[&[u8]]) -> Option<Vec<u8>> {
         if self.keys.len() != keys.len() {

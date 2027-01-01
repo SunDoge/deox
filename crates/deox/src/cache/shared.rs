@@ -1,5 +1,5 @@
 //! A global action maps a complete LLVM unit and its toolchain to the digest
-//! of one ELF object. Never relocate source paths or frontend identifiers.
+//! of one native object. Never relocate source paths or frontend identifiers.
 use super::{Entries, default_dir, file_identity, publish, read_entry};
 use blake3::Hash;
 use std::{
@@ -62,7 +62,7 @@ impl Store {
         let digest = Hash::from_bytes(read_entry(&action)?.try_into().ok()?);
         let blob = self.blob(&digest);
         let bytes = read_entry(&blob)?;
-        if !bytes.starts_with(b"\x7fELF") || blake3::hash(&bytes) != digest {
+        if !crate::cache::native_object(&bytes) || blake3::hash(&bytes) != digest {
             return None;
         }
         touch(&action);

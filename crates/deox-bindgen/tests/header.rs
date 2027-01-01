@@ -132,7 +132,14 @@ fn selected_layouts_and_integer_constants_follow_the_target() {
     )
     .unwrap();
     for (target, triple, size, long, offset) in [
-        ("native", "x86_64-unknown-linux-gnu", 40, 8, 16),
+        (
+            "native",
+            deox_compiler::target::HOST.rust,
+            40,
+            size_of::<std::ffi::c_long>(),
+            16,
+        ),
+        ("x86_64-linux-gnu", "x86_64-unknown-linux-gnu", 40, 8, 16),
         ("aarch64-macos", "aarch64-apple-darwin", 40, 8, 16),
         ("x86_64-windows-gnu", "x86_64-pc-windows-gnu", 40, 4, 16),
         ("wasm32-wasi", "wasm32-wasip1", 24, 4, 12),

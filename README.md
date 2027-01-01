@@ -140,10 +140,14 @@ CLI 由 usage-rs 解析。运行 `target/debug/deox build --help` 查看输出�
 
 ## 开发与验收
 
-主机需有 Pixi 和 Rust 稳定版工具链（本次使用 1.101.0）。Pixi 根据锁文件安装 LLVM 开发库、Clang、LLVM 工具 23.1.7 和 Zig 0.17.1。编译器从 PATH 调用 clang，在 Pixi 环境内可确保版本一致。
+在 Linux x86-64 或 Apple Silicon macOS 上安装 Pixi、mise 和 Rust 稳定版工具链。Pixi 管理 LLVM 23.1、Clang 和 LLD，mise 管理 Zig 0.17.1。以下命令假设已在 shell 中激活 mise。未激活时，可用 `mise exec -- pixi run build` 等方式运行任务。
 
 ```sh
+mise install zig
 pixi install --locked
+pixi run zig version
+pixi run build
+# Linux x86-64 完整验收
 pixi run verify
 ```
 
@@ -240,7 +244,9 @@ target/resources
 
 运行 `pixi run gui-bench` 对比 Deox 和 Cargo 的空缓存构建、无改动、文案和逻辑编辑，包含[逐次启动应用的测量](spec/gui.md)。
 
-主机有 Python 3 时运行 `pixi run bench`。使用 release 版 deox 编译 pick，分别记录 O0 和 O2 的首次进程启动和随后五次独立进程的端到端耗时及中位数。每次检查退出码，计时不包括 Cargo 构建、Pixi 启动或运行产物。没有清空操作系统文件缓存。[原始样本和机器信息](spec/baseline.txt)仅供同环境对照。
+Apple Silicon 上用 `pixi run build` 构建的开发版在默认 `-O0` 下使用 LLVM Debug Worker 生成 Mach-O 目标文件。运行 `pixi run target/debug/deox build examples/pick.dx --cache-dir target/objects --timings -o target/pick`，首次编译可见 `LLVM debug codegen`，重复执行可见 `executable cache hit`。通过 `--backend=llvm` 显式选择 Clang 或使用其他优化等级时，无缓存的单模块构建可以在一次 Clang 调用中完成代码生成和链接。详见[链接复用](spec/incremental.md#链接复用)。
+
+运行 `pixi run bench`。使用 release 版 deox 编译 pick，分别记录 O0 和 O2 的首次进程启动和随后五次独立进程的端到端耗时及中位数。每次检查退出码，计时不包括 Cargo 构建、Pixi 启动或运行产物。没有清空操作系统文件缓存。[原始样本和机器信息](spec/baseline.txt)仅供同环境对照。
 
 ## 可选内存诊断
 

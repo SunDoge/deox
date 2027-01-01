@@ -1,8 +1,9 @@
 # 使用 Zig CC 交叉编译
 
-Deox 编译器在 Linux x86-64 主机上运行。Pixi 锁定了 LLVM 23 和 Zig 0.17.1。项目根目录下执行以下命令即可生成静态链接的 AArch64 Linux 程序。
+Deox 编译器在 Linux x86-64 主机上运行。Pixi 管理 LLVM 23，mise 管理 Zig 0.17.1。激活 mise 后，在项目根目录下执行以下命令即可生成静态链接的 AArch64 Linux 程序。
 
 ```sh
+mise install zig
 pixi install --locked
 pixi run build
 pixi run target/debug/deox targets
