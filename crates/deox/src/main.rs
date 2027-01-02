@@ -3,6 +3,7 @@ mod cache;
 mod cli;
 mod cross;
 mod debug;
+mod dylib;
 mod formatter;
 mod headers;
 mod link;
@@ -271,7 +272,7 @@ fn run(
         && target.is_none()
         && opt == "-O0"
         && b.sanitize.is_none()
-        && matches!(emit, Emit::Exe | Emit::Obj | Emit::Staticlib);
+        && matches!(emit, Emit::Exe | Emit::Obj | Emit::Staticlib | Emit::Cdylib);
     let worker = native_debug.then(debug::worker).flatten();
     if b.function_cache && (b.cache.cache_dir.is_none() || worker.is_none()) {
         return Err(
@@ -281,17 +282,27 @@ fn run(
     if b.sanitize.is_some() && (emit != Emit::Exe || backend != Backend::Llvm) {
         return Err("--sanitize requires an LLVM executable build".into());
     }
-    if !b.libraries.is_empty() && emit != Emit::Exe {
+    if !b.libraries.is_empty() && !matches!(emit, Emit::Exe | Emit::Cdylib) {
         return Err(
-            "link options require executable output (--link, --lib, --lib-dir or --framework)"
+            "link options require executable output or cdylib (--link, --lib, --lib-dir or --framework)"
                 .into(),
         );
     }
-    let library = matches!(emit, Emit::Obj | Emit::Staticlib);
+    let library = matches!(emit, Emit::Obj | Emit::Staticlib | Emit::Cdylib);
     if b.rust_bindings.is_some() && (!library || target.is_some()) {
-        return Err("--rust-bindings requires native --emit obj or --emit staticlib".into());
+        return Err(
+            "--rust-bindings requires native --emit obj or --emit staticlib or --emit cdylib"
+                .into(),
+        );
     }
-    if library && (trace || backend != Backend::Llvm) {
+    if b.c_header.is_some() && !library {
+        return Err("--c-header requires --emit obj, staticlib or cdylib".into());
+    }
+    let platform = target.unwrap_or(deox_compiler::target::HOST);
+    if platform.wasm() && emit == Emit::Cdylib {
+        return Err("cdylib requires a native platform target".into());
+    }
+    if (library || emit == Emit::CHeader) && (trace || backend != Backend::Llvm) {
         return Err("library output requires LLVM without --test-trace".into());
     }
     let sources = load(headers.as_deref(), &b.policy)?;
@@ -302,7 +313,9 @@ fn run(
     let debug_codegen = worker.is_some() || plan.strategy == cache::Strategy::Auto;
     let inputs = b.libraries.resolve(target, &sources)?;
     let emit_code = |timer: &mut Timer| {
-        if emit == Emit::Rust {
+        if emit == Emit::CHeader {
+            Ok(sources.c_interface(timer)?.header)
+        } else if emit == Emit::Rust {
             sources.rust_bindings(timer, trace)
         } else if emit == Emit::LlvmIr {
             sources.llvm_ir(timer, trace)
@@ -322,6 +335,9 @@ fn run(
     let dest = output.unwrap_or_else(|| {
         PathBuf::from(match emit {
             Emit::Staticlib => "libdeox.a",
+            Emit::Cdylib if platform.macos() => "libdeox.dylib",
+            Emit::Cdylib if platform.windows() => "deox.dll",
+            Emit::Cdylib => "libdeox.so",
             Emit::Exe if target.is_some_and(|t| t.wasm()) => "a.wasm",
             Emit::Exe if target.unwrap_or(deox_compiler::target::HOST).windows() => "a.exe",
             Emit::Obj if target.unwrap_or(deox_compiler::target::HOST).windows() => "deox.obj",
@@ -342,24 +358,40 @@ fn run(
     if dest.is_dir() {
         return Err("output path is a directory".into());
     }
-    if let Some(path) = &b.rust_bindings {
-        let normalized = |p: &Path| -> io::Result<PathBuf> {
+    let mut outputs = vec![&dest];
+    for (flag, path) in [
+        ("--rust-bindings", &b.rust_bindings),
+        ("--c-header", &b.c_header),
+    ] {
+        let Some(path) = path else { continue };
+        let normalize = |p: &Path| -> io::Result<PathBuf> {
             let parent = p
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            Ok(parent.canonicalize()?.join(
-                p.file_name()
-                    .ok_or_else(|| io::Error::other("missing filename"))?,
-            ))
+            let name = p
+                .file_name()
+                .ok_or_else(|| io::Error::other("missing filename"))?;
+            Ok(parent
+                .canonicalize()?
+                .join(if cfg!(target_os = "macos") || cfg!(windows) {
+                    name.to_ascii_lowercase()
+                } else {
+                    name.to_owned()
+                }))
         };
-        if path.is_dir()
-            || normalized(path).context(OutputSnafu { path })?
-                == normalized(&dest).context(OutputSnafu { path: &dest })?
-            || path.canonicalize().ok() == Some(fs::canonicalize(src)?)
-        {
-            return Err("--rust-bindings requires a distinct output file".into());
+        let key = normalize(path).context(OutputSnafu { path })?;
+        let mut conflict = path.is_dir()
+            || path
+                .canonicalize()
+                .is_ok_and(|p| inputs.link.contains(&p) || Some(p) == fs::canonicalize(src).ok());
+        for other in &outputs {
+            conflict |= normalize(other).context(OutputSnafu { path: other })? == key;
         }
+        if conflict {
+            return Err(format!("{flag} requires a distinct output file").into());
+        }
+        outputs.push(path);
     }
     let dir = dest
         .parent()
@@ -367,62 +399,70 @@ fn run(
         .join(format!(".deox-{}", std::process::id()));
     fs::create_dir(&dir).context(OutputSnafu { path: &dest })?;
     let tmp = Scratch(dir);
-    let file = tmp.0.join("output");
+    let file = if emit == Emit::Cdylib {
+        // PE stores the output basename in its export directory.
+        let dir = tmp.0.join("shared");
+        fs::create_dir(&dir)?;
+        dir.join(dest.file_name().ok_or("missing library filename")?)
+    } else {
+        tmp.0.join("output")
+    };
+    let mut bindings = deox_compiler::LibraryBindings {
+        rust: b.rust_bindings.as_ref().map(|_| String::new()),
+        c: (b.c_header.is_some() || emit == Emit::Cdylib).then(deox_compiler::CInterface::default),
+    };
+    let codegen_emit = if emit == Emit::Cdylib {
+        Emit::Obj
+    } else {
+        emit
+    };
+    let artifact = if emit == Emit::Cdylib {
+        tmp.0.join("pic.o")
+    } else {
+        file.clone()
+    };
+    let zig = b
+        .zig
+        .clone()
+        .or_else(|| std::env::var_os("DEOX_ZIG").map(PathBuf::from));
     if dest.canonicalize().is_ok_and(|d| inputs.link.contains(&d)) {
         return Err("output would overwrite link input".into());
     }
     if let Some(target) = target
         && (library || emit == Emit::Exe)
     {
-        let zig = b
-            .zig
-            .clone()
-            .or_else(|| std::env::var_os("DEOX_ZIG").map(PathBuf::from));
         cross::Cross {
             target,
             wasm_worker: zig.is_none() && target.wasm(),
-            zig: zig.unwrap_or_else(|| "zig".into()),
-            emit,
+            zig: zig.clone().unwrap_or_else(|| "zig".into()),
+            emit: codegen_emit,
             opt,
             cache: cache.as_deref(),
             link: options,
         }
-        .build(&sources, &file, &mut timer)?;
+        .build(&sources, &artifact, &mut bindings, &mut timer)?;
     } else if library {
-        let mut bindings = b.rust_bindings.as_ref().map(|_| String::new());
         if debug_codegen {
             let mut codegen = debug::Codegen {
                 worker: worker.as_deref(),
-                emit,
+                emit: codegen_emit,
                 trace,
                 dir: cache.as_deref(),
-                bindings: bindings.as_mut(),
+                bindings: Some(&mut bindings),
             };
-            codegen.library(&sources, &file, plan.strategy, &mut timer)?;
+            codegen.library(&sources, &artifact, plan.strategy, &mut timer)?;
         } else {
             backend::library(
                 &sources,
-                &file,
+                &artifact,
                 opt,
                 emit == Emit::Staticlib,
                 cache.as_deref(),
-                bindings.as_mut(),
+                Some(&mut bindings),
                 &mut timer,
             )?;
         }
         timer.mark("library");
-        if let (Some(dest), Some(bindings)) = (&b.rust_bindings, bindings) {
-            let data = cache::bindings(&sources, bindings, cache.as_deref(), &mut timer)?;
-            // The generated Rust file may live on another filesystem.
-            // Stage beside its destination so rename stays atomic.
-            let parent = dest.parent().unwrap_or(Path::new("."));
-            let staging = parent.join(format!(".deox-bindings-{}", std::process::id()));
-            fs::create_dir(&staging).context(OutputSnafu { path: dest })?;
-            let sidecar = Scratch(staging);
-            let staged = sidecar.0.join("bindings.rs");
-            fs::write(&staged, data).context(OutputSnafu { path: dest })?;
-            fs::rename(staged, dest).context(OutputSnafu { path: dest })?;
-        }
     } else if emit == Emit::Exe {
         let ir = tmp.0.join("module.ll");
         if let Some(mode) = b.sanitize {
@@ -464,7 +504,14 @@ fn run(
             let obj = ir.with_extension("o");
             if index.as_ref().is_some_and(|k| k.restore(opt, &obj)) {
                 timer.mark("source + object cache hit");
-                backend::link(&ir, &[obj], &file, options, cache.as_deref(), &mut timer)?;
+                backend::link(
+                    &ir,
+                    &link::Objects::Files(vec![obj]),
+                    &file,
+                    options,
+                    cache.as_deref(),
+                    &mut timer,
+                )?;
             } else {
                 let code = sources.native_ir(&mut timer, trace, false)?;
                 fs::write(&ir, &code)?;
@@ -485,6 +532,65 @@ fn run(
     } else {
         let code = emit_code(&mut timer)?;
         fs::write(&file, code)?
+    }
+    if let Some(c) = &mut bindings.c {
+        cache::c_interface(&sources, c, cache.as_deref(), &mut timer)?;
+        if emit == Emit::Cdylib {
+            let mut cc = if let Some(t) = target
+                && cfg!(target_os = "macos")
+                && t.macos()
+            {
+                // Zig's Mach-O linker ignores -exported_symbols_list.
+                let mut cmd = std::process::Command::new("clang");
+                cmd.args(["-target", t.llvm]);
+                cmd
+            } else if let Some(t) = target {
+                let mut cmd = std::process::Command::new(zig.unwrap_or_else(|| "zig".into()));
+                cmd.args(["cc", "-target", t.zig]);
+                cmd
+            } else {
+                std::process::Command::new("clang")
+            };
+            cc.arg(opt).arg(&artifact);
+            dylib::link(
+                cc,
+                platform,
+                &file,
+                &c.symbols,
+                options,
+                sources.uses_std_net(),
+            )?;
+            timer.mark("dynamic link");
+        }
+    }
+    // Stage each sidecar beside its destination, possibly on another filesystem.
+    let mut staged = Vec::new();
+    for (path, data) in [
+        (
+            &b.rust_bindings,
+            bindings
+                .rust
+                .map(|r| cache::bindings(&sources, r, cache.as_deref(), &mut timer))
+                .transpose()?,
+        ),
+        (&b.c_header, bindings.c.map(|c| c.header.into_bytes())),
+    ] {
+        let (Some(path), Some(data)) = (path, data) else {
+            continue;
+        };
+        let parent = path.parent().unwrap_or(Path::new("."));
+        let dir = parent.join(format!(
+            ".deox-bindings-{}-{}",
+            std::process::id(),
+            staged.len()
+        ));
+        fs::create_dir(&dir).context(OutputSnafu { path })?;
+        let sidecar = Scratch(dir);
+        fs::write(sidecar.0.join("data"), data).context(OutputSnafu { path })?;
+        staged.push((sidecar, path));
+    }
+    for (sidecar, path) in staged {
+        fs::rename(sidecar.0.join("data"), path).context(OutputSnafu { path })?;
     }
     fs::rename(file, &dest).context(OutputSnafu { path: &dest })?;
     Ok(())

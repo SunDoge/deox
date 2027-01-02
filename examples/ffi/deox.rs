@@ -13,18 +13,17 @@ pub fn compile(source: &str, library: &str) {
     }
     let release = env::var("OPT_LEVEL").unwrap() != "0";
     let archive = format!("lib{library}.a");
-    for (emit, file) in [
-        ("--emit=staticlib", archive.as_str()),
-        ("--emit=rust", "bindings.rs"),
-    ] {
-        let mut build = Command::new(&compiler);
-        build.args(["build", source]);
+    let build = |emit: &str, file: &str| {
+        let mut cmd = Command::new(&compiler);
+        cmd.args(["build", source, emit]);
         if target != host {
-            build.args(["--target", &target]);
+            cmd.args(["--target", &target]);
+        } else {
+            // The native library and declarations share a checked source snapshot.
+            cmd.arg("--rust-bindings").arg(out.join("bindings.rs"));
         }
-        let status = build
+        let status = cmd
             .args([
-                emit,
                 if release { "-O2" } else { "-O0" },
                 "--profile",
                 if release { "release" } else { "debug" },
@@ -34,6 +33,10 @@ pub fn compile(source: &str, library: &str) {
             .status()
             .expect("set DEOX to the Deox compiler path");
         assert!(status.success(), "deox build failed for {file}");
+    };
+    build("--emit=staticlib", &archive);
+    if target != host {
+        build("--emit=rust", "bindings.rs");
     }
     println!("cargo::rustc-link-search=native={}", out.display());
     println!("cargo::rustc-link-lib=static={library}");

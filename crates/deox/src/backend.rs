@@ -1,3 +1,4 @@
+use crate::link::Objects;
 use ar_archive_writer::{
     ArchiveKind, DEFAULT_OBJECT_READER, NewArchiveMember, write_archive_to_stream,
 };
@@ -135,7 +136,7 @@ pub fn library(
     opt: &str,
     archive_output: bool,
     dir: Option<&Path>,
-    bindings: Option<&mut String>,
+    bindings: Option<&mut deox_compiler::LibraryBindings>,
     timer: &mut Timer,
 ) -> Result<(), String> {
     let ir = output.with_extension("ll");
@@ -155,7 +156,7 @@ pub fn library(
     {
         timer.mark("source + object cache hit");
     } else {
-        let code = sources.library_ir(timer, archive_output, bindings)?;
+        let code = sources.library_ir_with_bindings(timer, archive_output, bindings)?;
         fs::write(&ir, &code).map_err(|e| e.to_string())?;
         let objects = crate::cache::Objects {
             dir,
@@ -287,7 +288,7 @@ pub fn optimized(
         "-O2",
     );
     if let Some(paths) = cache.restore(ir, timer) {
-        return link(ir, &paths, output, options, dir, timer);
+        return link(ir, &Objects::Files(paths), output, options, dir, timer);
     }
     let code = sources.native_ir(timer, options.trace, false)?;
     let count = if requested.is_some() {
@@ -332,7 +333,7 @@ pub fn optimized(
             })
         },
     )?;
-    link(ir, &objects, output, options, dir, timer)
+    link(ir, &Objects::Files(objects), output, options, dir, timer)
 }
 
 pub fn build(
@@ -378,12 +379,19 @@ pub fn build(
             || clang_object(ir, &obj, opt, false),
         )?;
     }
-    link(ir, &[obj], output, options, cache, timer)
+    link(
+        ir,
+        &Objects::Files(vec![obj]),
+        output,
+        options,
+        cache,
+        timer,
+    )
 }
 
 pub fn link(
     ir: &Path,
-    objects: &[PathBuf],
+    objects: &Objects,
     output: &Path,
     options: Link,
     cache: Option<&Path>,
@@ -406,6 +414,8 @@ pub fn link(
         timer.mark("link");
         return Ok(());
     }
+    objects.materialize()?;
+    let objects = objects.paths();
     let mut cc = Command::new("clang");
     if cfg!(target_os = "macos") && crate::link::packed(objects) {
         cc.args(["-Xlinker", "-force_load", "-Xlinker"])

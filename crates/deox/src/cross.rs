@@ -82,6 +82,7 @@ impl Cross<'_> {
         obj: &Path,
         worker: Option<&Path>,
         wasm_output: Option<&Path>,
+        bindings: &mut deox_compiler::LibraryBindings,
         timer: &mut Timer,
     ) -> Result<(), String> {
         // Cache the linked Wasm module only if all inputs are compiler-owned.
@@ -152,14 +153,10 @@ impl Cross<'_> {
         if let Some(data) = cached {
             return restore(data, true, timer);
         }
-        let code = if self.emit == Emit::Obj {
-            sources.llvm_ir(timer, self.link.trace)?
+        let code = if matches!(self.emit, Emit::Obj | Emit::Staticlib) {
+            sources.library_ir_with_bindings(timer, self.emit == Emit::Staticlib, Some(bindings))?
         } else {
-            sources.native_ir(
-                timer,
-                self.link.trace,
-                self.emit == Emit::Staticlib || self.target.web(),
-            )?
+            sources.native_ir(timer, self.link.trace, self.target.web())?
         };
         let hash = cache.as_ref().map(|_| blake3::hash(code.as_bytes()));
         let entry = hash.as_ref().and_then(key);
@@ -232,7 +229,13 @@ impl Cross<'_> {
         Ok(())
     }
 
-    pub fn build(&self, sources: &Sources, output: &Path, timer: &mut Timer) -> Result<(), String> {
+    pub fn build(
+        &self,
+        sources: &Sources,
+        output: &Path,
+        bindings: &mut deox_compiler::LibraryBindings,
+        timer: &mut Timer,
+    ) -> Result<(), String> {
         let obj = output.with_file_name(if self.target.windows() {
             "module.obj"
         } else {
@@ -241,7 +244,7 @@ impl Cross<'_> {
         let worker = self.worker();
         let worker = worker.as_deref();
         let wasm_output = worker.filter(|path| self.direct_link(path)).map(|_| output);
-        self.compile(sources, &obj, worker, wasm_output, timer)?;
+        self.compile(sources, &obj, worker, wasm_output, bindings, timer)?;
         if wasm_output.is_some() {
             return Ok(());
         }

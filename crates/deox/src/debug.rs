@@ -1,6 +1,7 @@
 //! Batch debug codegen. Split only our own canonical LLVM printer output;
 //! every unit is checked by LLVM before it reaches the target machine.
 mod pack;
+use crate::link::Objects;
 use crate::partition::{Mode, partition};
 use crate::{
     cache::{self, Strategy},
@@ -68,7 +69,7 @@ pub struct Codegen<'a> {
     pub dir: Option<&'a Path>,
     pub trace: bool,
     pub emit: Emit,
-    pub bindings: Option<&'a mut String>,
+    pub bindings: Option<&'a mut deox_compiler::LibraryBindings>,
 }
 
 impl Codegen<'_> {
@@ -108,7 +109,7 @@ impl Codegen<'_> {
             }
             sources.native_ir(timer, self.trace, false)
         } else {
-            sources.library_ir(
+            sources.library_ir_with_bindings(
                 timer,
                 self.emit == Emit::Staticlib,
                 self.bindings.as_deref_mut(),
@@ -207,12 +208,12 @@ impl Codegen<'_> {
         ir: &Path,
         strategy: Strategy,
         timer: &mut Timer,
-    ) -> Result<Vec<PathBuf>, String> {
+    ) -> Result<Objects, String> {
         let Some(worker) = self
             .worker
             .filter(|_| !(strategy == Strategy::Auto && self.emit == Emit::Obj))
         else {
-            return Ok(vec![self.single(sources, ir, timer)?]);
+            return Ok(Objects::Files(vec![self.single(sources, ir, timer)?]));
         };
         if strategy != Strategy::Objects {
             let limit = if strategy == Strategy::Auto {
@@ -220,14 +221,14 @@ impl Codegen<'_> {
             } else {
                 cache::MAX_UNITS
             };
-            return Ok(vec![self.packed(
+            return self.packed(
                 worker,
                 sources,
                 ir,
                 limit,
                 strategy == Strategy::Auto,
                 timer,
-            )?]);
+            );
         }
         let kind = self.kind();
         let cache = cache::Units::new(
@@ -239,7 +240,7 @@ impl Codegen<'_> {
             "-O0",
         );
         if let Some(paths) = cache.restore(ir, timer) {
-            return Ok(paths);
+            return Ok(Objects::Files(paths));
         }
         let code = self.ir(sources, None, None, timer)?;
         let units: Vec<Cow<str>> = if self.emit == Emit::Exe
@@ -254,9 +255,11 @@ impl Codegen<'_> {
         } else {
             vec![Cow::Borrowed(&code)]
         };
-        cache.compile(ir, &units, cache::Batch::Debug, timer, |missing| {
-            batch(worker, ir, missing)
-        })
+        cache
+            .compile(ir, &units, cache::Batch::Debug, timer, |missing| {
+                batch(worker, ir, missing)
+            })
+            .map(Objects::Files)
     }
 
     pub fn library(
@@ -268,10 +271,10 @@ impl Codegen<'_> {
     ) -> Result<(), String> {
         let input = output.with_extension("ll");
         let objects = self.compile(sources, &input, strategy, timer)?;
-        let [obj] = objects.as_slice() else {
-            unreachable!()
-        };
-        match (self.emit, crate::link::packed(&objects)) {
+        objects.materialize()?;
+        let objects = objects.paths();
+        let [obj] = objects else { unreachable!() };
+        match (self.emit, crate::link::packed(objects)) {
             (Emit::Staticlib, false) => {
                 let data = fs::read(obj).map_err(|e| e.to_string())?;
                 fs::write(output, crate::backend::archive(&[&data])?).map_err(|e| e.to_string())?;

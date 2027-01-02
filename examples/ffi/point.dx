@@ -1,0 +1,12 @@
+#[repr(C)]
+struct Point { x: f64, y: f64 }
+
+#[export] fn dx_translate(point: &mut Point, dx: f64, dy: f64) {
+    point.x += dx;
+    point.y += dy;
+}
+
+#[export] fn dx_first(data: &[u8], enabled: bool) -> u8 {
+    if enabled { return data[0]; }
+    0
+}

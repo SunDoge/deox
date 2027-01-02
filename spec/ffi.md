@@ -1,4 +1,4 @@
-# Rust 与 Deox 双向调用
+# Deox 与 Rust、C 和 C++ 互操作
 
 支持主机和[交叉编译目标](cross.md)的 C ABI。示例从仓库根目录运行，先用 `pixi run build` 构建编译器。
 
@@ -6,13 +6,34 @@
 
 直接调用 C 系统接口、处理可空地址和 C 字符串，见 [C 与系统 API](cffi.md)。
 
+## 生成 C 头文件和动态库
+
+[point.dx](../examples/ffi/point.dx) 导出平移坐标和读取字节两个函数。以下命令在 macOS 上生成动态库和头文件，再编译运行 [C 示例](../examples/ffi/point.c)。
+
+```sh
+pixi run target/debug/deox build examples/ffi/point.dx --emit=cdylib --c-header target/point.h -O2 -o target/libpoint.dylib
+clang -std=c11 examples/ffi/point.c -Itarget -Ltarget -lpoint -Wl,-rpath,"$PWD/target" -o target/point
+target/point
+```
+
+Linux 上将库名换成 `libpoint.so`。省略 `-o` 时，macOS、Linux、Windows 分别输出 `libdeox.dylib`、`libdeox.so`、`deox.dll`。macOS 使用 `@rpath/<文件名>`。Windows 输出 DLL，可用动态加载方式调用。动态库依赖的外部函数可通过 `--link`、`-L` 和 `-l` 提供。
+
+只需要声明时，使用 `--emit=c-header`，省略 `-o` 会写到标准输出。使用 `--emit=obj`、`--emit=staticlib` 或 `--emit=cdylib` 时，`--c-header` 可同时写出头文件。原生构建还可加 `--rust-bindings`。各输出文件需要不同路径。
+
+```sh
+pixi run target/debug/deox build examples/ffi/point.dx --emit=c-header -o target/point.h
+pixi run target/debug/deox build examples/ffi/point.dx --target x86_64-linux-gnu --emit=cdylib --c-header target/point-linux.h -o target/libpoint.so
+```
+
+头文件只声明 `#[export]` 函数和它们引用的类型，支持 C++ 的 `extern "C"`。导出名需避开 C 和 C++ 关键字。`#[repr(C)]` 结构体通过指针传递，`&[u8]` 展开为 `const uint8_t *` 和 `size_t`，长度以元素为单位。调用方负责保证指针有效，遵守可变借用的独占要求。异步导出生成 `__deox_layout`、`__deox_init`、`__deox_poll` 和 `__deox_drop` 四个底层入口，见[异步互操作](async.md)。
+
 ## Rust 调用 Deox
 
 ```sh
 DEOX="$PWD/target/debug/deox" pixi run cargo run --manifest-path examples/ffi/Cargo.toml
 ```
 
-[math.dx](../examples/ffi/math.dx) 导出更新函数并声明 Rust 求和函数。[build.rs](../examples/ffi/build.rs) 把静态库和绑定写到 Cargo 的 OUT_DIR，再通知 Cargo 链接。开发自己的多文件项目时，为所有参与构建的 dx 文件增加 rerun-if-changed。当 Cargo 的 TARGET 和 HOST 不同时，构建脚本会把 Rust 目标名传给 Deox。
+[math.dx](../examples/ffi/math.dx) 导出更新函数并声明 Rust 求和函数。[build.rs](../examples/ffi/build.rs) 通过 [deox.rs](../examples/ffi/deox.rs) 调用编译器。原生构建一次生成静态库和 Rust 绑定，写入 Cargo 的 `OUT_DIR`，再通知 Cargo 链接。开发自己的多文件项目时，为所有参与构建的 dx 文件增加 rerun-if-changed。当 Cargo 的 TARGET 和 HOST 不同时，构建脚本会把 Rust 目标名传给 Deox。
 
 交叉编译 Rust 主程序还需要对应的 Rust 标准库和链接器。以下命令假设已安装 cargo-zigbuild 和 aarch64-unknown-linux-gnu 的 Rust 标准库。
 
@@ -32,9 +53,18 @@ extern "C" fn rust_sum(data: &[u8]) -> i32;
 }
 ```
 
-在 [host.rs](../examples/ffi/host.rs) 中，`include!` 载入生成的 Rust 代码。每个导出函数生成一个外部声明，每个导入函数生成一个同名函数指针类型。用 `const _: dx::rust_sum = rust_sum;` 在 Rust 编译期检查函数签名。实际回调由链接器按名称解析，Rust 实现使用 `#[unsafe(no_mangle)]` 和 `extern "C"`。调用示例中的断言验证了字段偏移、切片长度和回调结果。
+[host.rs](../examples/ffi/host.rs) 将生成的声明放进私有的 `raw` 模块，再根据 [math.dx](../examples/ffi/math.dx) 的实际行为封装 Rust 方法。业务代码可以直接传切片。
 
-原生构建可以从同一次前端检查生成库和 Rust 绑定。两个文件必须使用不同的输出路径。绑定由同一份源码快照生成，缓存命中时校验源码和编译器身份。构建脚本可根据绑定内容决定是否需要重编 Rust 入口。`--rust-bindings` 适用于原生 `--emit=staticlib` 和 `--emit=obj`。
+```rust
+let mut sample = dx::Sample { tag: 255, value: 30, count: 0 };
+sample.update(&[5, 7]);
+assert_eq!(sample.value, 42);
+assert_eq!(dx::first(&[]), None);
+```
+
+这些方法由示例手写。封装前需确认 Deox 不保留借用地址，并满足索引和别名约束。每个导出函数生成一个外部声明，每个导入函数生成一个同名函数指针类型。用 `const _: dx::rust_sum = rust_sum;` 在 Rust 编译期检查函数签名。实际回调由链接器按名称解析，Rust 实现使用 `#[unsafe(no_mangle)]` 和 `extern "C"`。调用示例中的断言验证了字段偏移、切片长度和回调结果。
+
+原生构建可以从同一次前端检查生成库和 Rust 绑定。两个文件必须使用不同的输出路径。绑定由同一份源码快照生成，缓存命中时校验源码和编译器身份。构建脚本可根据绑定内容决定是否需要重编 Rust 入口。`--rust-bindings` 适用于原生 `--emit=staticlib`、`--emit=obj` 和 `--emit=cdylib`。
 
 ```sh
 pixi run target/debug/deox build examples/ffi/math.dx --emit=staticlib --rust-bindings target/bindings.rs --cache-dir target/math-cache --function-cache -o target/libdxmath.a

@@ -6,6 +6,13 @@ mod coroutine;
 mod demand;
 pub mod diagnostics;
 mod ffi;
+pub use ffi::CInterface;
+
+#[derive(Default)]
+pub struct LibraryBindings {
+    pub rust: Option<String>,
+    pub c: Option<CInterface>,
+}
 mod flow;
 mod format;
 mod imports;
@@ -140,13 +147,37 @@ impl Sources {
     pub fn rust_bindings(&self, timer: &mut Timer, trace: bool) -> Result<String, String> {
         pipeline(self, Output::Rust, timer, trace)
     }
+    pub fn c_interface(&self, timer: &mut Timer) -> Result<CInterface, String> {
+        let mut bindings = LibraryBindings {
+            c: Some(CInterface::default()),
+            rust: None,
+        };
+        pipeline_with_bindings(self, Output::CHeader, timer, false, Some(&mut bindings))?;
+        Ok(bindings.c.unwrap())
+    }
     /// Use the same checked signatures for the native object and its Rust
     /// declarations, even if an editor replaces a source file mid-build.
     pub fn library_ir(
         &self,
         timer: &mut Timer,
         archive: bool,
-        bindings: Option<&mut String>,
+        rust: Option<&mut String>,
+    ) -> Result<String, String> {
+        let mut bindings = LibraryBindings {
+            rust: rust.as_ref().map(|_| String::new()),
+            c: None,
+        };
+        let code = self.library_ir_with_bindings(timer, archive, Some(&mut bindings))?;
+        if let Some(out) = rust {
+            *out = bindings.rust.unwrap();
+        }
+        Ok(code)
+    }
+    pub fn library_ir_with_bindings(
+        &self,
+        timer: &mut Timer,
+        archive: bool,
+        bindings: Option<&mut LibraryBindings>,
     ) -> Result<String, String> {
         pipeline_with_bindings(
             self,
@@ -204,6 +235,7 @@ enum Output {
     Raw,
     Build,
     Rust,
+    CHeader,
     Js,
     Ts,
     Exe,
@@ -224,7 +256,7 @@ fn pipeline_with_bindings(
     output: Output,
     timer: &mut Timer,
     trace: bool,
-    bindings: Option<&mut String>,
+    bindings: Option<&mut LibraryBindings>,
 ) -> Result<String, String> {
     pipeline_cached(sources, output, timer, trace, bindings, None)
 }
@@ -234,7 +266,7 @@ fn pipeline_cached(
     output: Output,
     timer: &mut Timer,
     trace: bool,
-    bindings: Option<&mut String>,
+    bindings: Option<&mut LibraryBindings>,
     cache: Option<&dyn FrontendCache>,
 ) -> Result<String, String> {
     // Debug builds have large unoptimized parser and checker frames. Give
@@ -275,7 +307,7 @@ fn compile_module(
     output: Output,
     timer: &mut Timer,
     trace: bool,
-    bindings: Option<&mut String>,
+    bindings: Option<&mut LibraryBindings>,
     cache: Option<&dyn FrontendCache>,
 ) -> Result<String, String> {
     sources.validate_abi()?;
@@ -337,7 +369,10 @@ fn compile_module(
     if matches!(output, Output::Exe | Output::Lifetime) && !main && sources.tests.is_empty() {
         return Err("E0108 executable requires main".into());
     }
-    if matches!(output, Output::Library | Output::Js | Output::Ts)
+    if (matches!(
+        output,
+        Output::Library | Output::CHeader | Output::Js | Output::Ts
+    ) || bindings.as_ref().is_some_and(|b| b.c.is_some()))
         && (main || types.exports.is_empty())
     {
         return Err("E0504 library requires #[export] fn and no main".into());
@@ -451,7 +486,15 @@ fn compile_module(
         return Ok(ffi::bindings(&types, &module, &sources.persisted));
     }
     if let Some(dest) = bindings {
-        *dest = ffi::bindings(&types, &module, &sources.persisted);
+        if let Some(rust) = &mut dest.rust {
+            *rust = ffi::bindings(&types, &module, &sources.persisted);
+        }
+        if let Some(c) = &mut dest.c {
+            *c = ffi::interface(&types, &module)?;
+        }
+    }
+    if output == Output::CHeader {
+        return Ok(String::new());
     }
     if output == Output::Mir {
         return Ok(format!("{module:#?}\n"));

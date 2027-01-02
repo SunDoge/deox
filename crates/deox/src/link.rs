@@ -105,14 +105,51 @@ pub fn prefetch() {
     }
 }
 
+// Function snapshots already contain the archive. Keep the validated buffer
+// alive until a cache miss actually requires a file for the linker.
+pub enum Objects {
+    Files(Vec<PathBuf>),
+    Archive {
+        path: PathBuf,
+        bytes: Vec<u8>,
+        start: usize,
+    },
+}
+
+impl Objects {
+    // In a cached snapshot the archive follows its source and member keys.
+    pub fn archive(path: PathBuf, bytes: Vec<u8>, len: usize) -> Self {
+        Self::Archive {
+            path,
+            start: bytes.len() - len,
+            bytes,
+        }
+    }
+
+    pub fn paths(&self) -> &[PathBuf] {
+        match self {
+            Self::Files(paths) => paths,
+            Self::Archive { path, .. } => std::slice::from_ref(path),
+        }
+    }
+
+    pub fn materialize(&self) -> Result<(), String> {
+        if let Self::Archive { path, bytes, start } = self {
+            fs::write(path, &bytes[*start..]).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
 pub fn direct(
-    objects: &[PathBuf],
+    inputs: &Objects,
     output: &Path,
     dir: Option<&Path>,
     entry: &Path,
     mode: &str,
     previous: Option<&Path>,
 ) -> Option<Result<bool, String>> {
+    let objects = inputs.paths();
     let recipe = if let Some(recipe) = plan() {
         recipe
     } else {
@@ -142,8 +179,8 @@ pub fn direct(
             v => cmd.arg(v),
         };
     }
-    let key = dir.and_then(|d| link_key(d, &cmd, objects, entry, mode, recipe));
-    let result = run(cmd, key, objects, output, previous);
+    let key = dir.and_then(|d| link_key(d, &cmd, inputs, entry, mode, recipe));
+    let result = run(cmd, key, inputs, output, previous);
     // Older system linkers may not understand --dependency-file.
     if result.is_err() && PLAN.is_empty() {
         return None;
@@ -159,7 +196,7 @@ pub fn packed(objects: &[PathBuf]) -> bool {
 fn link_key(
     dir: &Path,
     cmd: &Command,
-    objects: &[PathBuf],
+    inputs: &Objects,
     entry: &Path,
     mode: &str,
     recipe: &str,
@@ -169,7 +206,7 @@ fn link_key(
     }
     let mut h = blake3::Hasher::new();
     h.update(recipe.as_bytes());
-    h.update(&[packed(objects) as u8]);
+    h.update(&[packed(inputs.paths()) as u8]);
     // A new library in an earlier -L directory can change resolution even
     // when every previously selected library is still intact.
     let mut next = false;
@@ -180,10 +217,17 @@ fn link_key(
         }
         next = arg == "-L";
     }
-    for obj in objects {
-        let mut digest = blake3::Hasher::new();
-        digest.update_reader(fs::File::open(obj).ok()?).ok()?;
-        h.update(digest.finalize().as_bytes());
+    match inputs {
+        Objects::Archive { bytes, start, .. } => {
+            h.update(blake3::hash(&bytes[*start..]).as_bytes());
+        }
+        Objects::Files(objects) => {
+            for obj in objects {
+                let mut digest = blake3::Hasher::new();
+                digest.update_reader(fs::File::open(obj).ok()?).ok()?;
+                h.update(digest.finalize().as_bytes());
+            }
+        }
     }
     let source = entry.canonicalize().ok()?;
     let slot = blake3::hash(source.as_os_str().as_encoded_bytes());
@@ -269,7 +313,12 @@ fn darwin_paths(data: &[u8], objects: &[PathBuf], out: &Path) -> Option<String> 
                 }
             }
             0x11 if path.is_absolute() && !path.try_exists().ok()? => {
-                deps.insert(path.ancestors().skip(1).find(|p| p.is_dir())?);
+                // ld64 probes many names in the same SDK search directory.
+                // Its stamp covers new entries, so only stat that parent once.
+                let parent = path.parent()?;
+                if !deps.contains(parent) {
+                    deps.insert(parent.ancestors().find(|p| p.is_dir())?);
+                }
             }
             0x40 if path == out => output_seen = true,
             _ => return None,
@@ -337,7 +386,7 @@ fn save(
 fn run(
     mut cmd: Command,
     key: Option<cache::Snapshot>,
-    objects: &[PathBuf],
+    inputs: &Objects,
     out: &Path,
     previous: Option<&Path>,
 ) -> Result<bool, String> {
@@ -352,12 +401,13 @@ fn run(
             cmd.arg(format!("--dependency-file={}", deps.display()));
         }
     }
+    inputs.materialize()?;
     let status = cmd.status().map_err(|e| format!("linker: {e}"))?;
     if !status.success() {
         return Err(format!("linker failed ({status})"));
     }
     if let Some(k) = key {
-        save(&k, &deps, objects, out, previous.is_some());
+        save(&k, &deps, inputs.paths(), out, previous.is_some());
     }
     Ok(false)
 }

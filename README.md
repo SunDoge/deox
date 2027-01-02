@@ -126,7 +126,7 @@ pixi run bridge-check
 PLICO_DIR=/path/to/plico pixi run plico-bridge-check
 ```
 
-使用 `#[export] fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和自动生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
+使用 `#[export] fn` 导出 Deox 函数，`extern "C" fn` 导入 Rust 函数。支持共享 C 布局结构体、切片、静态库和动态库。用 `deox build examples/ffi/point.dx --emit=cdylib --c-header point.h` 同时生成动态库和 C/C++ 头文件。原生构建也可加 `--rust-bindings point.rs` 生成 Rust 绑定。见 [双向调用指南](spec/ffi.md) 和 [Cargo 示例](examples/ffi)。
 
 ## C 与系统 API
 

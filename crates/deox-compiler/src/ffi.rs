@@ -1,4 +1,6 @@
 //! C imports and exports. Only references and slices carry Deox borrow semantics.
+mod c;
+pub use c::{CInterface, interface};
 mod pointer;
 mod rust;
 use crate::syntax::*;

@@ -181,6 +181,9 @@ pub struct Build {
     /// Also write Rust declarations from the same native library build
     #[usage(long)]
     pub rust_bindings: Option<PathBuf>,
+    /// Also write a C/C++ header for exported functions
+    #[usage(long)]
+    pub c_header: Option<PathBuf>,
     #[usage(flatten)]
     pub libraries: Libraries,
     /// Instrument an executable with runtime diagnostics
@@ -208,6 +211,8 @@ pub enum Emit {
     Ts,
     Obj,
     Staticlib,
+    Cdylib,
+    CHeader,
     Rust,
     LlvmIr,
     Mir,

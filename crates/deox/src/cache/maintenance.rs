@@ -204,7 +204,7 @@ pub fn manage(args: &CacheCommand) -> io::Result<()> {
                 ("Actions", &["dxa"]),
                 ("Frontend indexes", &["dxi"]),
                 ("Headers", &["dxh"]),
-                ("Snapshots", &["dxf", "dxm", "dxr", "dxe", "dxs"]),
+                ("Snapshots", &["dxf", "dxm", "dxr", "dxc", "dxe", "dxs"]),
             ] {
                 let count = groups
                     .iter()

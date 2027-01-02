@@ -204,7 +204,8 @@ pub fn restore(entry: &Path, obj: &Path) -> bool {
 pub fn publish(entry: &Path, data: &[u8]) -> io::Result<()> {
     publish_prefixed(entry, &[], data)
 }
-fn publish_prefixed(entry: &Path, prefix: &[u8], data: &[u8]) -> io::Result<()> {
+// read_entry with an empty prefix returns the concatenated prefix and data.
+pub(crate) fn publish_prefixed(entry: &Path, prefix: &[u8], data: &[u8]) -> io::Result<()> {
     fs::create_dir_all(entry.parent().unwrap())?;
     let tmp = entry.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = fs::File::create_new(&tmp)?;
@@ -279,20 +280,54 @@ pub fn source_key(
 
 // The ABI description is independent of codegen and link flags. The
 // source key also pins the exact compiler that checked these declarations.
+fn binding_snapshot(
+    sources: &deox_compiler::Sources,
+    dir: Option<&Path>,
+    kind: &str,
+    ext: &str,
+) -> Option<Snapshot> {
+    let root = fs::canonicalize(sources.location(0).0).ok()?;
+    let slot = blake3::hash(root.as_os_str().as_encoded_bytes());
+    Some(Snapshot {
+        path: dir?.join(format!("{}.{ext}", slot.to_hex())),
+        inputs: source_key(sources, false, kind)?,
+    })
+}
+
+pub fn c_interface(
+    sources: &deox_compiler::Sources,
+    c: &mut deox_compiler::CInterface,
+    dir: Option<&Path>,
+    timer: &mut Timer,
+) -> Result<(), String> {
+    let snapshot = binding_snapshot(sources, dir, "C interface", "dxc");
+    if c.header.is_empty() {
+        if let Some(saved) = snapshot
+            .as_ref()
+            .and_then(Snapshot::read)
+            .and_then(|data| serde_json::from_slice(&data).ok())
+        {
+            *c = saved;
+            timer.mark("C interface cache hit");
+            return Ok(());
+        }
+        *c = sources.c_interface(timer)?;
+    }
+    if let Some(snapshot) = snapshot
+        && let Err(e) = snapshot.save(&serde_json::to_vec(c).map_err(|e| e.to_string())?)
+    {
+        eprintln!("C interface cache write skipped: {e}");
+    }
+    Ok(())
+}
+
 pub fn bindings(
     sources: &deox_compiler::Sources,
     generated: String,
     dir: Option<&Path>,
     timer: &mut Timer,
 ) -> Result<Vec<u8>, String> {
-    let snapshot = dir.and_then(|d| {
-        let root = fs::canonicalize(sources.location(0).0).ok()?;
-        let slot = blake3::hash(root.as_os_str().as_encoded_bytes());
-        Some(Snapshot {
-            path: d.join(format!("{}.dxr", slot.to_hex())),
-            inputs: source_key(sources, false, "Rust bindings")?,
-        })
-    });
+    let snapshot = binding_snapshot(sources, dir, "Rust bindings", "dxr");
     let data = if generated.is_empty() {
         if let Some(bytes) = snapshot.as_ref().and_then(Snapshot::read) {
             timer.mark("bindings cache hit");

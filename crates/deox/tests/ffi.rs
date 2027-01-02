@@ -635,3 +635,167 @@ fn static_sdk_links_only_reachable_sections_from_the_same_member() {
     assert!(!symbols.contains("unused_control"));
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn shared_library_runs_from_c_and_cpp() {
+    let root = temp("cdylib");
+    fs::write(
+        root.join("point.dx"),
+        include_str!("../../../examples/ffi/point.dx"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("point.c"),
+        include_str!("../../../examples/ffi/point.c"),
+    )
+    .unwrap();
+    fs::write(root.join("helper.c"), "int dx_private(void) { return 42; }").unwrap();
+    let lib = if cfg!(target_os = "macos") {
+        "libpoint.dylib"
+    } else {
+        "libpoint.so"
+    };
+    run(
+        &root,
+        DX,
+        &["build", "point.dx", "--emit=c-header", "-o", "standalone.h"],
+        0,
+    );
+    for _ in 0..2 {
+        run(
+            &root,
+            DX,
+            &[
+                "build",
+                "point.dx",
+                "--emit=cdylib",
+                "--link",
+                "helper.c",
+                "--cache-dir",
+                "cache",
+                "--c-header",
+                "point.h",
+                "--rust-bindings",
+                "point.rs",
+                "-o",
+                lib,
+            ],
+            0,
+        );
+        assert_eq!(
+            fs::read(root.join("point.h")).unwrap(),
+            fs::read(root.join("standalone.h")).unwrap()
+        );
+        assert!(
+            fs::read_to_string(root.join("point.rs"))
+                .unwrap()
+                .contains("dx_translate")
+        );
+    }
+    let flags = if cfg!(target_os = "macos") {
+        "-gU"
+    } else {
+        "-D"
+    };
+    let nm = Command::new("nm")
+        .current_dir(&root)
+        .args([flags, lib])
+        .output()
+        .unwrap();
+    assert!(nm.status.success());
+    let exports = String::from_utf8_lossy(&nm.stdout);
+    assert!(
+        exports.contains("dx_translate") && !exports.contains("dx_private"),
+        "{exports}"
+    );
+    for (language, std) in [("c", "-std=c11"), ("c++", "-std=c++17")] {
+        run(
+            &root,
+            "clang",
+            &[
+                "-x",
+                language,
+                std,
+                "-Werror",
+                "-Wall",
+                "-include",
+                "point.h",
+                "point.c",
+                "-L.",
+                "-lpoint",
+                &format!("-Wl,-rpath,{}", root.display()),
+                "-o",
+                "host",
+            ],
+            0,
+        );
+        run(&root, "./host", &[], 0);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn c_declarators_and_library_output_validation() {
+    let root = temp("cheader");
+    fs::write(
+        root.join("lib.dx"),
+        r#"
+        type Callback = extern "C" fn(i32)->i32;
+        #[repr(C)] struct Inner { items:[i32;3], func:Callback }
+        #[repr(C)] struct Outer { inner:Inner }
+        #[export] fn dx_get(b:&Outer)->Callback { b.inner.func }
+        #[export] async fn flag(b:bool, n:u8)->bool { b && n==255 }
+    "#,
+    )
+    .unwrap();
+    for emit in ["obj", "staticlib"] {
+        run(
+            &root,
+            DX,
+            &[
+                "build",
+                "lib.dx",
+                "--emit",
+                emit,
+                "--c-header",
+                "lib.h",
+                "-o",
+                "lib.bin",
+            ],
+            0,
+        );
+        let header = fs::read_to_string(root.join("lib.h")).unwrap();
+        assert!(header.contains("flag__deox_poll"));
+        assert!(header.contains("int32_t items[3]"));
+        assert!(header.contains("int32_t (*dx_get(const Outer *arg0))"));
+        for lang in ["c", "c++"] {
+            run(
+                &root,
+                "clang",
+                &["-x", lang, "-fsyntax-only", "-Werror", "lib.h"],
+                0,
+            );
+        }
+    }
+    for path in ["./lib.bin", "lib.dx", "lib.rs"] {
+        let out = Command::new(DX)
+            .current_dir(&root)
+            .args([
+                "build",
+                "lib.dx",
+                "--emit=cdylib",
+                "--c-header",
+                path,
+                "--rust-bindings",
+                "lib.rs",
+                "-o",
+                "lib.bin",
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("distinct output"));
+    }
+    fs::remove_dir_all(root).unwrap();
+}

@@ -4,16 +4,12 @@
 use super::{Codegen, Mode, batch};
 use crate::backend::archive;
 use crate::cache;
+use crate::link::Objects;
 use ar_archive_writer::DEFAULT_OBJECT_READER;
 use blake3::Hash;
 use deox_compiler::{Sources, Timer};
 use object::read::archive::ArchiveFile;
-use std::{
-    borrow::Cow,
-    collections::HashMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{borrow::Cow, collections::HashMap, path::Path};
 
 struct Snapshot<'a> {
     source: Hash,
@@ -95,16 +91,13 @@ impl<'a> Snapshot<'a> {
     }
 
     fn save(&self, path: &Path) {
-        let mut bytes = Vec::with_capacity(
-            36 + 32 * (self.keys.len() + self.groups.len()) + self.archive.len(),
-        );
+        let mut bytes = Vec::with_capacity(36 + 32 * (self.keys.len() + self.groups.len()));
         bytes.extend_from_slice(self.source.as_bytes());
         let count = self.keys.len() as u32 | (u32::from(!self.groups.is_empty()) << 31);
         bytes.extend_from_slice(&count.to_le_bytes());
         bytes.extend_from_slice(self.keys.as_flattened());
         bytes.extend_from_slice(self.groups.as_flattened());
-        bytes.extend_from_slice(self.archive);
-        if let Err(e) = cache::publish(path, &bytes) {
+        if let Err(e) = cache::publish_prefixed(path, &bytes, self.archive) {
             eprintln!("function cache write skipped: {e}")
         }
     }
@@ -119,7 +112,7 @@ impl Codegen<'_> {
         limit: usize,
         automatic: bool,
         timer: &mut Timer,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Objects, String> {
         let output = ir.with_extension("a");
         // A slot selects a candidate. Check either the complete source key
         // or a matching simplified MIR group / complete LLVM unit digest.
@@ -132,14 +125,17 @@ impl Codegen<'_> {
                 .update(&limit.to_le_bytes())
                 .finalize();
         }
-        let cached = key.as_ref().and_then(|k| cache::read_entry(&k.path));
-        let previous = cached.as_deref().and_then(Snapshot::parse);
+        let cached = key
+            .as_ref()
+            .and_then(|k| cache::read_entry(&k.path))
+            .unwrap_or_default();
+        let previous = Snapshot::parse(&cached);
         if let Some(old) = &previous
             && key.as_ref().is_some_and(|k| old.source == k.inputs)
         {
-            fs::write(&output, old.archive).map_err(|e| e.to_string())?;
+            let len = old.archive.len();
             timer.mark("source + object cache hit");
-            return Ok(output);
+            return Ok(Objects::archive(output, cached, len));
         }
         let shared = automatic
             .then(|| cache::shared::Store::open(worker, self.kind()))
@@ -243,7 +239,6 @@ impl Codegen<'_> {
                 None => archive(&objects)?,
             })
         };
-        fs::write(&output, &archive).map_err(|e| e.to_string())?;
         if let Some(key) = key {
             Snapshot {
                 source: key.inputs,
@@ -254,6 +249,11 @@ impl Codegen<'_> {
             .save(&key.path);
         }
         timer.mark("function archive");
-        Ok(output)
+        let len = archive.len();
+        let bytes = match archive {
+            Cow::Borrowed(_) => cached,
+            Cow::Owned(bytes) => bytes,
+        };
+        Ok(Objects::archive(output, bytes, len))
     }
 }
