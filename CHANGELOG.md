@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/SunDoge/deox/compare/v0.1.1...v0.2.0) - 2027-01-02
+
+### Added
+
+- *(ffi)* generate C headers and export shared libraries
+- *(macos)* enable native LLVM debug builds and incremental linking on Apple Silicon
+- *(cli)* initialize projects and run native programs with forwarded arguments
+- *(check)* collect independent function diagnostics and share help with editors
+- *(std)* add native arguments, directory traversal and concurrent dxgrep
+- *(std)* spawn native threads with owned closures and shared synchronization
+- *(lsp)* use lsp-server and lsp-types and add a Zed extension
+- *(tooling)* share lightweight source navigation between deox query and stdio LSP
+- *(check)* report structured diagnostics and check unsaved entry buffers
+- *(cli)* inspect native artifact sizes by section and symbol group
+- *(lang)* support default methods, where bounds and lazy iteration with owned items
+- *(comptime)* [**breaking**] expose user-defined field attributes to Deox libraries
+- *(serde)* support field renaming and streaming JSON records
+- *(std)* [**breaking**] add typed JSON codecs with specialized field reflection
+- *(async)* transfer owned blocking jobs to a Tokio host
+- *(types)* check associated types and static impl returns for iterators
+- *(std)* share serde mappings across JSON and URL-encoded forms
+- *(http)* configure idle connection reuse and connect deadlines
+- *(std)* add short-circuit queries and allocator-aware iterator collection
+
+### Other
+
+- *(compiler)* overlap MIR replay and parallelize large LLVM partitions
+- *(compiler)* streamline source lookup and drop elaboration and parallelize MIR group hashes
+- *(debug)* skip unchanged IR groups and reuse verified system link outputs
+- *(comptime)* [**breaking**] decouple uniqueness from field attributes
+- *(release)* build portable Deox packages in parallel with cargo-zigbuild
+
 ## [0.1.1](https://github.com/SunDoge/deox/compare/v0.1.0...v0.1.1) - 2026-12-31
 
 ### Added
