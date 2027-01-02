@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "deox-abi"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "serde",
@@ -66,11 +66,11 @@ dependencies = [
 
 [[package]]
 name = "deox-async"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "deox-ffi"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "deox-async",
  "deox-macros",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "deox-macros"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "deox-abi",
  "proc-macro2",

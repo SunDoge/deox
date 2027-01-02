@@ -217,7 +217,7 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
 name = "deox-abi"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "serde",
@@ -226,14 +226,14 @@ dependencies = [
 
 [[package]]
 name = "deox-ffi"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "deox-macros",
 ]
 
 [[package]]
 name = "deox-macros"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "deox-abi",
  "proc-macro2",
